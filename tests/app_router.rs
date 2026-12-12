@@ -8585,7 +8585,12 @@ fn static_routes_have_code_owned_pages() {
         "{seen}"
     );
     // Each Page's permalink is its route's one address (`/about/`).
-    for (route, path) in [("(site)/about", "/about/"), ("/", "/"), ("notes", "/notes/")] {
+    for (route, path) in [
+        ("(site)/about", "/about/"),
+        ("/", "/"),
+        ("downloads", "/downloads/"),
+        ("notes", "/notes/"),
+    ] {
         let page = &seen["pages"][route];
         assert_eq!(
             (page["status"].as_str(), page["link"].as_str(), page["meta"].as_str()),
