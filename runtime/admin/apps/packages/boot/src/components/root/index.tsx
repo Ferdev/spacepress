@@ -14,7 +14,7 @@ import {
 	Page,
 	unlock,
 	EntityValidityProvider,
-	DEFAULT_SITE_NAME,
+	useSiteName,
 } from '@spacepress-admin/admin-toolkit';
 import { IconButton } from '@wordpress/ui';
 import { ThemeProvider } from '@wordpress/theme';
@@ -26,8 +26,6 @@ import {
 	SlotFillProvider,
 } from '@wordpress/components';
 import { store as coreStore } from '@wordpress/core-data';
-import type { UnstableBase } from '@wordpress/core-data';
-import { decodeEntities } from '@wordpress/html-entities';
 import { speak } from '@wordpress/a11y';
 import { __, sprintf } from '@wordpress/i18n';
 import { useViewportMatch, useReducedMotion } from '@wordpress/compose';
@@ -94,6 +92,7 @@ function useDocumentTitleManager( currentRouteId: string ) {
 		? loaderData?.canvas?.postType
 		: undefined;
 
+	const siteName = useSiteName();
 	const { fullTitle, leafTitle } = useSelect(
 		( select ) => {
 			let routeTitle = typeof rawTitle === 'string' ? rawTitle : undefined;
@@ -103,13 +102,6 @@ function useDocumentTitleManager( currentRouteId: string ) {
 			}
 			const menuItems = select( rootStore ).getMenuItems();
 			const match = findClosestMenuItem( pathname, menuItems );
-			const base = select( coreStore ).getEntityRecord< UnstableBase >(
-				'root',
-				'__unstableBase'
-			);
-			const siteName = base?.name
-				? decodeEntities( base.name )
-				: DEFAULT_SITE_NAME;
 
 			if ( routeTitle ) {
 				// Route-level title: derive parent section from menu hierarchy.
@@ -143,7 +135,7 @@ function useDocumentTitleManager( currentRouteId: string ) {
 				leafTitle: match.label,
 			};
 		},
-		[ pathname, rawTitle, editorType ]
+		[ pathname, rawTitle, editorType, siteName ]
 	);
 
 	useLayoutEffect( () => {

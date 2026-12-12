@@ -21,6 +21,12 @@ Set `ui: { icon: "calendar" }` in the options for a collection, table or global 
 
 Custom collections, tables and globals use text labels when you omit the icon. Built-in destinations and commerce items have their own icons.
 
+## Gutenberg experiment defaults
+
+SpacePress Admin enables the DataViews media modal inside its own editor. You can leave Gutenberg’s site-wide experiments at their defaults. The **New Dashboard experience** adds a separate WordPress widget screen. Spacefast supplies its own dashboard and navigation.
+
+Keep **Real-time collaboration** opt-in. Before enabling it, check which collections support it and tell editors what other participants can see.
+
 ## Enable experimental collaborative editing
 
 SpacePress Admin integrates Gutenberg 24.4.1's experimental collaborative editing on WordPress 7.1. Eligible editors can work on a document's title, blocks, and typed fields in the **Fields** panel together. Gutenberg supplies Yjs, cursors, presence, and HTTP sync. SpacePress handles saves, access checks, hooks, staged versions, and revisions.

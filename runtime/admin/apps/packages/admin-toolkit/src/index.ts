@@ -26,6 +26,7 @@ export {
 export { default as useExperiments } from './hooks/use-experiments';
 export {
 	default as useDocumentTitle,
+	useSiteName,
 	DEFAULT_SITE_NAME,
 } from './hooks/use-document-title';
 export {

@@ -43,6 +43,28 @@ function sp_admin_boot() {
 
 	require_once __DIR__ . '/lib/load-libs.php';
 
+	if ( sp_admin_spacefast_hosted() ) {
+		add_filter( 'jetpack_show_promotions', '__return_false' );
+		add_filter( 'jetpack_show_editor_panel_branding', '__return_false' );
+		add_filter( 'jetpack_ai_sidebar_enabled', '__return_false' );
+		add_filter( 'jetpack_stats_dashboard_widget_show_to_user', '__return_false' );
+
+		// Jetpack registers the same block bundle on different hooks in REST and
+		// wp-admin. Wait for both, then remove just its sidebar, keeping the blocks.
+		add_action(
+			'admin_print_scripts',
+			static function () {
+				if ( wp_script_is( 'jetpack-blocks-editor' ) ) {
+					wp_add_inline_script(
+						'jetpack-blocks-editor',
+						'if ( window.wp?.plugins?.getPlugin?.( "jetpack-sidebar" ) ) { wp.plugins.unregisterPlugin( "jetpack-sidebar" ); }'
+					);
+				}
+			},
+			0
+		);
+	}
+
 	add_action( 'init', 'sp_admin_add_rewrite_rule' );
 	add_filter( 'query_vars', 'sp_admin_query_vars' );
 	add_filter( 'do_parse_request', 'sp_admin_front_request', -10 );
@@ -204,7 +226,9 @@ function sp_admin_render_page() {
 		exit;
 	}
 	if ( ! current_user_can( 'read' ) || \SpacePress\Wp\CoreAccess::viewer() === null ) {
-		wp_die( esc_html__( 'You cannot access SpacePress Admin.', 'spacepress-admin' ), '', array( 'response' => 403 ) );
+		/* translators: %s: the dashboard name. */
+		$message = sprintf( __( 'You cannot access %s.', 'spacepress-admin' ), sp_admin_host_dashboard_title() ?? 'SpacePress Admin' );
+		wp_die( esc_html( $message ), '', array( 'response' => 403 ) );
 	}
 	nocache_headers();
 	sp_admin_send_frame_headers();
@@ -235,11 +259,27 @@ function sp_admin_login_redirect( $redirect_to, $requested, $user ) {
 	return $redirect_to;
 }
 
+/** The host supplies its name on mounted builds. Plugin installs keep their own admin. */
+function sp_admin_host_dashboard_title(): ?string {
+	if ( ! \SpacePress\Wp\Runtime::managed() ) {
+		return null;
+	}
+	$host = sp_admin_host_label();
+	/* translators: %s: the name of the hosting platform. */
+	return '' !== $host ? sprintf( __( '%s Dashboard', 'spacepress-admin' ), $host ) : null;
+}
+
+/** Spacefast runs Jetpack services on behalf of the Space. */
+function sp_admin_spacefast_hosted(): bool {
+	return \SpacePress\Wp\Runtime::managed() && defined( 'SP_HOST_LABEL' ) && 'Spacefast' === SP_HOST_LABEL;
+}
+
 /**
  * The wp-admin menu entry that opens this admin.
  */
 function sp_admin_menu_page() {
-	add_menu_page( __( 'SpacePress', 'spacepress-admin' ), __( 'SpacePress', 'spacepress-admin' ), 'read', 'spacepress-admin', '__return_null', 'dashicons-dashboard' );
+	$title = sp_admin_host_dashboard_title() ?? __( 'SpacePress', 'spacepress-admin' );
+	add_menu_page( $title, $title, 'read', 'spacepress-admin', '__return_null', 'dashicons-dashboard' );
 }
 
 /**
@@ -249,7 +289,8 @@ function sp_admin_menu_page() {
  */
 function sp_admin_plugin_meta_links( $links, $file ) {
 	if ( plugin_basename( __FILE__ ) === $file ) {
-		$links[] = '<a href="' . esc_url( sp_admin_url( '/' ) ) . '">' . esc_html__( 'Open SpacePress Admin', 'spacepress-admin' ) . '</a>';
+		$label   = sp_admin_host_dashboard_title() ?? __( 'Open SpacePress Admin', 'spacepress-admin' );
+		$links[] = '<a href="' . esc_url( sp_admin_url( '/' ) ) . '">' . esc_html( $label ) . '</a>';
 	}
 	return $links;
 }

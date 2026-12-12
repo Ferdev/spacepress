@@ -206,6 +206,19 @@ function sp_admin_comments_relevant() {
 }
 
 /**
+ * Jetpack registers its own pages before admin_init, including entries outside its
+ * main menu. Keep the services running while Spacefast owns their navigation.
+ *
+ * @param string $slug Classic menu slug or admin bar node ID.
+ */
+function sp_admin_hosted_jetpack_item( string $slug ): bool {
+	return sp_admin_spacefast_hosted() && (
+		'jetpack' === $slug || 'my-jetpack' === $slug || str_starts_with( $slug, 'jetpack-' )
+		|| ( defined( 'JETPACK__VERSION' ) && 'stats' === $slug )
+	);
+}
+
+/**
  * Register submenu entries from a classic wp-admin parent menu under a SpacePress Admin menu id,
  * each opening framed at `/classic/<slug>`.
  *
@@ -219,7 +232,7 @@ function sp_admin_register_classic_children( $id, $label, $icon, $parent, $skip 
 	global $submenu;
 	$children = array();
 	foreach ( (array) ( $submenu[ $parent ] ?? array() ) as $item ) {
-		if ( empty( $item[0] ) || empty( $item[2] ) || in_array( $item[2], $skip, true ) || str_starts_with( $item[2], 'spacepress-screen-' )
+		if ( empty( $item[0] ) || empty( $item[2] ) || sp_admin_hosted_jetpack_item( $item[2] ) || in_array( $item[2], $skip, true ) || str_starts_with( $item[2], 'spacepress-screen-' )
 			|| ( ! empty( $item[1] ) && ! current_user_can( $item[1] ) ) ) {
 			continue;
 		}
@@ -268,6 +281,10 @@ add_filter(
 			}
 		}
 		$slugs[] = 'spacepress-' . $plugin->schema->name();
+		if ( sp_admin_spacefast_hosted() ) {
+			// Gutenberg can register a second, experimental WordPress dashboard.
+			$slugs[] = 'dashboard-wp-admin';
+		}
 		return $slugs;
 	}
 );

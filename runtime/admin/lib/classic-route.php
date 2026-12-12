@@ -157,7 +157,8 @@ function sp_admin_framed_url( $pagenow, $query, $page ) {
 	if ( 'admin.php' === $pagenow && ( '' === $page || str_starts_with( $page, 'spacepress-admin' ) || 'spacepress-' . \SpacePress\Wp\Runtime::plugin()->schema->name() === $page ) ) {
 		return null;
 	}
-	if ( 'index.php' === $pagenow && '' === $query ) {
+	// The hosted WordPress handoff appends classic=1 even on the dashboard.
+	if ( 'index.php' === $pagenow && ( '' === $query || ( '' === $page && sp_admin_spacefast_hosted() ) ) ) {
 		return sp_admin_url( '/' );
 	}
 	$slug  = $pagenow . ( '' !== $query ? '?' . $query : '' );

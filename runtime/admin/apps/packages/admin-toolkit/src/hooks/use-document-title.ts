@@ -12,13 +12,20 @@ export const DEFAULT_SITE_NAME = 'SpacePress Admin';
 // A ref wouldn't work here because useDocumentTitle unmounts/remounts per route.
 let hasNavigated = false;
 
-function useSiteName(): string {
+export function useSiteName(): string {
 	return useSelect( ( select ) => {
 		const base = select( coreStore ).getEntityRecord< UnstableBase >(
 			'root',
 			'__unstableBase'
 		);
 		if ( base?.name ) return decodeEntities( base.name );
+		const boot = window.spAdmin;
+		if (
+			boot && typeof boot === 'object' && 'documentTitle' in boot &&
+			typeof boot.documentTitle === 'string' && boot.documentTitle
+		) {
+			return boot.documentTitle;
+		}
 		return document.body.classList.contains( 'is-embedded' )
 			? __( 'Content', 'spacepress-admin' )
 			: DEFAULT_SITE_NAME;
