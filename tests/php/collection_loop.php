@@ -102,10 +102,11 @@ add_filter('the_posts', static function ($posts, $query) {
     return $drop > 0 && is_array($posts) && 'sp_changes' === $query->get('post_type') ? array_values(array_filter($posts, static fn ($post) => $post->ID !== $drop)) : $posts;
 }, 10, 2);
 // A plugin that changes how many posts a Query Loop asks for, and from where: on the block's own
-// filter (`1`), or on every query (`2`), with the limit core reads first.
+// filter (`1`), or on every query (`2`), suppressing result filters and setting the limit core reads first.
 add_filter('query_loop_block_query_vars', static fn (array $query): array => '1' === ($_SERVER['HTTP_X_TEST_LIMIT'] ?? '') ? array('posts_per_page' => 1, 'offset' => 1, 'showposts' => 1) + $query : $query, 20);
 add_action('pre_get_posts', static function ($query): void {
     if ('2' === ($_SERVER['HTTP_X_TEST_LIMIT'] ?? '') && ! $query->is_main_query()) {
+        $query->set('suppress_filters', true);
         $query->set('showposts', 1);
     }
 });
@@ -1086,6 +1087,24 @@ foreach ( array( 'sp_areas' => $leaf_id, 'sp_tags' => $tag_id ) as $taxonomy => 
 		$out['encoded terms'][ $taxonomy ][] = array( $page['status'], $page['titles'], $xml['status'], array_column( $xml['items'] ?? array(), 'title' ) );
 	}
 }
+
+// An unpaged archive can exceed SQLite's 127 function arguments. Check what core fetched
+// before the loop can recover missing posts by id, as well as the final order.
+wp_set_current_user( 1 );
+$archive = $tag( 'Archive' );
+foreach ( range( 127, 1 ) as $position ) {
+	$change(
+		array(
+			'title'    => "Entry $position",
+			'date'     => '2026-12-06',
+			'position' => $position,
+			'tags'     => array( $archive ),
+		)
+	);
+}
+wp_set_current_user( 0 );
+$large                = seen( fetch( "$url/whats-new/tags/archive/" ), $url );
+$out['large archive'] = array( (int) explode( ',', $large['found'] )[0], $large['titles'] );
 
 echo json_encode( $out, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT ), "\n";
 $site->destroy();

@@ -79,8 +79,9 @@ the app's TSX with typed fields.
 
 Which posts the loop holds is decided before core runs: the kind's own read, the same call
 `db.<kind>.list()` makes for this visitor, returns the page of rows. That read applies the read
-rule, draft visibility and field read rules. The loop's query is then exactly those ids, in that
-order (`query_loop_block_query_vars` → `post__in`, `orderby: post__in`). A row the visitor may not
+rule, draft visibility and field read rules. The loop's query fetches those ids with `post__in`.
+The final `the_posts` filter restores their order for loops and feeds. Sorting again in SQL with
+`FIELD()` would exceed SQLite's argument limit on large archives. A row the visitor may not
 read is never in the query, and a field they may not read is never in `item`.
 
 Two things core would add on its own are taken out, because they would show what the read hid:

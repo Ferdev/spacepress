@@ -166,12 +166,14 @@ final class CollectionLoop {
 			'items' => $items,
 			'item'  => $item,
 			'error' => null,
-			// The posts the kind's read selected, in its order. Their status already passed the
+			// The posts the kind's read selected. Their status already passed the
 			// kind's draft visibility, so core's own status filter must not drop them again.
 			'vars'  => array(
 				'post_type'           => $type,
 				'post__in'            => array() === $ids ? array( 0 ) : $ids,
-				'orderby'             => 'post__in',
+				// selected() restores the order. SQL FIELD() would take one argument per
+				// post plus the column, more than SQLite allows on a large archive.
+				'orderby'             => 'none',
 				'posts_per_page'      => max( 1, count( $ids ) ),
 				'post_status'         => array( 'publish', 'future', 'draft', 'pending', 'private' ),
 				'ignore_sticky_posts' => true,
@@ -273,6 +275,7 @@ final class CollectionLoop {
 			self::$hooked = true;
 			// After every other filter: the loop's query is the loop's own.
 			add_filter( 'query_loop_block_query_vars', self::vars( ... ), PHP_INT_MAX, 2 );
+			add_action( 'pre_get_posts', self::keep_selection( ... ), PHP_INT_MAX );
 			add_filter( 'the_posts', self::selected( ... ), PHP_INT_MAX, 2 );
 			add_filter( 'post_class_taxonomies', self::classes( ... ), PHP_INT_MAX, 3 );
 		}
@@ -300,7 +303,7 @@ final class CollectionLoop {
 
 	/**
 	 * `query_loop_block_query_vars`, last: a SpacePress loop queries the posts its kind's read
-	 * selected, in that order, and carries its loop's name for {@see selected()}. Nothing another
+	 * selected and carries its loop's name for {@see selected()}. Nothing another
 	 * hook on this filter set is kept: any of it could change which posts the loop holds
 	 * (`showposts`, `offset`, `post__not_in`).
 	 */
@@ -308,6 +311,14 @@ final class CollectionLoop {
 		$token = $block instanceof \WP_Block ? ( $block->context['query']['spLoop'] ?? null ) : null;
 
 		return is_string( $token ) && isset( self::$loops[ $token ] ) ? array( 'sp_loop' => $token ) + self::$loops[ $token ]['vars'] : $query;
+	}
+
+	/** A query hook must not disable the filter that restores this loop's membership and order. */
+	public static function keep_selection( \WP_Query $query ): void {
+		$token = $query->get( 'sp_loop' );
+		if ( is_string( $token ) && isset( self::$loops[ $token ] ) ) {
+			$query->set( 'suppress_filters', false );
+		}
 	}
 
 	/**

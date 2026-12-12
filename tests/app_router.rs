@@ -4453,6 +4453,8 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
     for taxonomy in ["sp_areas", "sp_tags"] {
         assert_eq!(seen["encoded terms"][taxonomy], json!([kyoto, kyoto]), "{seen}");
     }
+    let entries: Vec<_> = (1..=127).map(|position| format!("Entry {position}")).collect();
+    assert_eq!(seen["large archive"], json!([entries.len(), entries]));
     // A feed's ETag is its document's: each page has its own, sending one back is a 304, and the
     // feed carries no Last-Modified of core's (the newest post of a public type, never a kind's).
     assert_eq!(seen["etag"], json!([true, 304, false]), "{seen}");

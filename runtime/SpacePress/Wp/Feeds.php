@@ -657,7 +657,8 @@ final class Feeds {
 		$types = array_values( array_unique( array_map( fn ( string $name ): string => $this->kinds[ $name ]['type'], $kinds ) ) );
 		$query->set( 'post_type', 1 === count( $types ) ? $types[0] : $types );
 		$query->set( 'post__in', array() === $this->items ? array( 0 ) : array_keys( $this->items ) );
-		$query->set( 'orderby', 'post__in' );
+		// exactly() supplies the feed order without a variable-length SQL FIELD() call.
+		$query->set( 'orderby', 'none' );
 		$query->set( 'posts_per_rss', $size );
 		$query->set( 'paged', 0 );
 		$query->set( 'ignore_sticky_posts', true );
