@@ -106,6 +106,7 @@ test('packageSourceZip emits a deterministic, unzippable trimmed archive with SO
     assert.match(manifest, /^name = "spacepress"$/m);
 
     await readFile(path.join(extracted, 'src/host.rs'), 'utf8');
+    await readFile(path.join(extracted, 'types/spacepress/stubs/app.mjs'), 'utf8');
     await readFile(path.join(extracted, 'scripts/dev/studio-download.mjs'), 'utf8');
     await readFile(path.join(extracted, 'runtime/SpacePress/Wp/Plugin.php'), 'utf8');
     await assert.rejects(readFile(path.join(extracted, 'CONTRIBUTING.md'), 'utf8'));
