@@ -545,9 +545,9 @@ pub const BINARY_GLOBALS: &[&str] = &[
 ];
 
 /// The byte globals typed TypeScript may use, as checked JavaScript values (with the global
-/// `Buffer`, compile/host.rs). The other typed arrays, DataView, Blob and File stay in imported
+/// `Buffer`, compile/host.rs). The other typed arrays, DataView and File stay in imported
 /// JavaScript.
-pub const TYPED_BINARY_GLOBALS: &[&str] = &["ArrayBuffer", "Uint8Array", "TextEncoder", "TextDecoder"];
+pub const TYPED_BINARY_GLOBALS: &[&str] = &["ArrayBuffer", "Uint8Array", "TextEncoder", "TextDecoder", "Blob"];
 
 /// `globalThis` members that host-globals work owns. Detecting them stays refused
 /// until that work defines what SpacePress provides.
@@ -766,7 +766,11 @@ impl<'p> Evaluator<'p> {
     /// run. An unknown name is refused at its import, with the closest registered name.
     pub fn bind_db(&mut self, kinds: &IndexMap<String, Value>) -> Result<(), Diag> {
         self.db_kinds = Some(kinds.clone());
-        let dir = self.program.layout.root().to_string();
+        let where_str = if self.program.layout.is_root() {
+            "the project root".to_string()
+        } else {
+            format!("a module under {}/", self.program.layout.root())
+        };
         for (scope, local, name, span) in std::mem::take(&mut self.db_imports) {
             let Some(value) = kinds.get(&name) else {
                 let mut d = Diag::new(span, format!("\"spacepress/server/db\" has no kind named `{name}`"));
@@ -774,7 +778,7 @@ impl<'p> Evaluator<'p> {
                     d = d.help(format!("did you mean `{s}`?"));
                 } else {
                     d = d.help(format!(
-                        "export the kind from a module under {dir}/, e.g. `export const posts = collection({{ ... }})`"
+                        "export the kind from {where_str}, e.g. `export const posts = collection({{ ... }})`"
                     ));
                 }
                 return Err(d);
@@ -5555,11 +5559,11 @@ fn client_react_export(source: &str, name: &str, span: Span) -> R<Value> {
             format!("write `import {{ {name} }} from \"react\"`"),
         );
     }
-    if matches!(name, "useQuery" | "createHooks" | "useCart") {
+    if matches!(name, "createHooks" | "useCart") {
         return err_help(
             span,
             format!("`{name}` is for external React frontends or @spacepress/frontend islands"),
-            "in SpacePress Interactivity API \"use client\" components, use `useLive(api.<kind>.list(...))` and `useMutation(api.actions.<name>)` from \"spacepress/react\"",
+            "in SpacePress Interactivity API \"use client\" components, use `useQuery(api.<kind>.list, args)` (or `useLive(...)`) and `useMutation(api.<name>)` from \"spacepress/react\"",
         );
     }
     let mut d = Diag::new(span, format!("\"{source}\" has no export named `{name}`"));

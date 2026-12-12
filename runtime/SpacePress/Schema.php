@@ -17,7 +17,8 @@ namespace SpacePress;
  */
 final class Schema {
 
-	public const SERIES = '0.3';
+	public const SERIES            = '1.0';
+	public const COMPATIBLE_SERIES = array( self::SERIES, '0.3' );
 
 	/** The role ladder, lowest first; guests (§6.2) sit below subscribers. */
 	public const ROLES         = array( 'guest', 'subscriber', 'author', 'editor', 'admin' );
@@ -39,7 +40,7 @@ final class Schema {
 			throw new \RuntimeException( 'schema.php version 5 required; rebuild with this SpacePress version' );
 		}
 
-		if ( ( $raw['runtime'] ?? null ) !== self::SERIES ) {
+		if ( ! in_array( $raw['runtime'] ?? null, self::COMPATIBLE_SERIES, true ) ) {
 			$series = $raw['runtime'] ?? '(missing)';
 			throw new \RuntimeException( "schema.php built for runtime $series; this runtime is " . self::SERIES . '; rebuild with this SpacePress version' );
 		}
@@ -125,6 +126,28 @@ final class Schema {
 	/** @return array<string, array> */
 	public function collections(): array {
 		return $this->raw['collections'] ?? array();
+	}
+
+	/** Whether this app declares or uses WordPress's native `posts` collection. */
+	public function has_native_posts(): bool {
+		foreach ( $this->collections() as $collection ) {
+			if ( true === ( $collection['native'] ?? false ) && 'post' === ( $collection['wp']['postType'] ?? null ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/** Whether any collection in this app enables WordPress comments. */
+	public function has_comments(): bool {
+		foreach ( $this->collections() as $collection ) {
+			if ( true === ( $collection['comments'] ?? false ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -336,6 +359,73 @@ final class Schema {
 	}
 
 	/**
+	 * The 1:1 shadow index table name (without `$wpdb->prefix`) for a post-backed collection's
+	 * declared custom meta columns (`sp__meta_<kind>`), or null when the collection has none.
+	 * Requires an explicit compiled `metaTable` and at least one eligible shadow column so
+	 * collections without compiled shadow columns (including runtime-added collections and
+	 * collections whose compiled fields were all removed) never write to a stale or missing table.
+	 */
+	public function meta_table( string $collection ): ?string {
+		$spec = $this->collection( $collection );
+		if ( ! isset( $spec['metaTable'] ) || ! is_string( $spec['metaTable'] ) || '' === $spec['metaTable'] ) {
+			return null;
+		}
+		if ( ! ( $spec['editor'] ?? false ) || ( $spec['wp'] ?? null ) === null || isset( $spec['commerce'] ) || ( $spec['taxonomy'] ?? false ) ) {
+			return null;
+		}
+
+		return self::shadow_columns( $spec ) !== array() ? $spec['metaTable'] : null;
+	}
+
+	/**
+	 * Declared custom meta columns of a post-backed collection indexed in `{prefix}sp__meta_<kind>`,
+	 * keyed by logical column name. Excludes core `wp_posts` columns, system/derived columns,
+	 * `refList` join-table columns, internal shadow columns (`post_id`, `_live`), and runtime-added
+	 * columns outside `metaColumns`.
+	 *
+	 * @return array<string, array>
+	 */
+	public static function shadow_columns( array $spec ): array {
+		if ( ! isset( $spec['metaTable'] ) || ! is_string( $spec['metaTable'] ) || '' === $spec['metaTable'] ) {
+			return array();
+		}
+		if ( ! ( $spec['editor'] ?? false ) || ( $spec['wp'] ?? null ) === null || isset( $spec['commerce'] ) || ( $spec['taxonomy'] ?? false ) ) {
+			return array();
+		}
+		$core     = array_flip(
+			array_filter(
+				array(
+					$spec['primaryKey'] ?? 'id',
+					$spec['title'] ?? null,
+					$spec['content'] ?? null,
+					$spec['slug'] ?? null,
+					$spec['excerpt'] ?? null,
+				)
+			)
+		);
+		$compiled = isset( $spec['metaColumns'] ) && is_array( $spec['metaColumns'] )
+			? array_flip( array_map( 'strval', $spec['metaColumns'] ) )
+			: null;
+		$out      = array();
+		foreach ( $spec['columns'] ?? array() as $col => $def ) {
+			$col  = (string) $col;
+			$phys = is_string( $def['column'] ?? null ) && '' !== $def['column'] ? $def['column'] : $col;
+			if ( isset( $core[ $col ] ) || ( $def['system'] ?? false ) || ( $def['derived'] ?? false ) || ( $def['type'] ?? null ) === 'refList' ) {
+				continue;
+			}
+			if ( strcasecmp( $phys, 'post_id' ) === 0 || strcasecmp( $phys, '_live' ) === 0 ) {
+				continue;
+			}
+			if ( null !== $compiled && ! isset( $compiled[ $col ] ) ) {
+				continue;
+			}
+			$out[ $col ] = $def;
+		}
+
+		return $out;
+	}
+
+	/**
 	 * How comments behave on a collection (spec §2.3): `guests` (bool), `moderation` ("none",
 	 * "first-time" or "all"), `threaded` (reply depth, 1 is flat), `closeAfterDays` (int, or null for
 	 * never, counted from the item's publish date) and `types` (comment types allowed besides normal
@@ -363,8 +453,12 @@ final class Schema {
 			?? throw HttpError::notFound( "Unknown action '$name'" );
 	}
 
-	/** Public description (§2): no function names, hooks, beforeCreateFills or WP identifiers. */
-	public function describe(): array {
+	/**
+	 * Pure in-memory collection and global metadata (no runtime diagnostics, DB queries, or extensions).
+	 *
+	 * @return array{collections: array<string, array>, globals: array<string, array>}
+	 */
+	public function describe_model(): array {
 		$collections = array();
 		foreach ( $this->kinds() as $name => $c ) {
 			$collections[ $name ] = array(
@@ -402,7 +496,19 @@ final class Schema {
 				'access' => array_map( self::access_summary( ... ), Access::globalRules( $g ) ),
 			) + ( isset( $g['ui'] ) ? array( 'ui' => $g['ui'] ) : array() );
 		}
-		$actions = array();
+
+		return array(
+			'collections' => $collections,
+			'globals'     => $globals,
+		);
+	}
+
+	/** Public description (§2): no function names, hooks, beforeCreateFills or WP identifiers. */
+	public function describe(): array {
+		$model       = $this->describe_model();
+		$collections = $model['collections'];
+		$globals     = $model['globals'];
+		$actions     = array();
 		foreach ( $this->actions() as $name => $a ) {
 			$actions[ $name ] = array(
 				'input'      => array_map( self::public_column( ... ), $a['input'] ?? array() ),
@@ -579,7 +685,7 @@ final class Schema {
 			'real' => is_int( $v ) ? $v : ( is_float( $v ) && Js::isFinite( $v ) ? $v : throw $bad() ),
 			'text', 'richText' => is_string( $v ) ? $v : throw $bad(),
 			'email' => is_string( $v ) && filter_var( $v, FILTER_VALIDATE_EMAIL ) !== false ? $v : throw $bad(),
-			'url' => is_string( $v ) && preg_match( '#^https?://#i', $v ) && filter_var( $v, FILTER_VALIDATE_URL ) !== false ? $v : throw $bad(),
+			'url' => is_string( $v ) && self::is_url( $v ) ? $v : throw $bad(),
 			'slug' => is_string( $v ) && strlen( $v ) <= 200 && preg_match( self::SLUG_RE, $v ) ? $v : throw $bad(),
 			'boolean' => is_bool( $v ) ? $v : throw $bad(),
 			'timestamp' => self::timestamp( $v ) ?? throw $bad(),
@@ -807,6 +913,66 @@ final class Schema {
 		$leap         = 0 === $y % 4 && ( 0 !== $y % 100 || 0 === $y % 400 );
 
 		return $mo >= 1 && $mo <= 12 && $d >= 1 && $d <= array( 31, $leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 )[ $mo - 1 ];
+	}
+
+	/**
+	 * Absolute http(s) URL or IRI: starts with http:// or https:// (case-insensitive), contains no
+	 * ASCII control characters (\x00-\x1F, \x7F) or ASCII spaces, and validates once non-ASCII
+	 * UTF-8 bytes in userinfo/path/query/fragment are percent-encoded and IDN hosts are converted
+	 * to ASCII via UTS#46.
+	 */
+	private static function is_url( string $v ): bool {
+		if ( 1 !== preg_match( '//u', $v ) || 1 !== preg_match( '#^https?://#i', $v ) || 1 === preg_match( '/[\x00-\x20\x7F]/', $v ) ) {
+			return false;
+		}
+		if ( 1 !== preg_match( '#^(https?://)([^/?\#]*)(.*)$#is', $v, $m ) ) {
+			return false;
+		}
+		$scheme    = $m[1];
+		$authority = $m[2];
+		$rest      = $m[3];
+		$encode    = static fn ( string $s ): string => (string) preg_replace_callback(
+			'/[\x80-\xFF]/',
+			static fn ( array $b ): string => sprintf( '%%%02X', ord( $b[0] ) ),
+			$s
+		);
+
+		$userinfo = '';
+		$hostport = $authority;
+		$at       = strrpos( $authority, '@' );
+		if ( false !== $at ) {
+			$userinfo = $encode( substr( $authority, 0, $at ) ) . '@';
+			$hostport = substr( $authority, $at + 1 );
+		}
+		if ( '' === $hostport ) {
+			return false;
+		}
+		if ( '[' !== $hostport[0] ) {
+			$colon = strrpos( $hostport, ':' );
+			$host  = false === $colon ? $hostport : substr( $hostport, 0, $colon );
+			$port  = false === $colon ? '' : substr( $hostport, $colon );
+			if ( '' === $host ) {
+				return false;
+			}
+			if ( 1 === preg_match( '/[\x80-\xFF]/', $host ) ) {
+				$idna = \SpacePress\Vendor\Rowbot\Idna\Idna::toAscii(
+					$host,
+					array(
+						'UseSTD3ASCIIRules'       => true,
+						'Transitional_Processing' => false,
+						'VerifyDnsLength'         => true,
+					)
+				);
+				if ( $idna->hasErrors() || '' === $idna->getDomain() ) {
+					return false;
+				}
+				$host = $idna->getDomain();
+			}
+			$hostport = $host . $port;
+		}
+		$ascii = $scheme . $userinfo . $hostport . $encode( $rest );
+
+		return false !== filter_var( $ascii, FILTER_VALIDATE_URL );
 	}
 
 	/** Stored JSON text (written by this runtime, so valid; unreadable text decodes to null). */

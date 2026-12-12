@@ -351,6 +351,11 @@ final class AppRouter {
 		if ( ! $parse ) {
 			return $parse;
 		}
+		// WordPress reads the REST query var from the URL or form body when it parses the request.
+		// Leave it to WordPress to validate the route and run its permission checks.
+		if ( ! empty( $_GET['rest_route'] ) || ! empty( $_POST['rest_route'] ) ) {
+			return $parse;
+		}
 		$path = $this->path();
 		// A root catch-all never answers WordPress's, SpacePress's or the host's own paths (the host's
 		// `/__spacefast/connectors/*` and `/__spacefast/client.js` among them), as `claim()` doesn't.
@@ -470,7 +475,7 @@ final class AppRouter {
 		if ( is_admin() || wp_doing_ajax() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || ! in_array( $_SERVER['REQUEST_METHOD'] ?? 'GET', array( 'GET', 'HEAD' ), true ) ) {
 			return;
 		}
-		if ( is_feed() || is_robots() || is_trackback() || is_favicon() || is_embed() ) {
+		if ( is_robots() || is_trackback() || is_favicon() || is_embed() ) {
 			return;
 		}
 		$path = $this->path();
@@ -479,6 +484,18 @@ final class AppRouter {
 		}
 		$match = $this->match_path( \SpacePress\Commerce\Module::routePath( $this->plugin, $path ) );
 		$page  = null === $match ? null : ( $match['route']['page'] ?? null );
+		if ( is_feed() ) {
+			// Leave WordPress feeds (including `/?feed=rss2` and per-item feeds) alone unless the app
+			// explicitly defines a page route under `/feed` (only permitted without native posts).
+			$pattern = null === $match ? '' : (string) $match['route']['pattern'];
+			if ( null === $page || ( '/feed' !== $pattern && ! str_starts_with( $pattern, '/feed/' ) ) ) {
+				return;
+			}
+			global $wp_query;
+			if ( $wp_query instanceof \WP_Query ) {
+				$wp_query->is_feed = false;
+			}
+		}
 		if ( null === $page ) {
 			// A URL WordPress resolved itself (a post, an archive, search) keeps its theme
 			// template; anything else is the app's 404.
@@ -1252,7 +1269,12 @@ final class AppRouter {
 					if ( ( $page['search'] ?? null ) !== null ) {
 						$props->p['search'] = $this->search( $page['search'] );
 					}
-					Seam::asViewer( $viewer, fn (): array => $this->render( $page, $layouts, $props ) );
+					Seam::asViewer(
+						$viewer,
+						function () use ( $page, $layouts, $props ): void {
+							$this->render_region( $page, $layouts, $props );
+						}
+					);
 				}
 			);
 		} catch ( Halt ) {
@@ -1392,6 +1414,40 @@ final class AppRouter {
 		// Rendering runs every component now, so their reads happen inside the visitor binding.
 		$body = Html::child( $html );
 		return array( self::head( $metadata ), $body );
+	}
+
+	/**
+	 * Targeted render for a single `<Live>` region: skips page/layout metadata and avoids wrapping
+	 * layouts unless the targeted region itself lives inside a layout.
+	 *
+	 * @param list<array<string, mixed>> $layouts
+	 */
+	private function render_region( array $page, array $layouts, JsObject $props ): void {
+		Navigation::reset();
+		\SpacePress\Render\Forms::reset();
+		$fn   = '\\SpacePressApp\\' . $page['component'];
+		$html = Html::component( $fn( ... ), $props );
+		Html::child( $html );
+		if ( \SpacePress\Render\Live::captured_found() || array() === $layouts ) {
+			return;
+		}
+		foreach ( array_reverse( $layouts ) as $layout ) {
+			if ( ( $layout['chrome'] ?? true ) === false ) {
+				continue;
+			}
+			$layout_props = new JsObject(
+				array(
+					'params'   => $props->p['params'],
+					'user'     => $props->p['user'] ?? null,
+					'children' => Html::raw( '' ),
+				)
+			);
+			$layout_fn    = '\\SpacePressApp\\' . $layout['component'];
+			Html::child( Html::component( $layout_fn( ... ), $layout_props ) );
+			if ( \SpacePress\Render\Live::captured_found() ) {
+				return;
+			}
+		}
 	}
 
 	/**
@@ -2013,6 +2069,25 @@ final class AppRouter {
 		remove_action( 'wp_head', '_wp_render_title_tag', 1 );
 		remove_action( 'wp_head', '_block_template_render_title_tag', 1 );
 		remove_action( 'wp_head', 'rel_canonical' );
+		// Capability-driven <head>: strip blog/XML-RPC defaults that the app does not declare.
+		$has_native_posts = $this->plugin->schema->has_native_posts();
+		$has_comments     = $this->plugin->schema->has_comments();
+		if ( ! $this->plugin->schema->xmlrpc() ) {
+			remove_action( 'wp_head', 'rsd_link' );
+		}
+		if ( ! $has_native_posts || ! is_singular( 'post' ) ) {
+			remove_action( 'wp_head', 'wp_shortlink_wp_head', 10 );
+		}
+		if ( ! $has_native_posts ) {
+			remove_action( 'wp_head', 'feed_links', 2 );
+		}
+		if ( ! $has_native_posts && ! $has_comments ) {
+			remove_action( 'wp_head', 'feed_links_extra', 3 );
+		}
+		if ( ! $has_comments ) {
+			add_filter( 'feed_links_show_comments_feed', '__return_false' );
+			add_filter( 'feed_links_extra_show_post_comments_feed', '__return_false' );
+		}
 		$robots = $head['robots'] ?? null;
 		if ( \SpacePress\Render\SearchView::marked() || \SpacePress\Commerce\Module::privateRequest( $this->plugin ) ) {
 			// A results page is no page to index: as the header and the meta tag.

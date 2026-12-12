@@ -1457,6 +1457,27 @@ fn mcp_check_returns_the_envelope_first_check_json_prints_and_sees_edits() {
     let refused = mcp.call("schema", serde_json::json!({}));
     assert_eq!(refused["isError"], true);
     assert_eq!(refused["structuredContent"], broken);
+    // A project that compiles but doesn't type-check: the type errors, with no tsconfig.json.
+    std::fs::write(
+        &config,
+        format!("{CONFIG}const probe = {{ a: \"x\" }} satisfies {{ a: number }};\n"),
+    )
+    .unwrap();
+    let mistyped = mcp.ok("check", serde_json::json!({}));
+    assert_eq!(mistyped["ok"], false);
+    assert_eq!(
+        mistyped["typeDiagnostics"],
+        serde_json::json!([{
+            "file": "spacepress.config.ts", "line": 4, "column": 17, "code": "TS2322", "severity": "error",
+            "message": "Type 'string' is not assignable to type 'number'.",
+        }])
+    );
+    let printed = first().arg("check").arg(project.path()).output().unwrap();
+    assert_eq!(printed.status.code(), Some(1));
+    assert_eq!(
+        text(&printed.stderr),
+        "spacepress.config.ts(4,17): error TS2322: Type 'string' is not assignable to type 'number'.\nerror: 1 type error\n"
+    );
     std::fs::write(&config, CONFIG).unwrap();
     assert_eq!(mcp.ok("schema", serde_json::json!({}))["name"], "clilane");
     // Checking wrote nothing into the project.
@@ -1896,6 +1917,25 @@ fn running(file: &Path) -> bool {
             .success()
 }
 
+// The server waits for its direct child. The OS may still be reaping the
+// grandchild when the reply arrives, and kill -0 sees its pid until then.
+#[cfg(unix)]
+fn assert_command_stopped(file: &Path) {
+    let pid = std::fs::read_to_string(file).unwrap();
+    let pid = pid
+        .trim()
+        .parse::<u32>()
+        .expect("the site command recorded its child's pid");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while running(file) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the site command's child {pid} is still running"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn mcp_stops_a_command_at_the_timeout_and_when_the_request_is_cancelled() {
@@ -1924,7 +1964,7 @@ fn mcp_stops_a_command_at_the_timeout_and_when_the_request_is_cancelled() {
     );
     let started = stuck(pids.path());
     assert_eq!(started.len(), 1);
-    assert!(!running(&started[0]), "the command the site command started is gone");
+    assert_command_stopped(&started[0]);
     mcp.finish();
     std::fs::remove_file(&started[0]).unwrap();
 
@@ -1949,7 +1989,7 @@ fn mcp_stops_a_command_at_the_timeout_and_when_the_request_is_cancelled() {
     let discovered = mcp.request("server/discover", serde_json::json!({}));
     assert!(discovered.get("result").is_some(), "{discovered}");
     assert!(started.elapsed() < std::time::Duration::from_secs(60));
-    assert!(!running(&stuck(pids.path())[0]), "the cancelled command is gone");
+    assert_command_stopped(&stuck(pids.path())[0]);
     // A request cancelled while it waits its turn never runs: two queued, the first cancelled.
     mcp.write(
         &serde_json::json!({ "jsonrpc": "2.0", "id": "queued", "method": "tools/call",

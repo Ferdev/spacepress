@@ -423,6 +423,23 @@ fn collection(out: &mut String, c: &Collection) {
         if c.native {
             let _ = writeln!(out, "            'native' => true,");
         }
+        let shadow_cols = c.shadow_meta_columns();
+        if !shadow_cols.is_empty() {
+            let _ = writeln!(
+                out,
+                "            'metaTable' => {},",
+                php_str(&format!("sp__meta_{}", c.table))
+            );
+            let _ = writeln!(
+                out,
+                "            'metaColumns' => [{}],",
+                shadow_cols
+                    .iter()
+                    .map(|col| php_str(&col.name))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
         let _ = writeln!(out, "            'table' => null,");
     } else {
         let _ = writeln!(out, "            'wp' => null,");
@@ -824,7 +841,7 @@ pub(crate) fn render_with_variants(schema: &Schema, variants: &crate::assets::re
         let _ = writeln!(
             out,
             "        'reserved' => [{}],",
-            crate::app::RESERVED_SP
+            crate::kind_url::app_reserved_segments(schema.has_native_posts())
                 .iter()
                 .map(|r| php_str(r))
                 .collect::<Vec<_>>()

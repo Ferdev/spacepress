@@ -28,6 +28,7 @@ pub const CLIENT_HOOKS: &[&str] = &[
     "useMount",
     "useEvent",
     "sharedState",
+    "useQuery",
     "useLive",
     "useMutation",
     "uploadFile",
@@ -41,6 +42,7 @@ pub const INTERACTIVE_HOOKS: &[&str] = &[
     "useEvent",
     "useRef",
     "sharedState",
+    "useQuery",
     "useLive",
     "useMutation",
     "uploadFile",
@@ -56,6 +58,7 @@ pub const HOOKS: &[&str] = &[
     "useEvent",
     "useRef",
     "sharedState",
+    "useQuery",
     "useLive",
     "useMutation",
     "uploadFile",
@@ -98,9 +101,44 @@ pub enum Binding {
     Shared,
     /// An imported CSS module's class map, known at build time: inlined as a JavaScript object.
     Static(String),
-    /// The item of a list a `data-wp-each--<name>` template renders: `context.<name>`, set per
-    /// item by the Interactivity runtime.
-    Item,
+}
+
+/// One derived getter in the store: its expression and the reactive list items in scope where it
+/// was written (empty for component-level derived `const`s).
+#[derive(Debug, Clone)]
+pub struct Derived {
+    pub name: String,
+    pub expr: Expr,
+    pub items: BTreeSet<String>,
+}
+
+/// One action handler in the store: its function and the reactive list items in scope where it was
+/// written (empty for component-level handlers).
+#[derive(Debug, Clone)]
+pub struct Action {
+    pub name: String,
+    pub func: Rc<Func>,
+    pub items: BTreeSet<String>,
+}
+
+/// One `useQuery(...)` / `useLive(...)` subscription in a client component.
+#[derive(Debug, Clone)]
+pub struct LiveQuery {
+    pub field: String,
+    pub kind: String,
+    pub op: String,
+    pub id: Option<Expr>,
+    pub query: Expr,
+    pub enabled: Expr,
+    pub reactive: bool,
+}
+
+/// One `useMutation(api.<action>, { optimistic? })` binding in a client component.
+#[derive(Debug, Clone)]
+pub struct MutationSpec {
+    pub field: String,
+    pub action: String,
+    pub optimistic: Option<Rc<Func>>,
 }
 
 #[derive(Debug, Default)]
@@ -112,10 +150,12 @@ pub struct Analysis {
     pub bindings: BTreeMap<String, Binding>,
     /// useState fields in source order: (field, initial expression).
     pub state: Vec<(String, Expr)>,
-    /// Derived consts in source order.
-    pub derived: Vec<(String, Expr)>,
-    /// Named handler functions (`const inc = () => …` / `function inc() {…}`).
-    pub actions: Vec<(String, Rc<Func>)>,
+    /// Derived consts and markup getters in source order.
+    pub derived: Vec<Derived>,
+    /// The derived consts whose value can change in the browser ([`Analysis::dynamic_derived`]).
+    pub dynamic: BTreeSet<String>,
+    /// Named and inline handler functions (`const inc = () => …` / `function inc() {…}`).
+    pub actions: Vec<Action>,
     /// Inline handlers in JSX get a generated name: span → name.
     pub inline: BTreeMap<(u32, u32), String>,
     /// `useEffect(fn, deps)` / `useWatch(fn)` (watch) and `useMount(fn)` / `useEffect(fn, [])` (init) callbacks.
@@ -133,12 +173,12 @@ pub struct Analysis {
     pub shared: Vec<(String, Expr)>,
     /// The props the component destructures, in order.
     pub props: Vec<String>,
-    /// `const todos = useLive(api.todos.list({ where, limit }))`: (field, kind, args, enabled).
+    /// `const todos = useQuery(api.todos.list, reactiveArgs)` / `useLive(api.todos.list({ ... }))`.
     /// The field is a context value `{ data, error, loading }` the server seeds and the browser keeps current.
-    pub live: Vec<(String, String, Expr, Expr)>,
-    /// `const add = useMutation(api.actions.addNote)`: (field, action name).
+    pub live: Vec<LiveQuery>,
+    /// `const add = useMutation(api.addNote, { optimistic? })`.
     /// The field is a reactive context object `{ pending, error }`.
-    pub mutations: Vec<(String, String)>,
+    pub mutations: Vec<MutationSpec>,
     /// Each `useRef()` an element's `ref={name}` attached, with that attribute's place in the
     /// source (generator A records them; a conditional's element compiles twice).
     pub refs: BTreeMap<String, (u32, u32)>,
@@ -355,11 +395,7 @@ pub fn analyse(
             s => s,
         };
         match stmt {
-            Stmt::Decl { pat, .. } => {
-                let mut names = Vec::new();
-                pat.bindings(&mut names);
-                a.module_names.extend(names.into_iter().map(|(n, _)| n.to_string()));
-            }
+            Stmt::Decl { pat, .. } => bind_names(pat, &mut a.module_names),
             Stmt::Func(func) => a.module_names.extend(func.name.clone()),
             Stmt::Import { specs, .. } => a.module_names.extend(specs.iter().map(|s| s.local.clone())),
             _ => {}
@@ -522,22 +558,25 @@ pub fn analyse(
                                 a.bindings.insert(s, Binding::Setter { field: name });
                             }
                         }
-                        "useLive" => {
+                        hook_name @ ("useLive" | "useQuery") => {
                             let Pat::Id(name, _) = pat else {
                                 return Err(refuse(
                                     *span,
-                                    "`useLive` is assigned to a name",
-                                    "write `const todos = useLive(api.todos.list({ where: { done: false } }))`",
+                                    format!("`{hook_name}` is assigned to a name"),
+                                    format!(
+                                        "write `const todos = {hook_name}(api.todos.list, {{ where: {{ done: false }} }})`"
+                                    ),
                                 ));
                             };
-                            let help = "import `{ api }` from \"../_generated/api\" and write `useLive(api.todos.list({ where: { done: false }, limit: 20 }))`";
-                            let (first_arg, opt_arg) = match args.as_slice() {
-                                [ArrEl::Item(first)] => (first, None),
-                                [ArrEl::Item(first), opt] => (first, Some(opt)),
+                            let help = format!(
+                                "import `{{ api }}` from \"../_generated/api\" and write `{hook_name}(api.todos.list, {{ where: {{ done: false }}, limit: 20 }})`"
+                            );
+                            let first_arg = match args.first() {
+                                Some(ArrEl::Item(first)) if args.len() <= 3 => first,
                                 _ => {
                                     return Err(refuse(
                                         init.span,
-                                        "`useLive` takes a typed query from `_generated/api` and optional `{ enabled }`",
+                                        format!("`{hook_name}` takes a typed query from `_generated/api`"),
                                         help,
                                     ));
                                 }
@@ -545,63 +584,89 @@ pub fn analyse(
                             if let ExprKind::Str(k) = &first_arg.kind {
                                 return Err(refuse(
                                     first_arg.span,
-                                    "`useLive` takes a typed query from `_generated/api`, not a string",
+                                    format!("`{hook_name}` takes a typed query from `_generated/api`, not a string"),
                                     format!(
-                                        "import `{{ api }}` from \"../_generated/api\" and write `useLive(api.{k}.list({{ limit: 20 }}))`"
+                                        "import `{{ api }}` from \"../_generated/api\" and write `{hook_name}(api.{k}.list({{ limit: 20 }}))`"
                                     ),
                                 ));
                             }
-                            let (kind, query) = match &first_arg.kind {
+                            let parse_options = |opt: Option<&ArrEl>| -> Result<Expr> {
+                                match opt {
+                                    None => Ok(Expr {
+                                        kind: ExprKind::Bool(true),
+                                        span: init.span,
+                                    }),
+                                    Some(ArrEl::Item(Expr {
+                                        kind: ExprKind::Object(props),
+                                        span: ospan,
+                                    })) => {
+                                        let mut enabled = Expr {
+                                            kind: ExprKind::Bool(true),
+                                            span: *ospan,
+                                        };
+                                        for p in props {
+                                            match p {
+                                                Prop::KV(PropKey::Static(k), v) if k == "enabled" => {
+                                                    enabled = v.clone();
+                                                }
+                                                _ => {
+                                                    return Err(refuse(
+                                                        *ospan,
+                                                        format!("`{hook_name}` options are `{{ enabled }}`"),
+                                                        "the server's answer seeds the read, so there is no `seed` option",
+                                                    ));
+                                                }
+                                            }
+                                        }
+                                        Ok(enabled)
+                                    }
+                                    Some(ArrEl::Item(o)) | Some(ArrEl::Spread(o)) => Err(refuse(
+                                        o.span,
+                                        format!("`{hook_name}` options are an object"),
+                                        "write `{ enabled: false }`",
+                                    )),
+                                }
+                            };
+                            let empty_obj = |s: Span| Expr {
+                                kind: ExprKind::Object(Vec::new()),
+                                span: s,
+                            };
+                            let (kind, op, id_expr, query, enabled) = match &first_arg.kind {
+                                // Form 1: `useQuery(api.<kind>.list(args?), { enabled }?)` / `.get(id, args?)` / `.count(args?)`
                                 ExprKind::Call {
                                     callee,
-                                    args: list_args,
+                                    args: call_args,
                                     optional: false,
                                     ..
-                                } => match &callee.kind {
-                                    ExprKind::Member {
-                                        obj,
-                                        prop,
-                                        optional: false,
-                                        ..
-                                    } if prop == "list" => match &obj.kind {
+                                } => {
+                                    if args.len() > 2 {
+                                        return Err(refuse(
+                                            init.span,
+                                            format!(
+                                                "`{hook_name}` takes a typed query from `_generated/api` and optional `{{ enabled }}`"
+                                            ),
+                                            help,
+                                        ));
+                                    }
+                                    let (kind, op) = match &callee.kind {
                                         ExprKind::Member {
-                                            obj: root,
-                                            prop: kind,
+                                            obj,
+                                            prop,
                                             optional: false,
                                             ..
-                                        } => match &root.kind {
-                                            ExprKind::Ident(api_name)
-                                                if a.bindings.get(api_name) == Some(&Binding::GeneratedApi) =>
-                                            {
-                                                let query = match list_args.as_slice() {
-                                                    [] => Expr {
-                                                        kind: ExprKind::Object(Vec::new()),
-                                                        span: first_arg.span,
-                                                    },
-                                                    [ArrEl::Item(q)] => q.clone(),
-                                                    [ArrEl::Spread(x), ..] => {
-                                                        return Err(refuse(
-                                                            x.span,
-                                                            "`useLive` takes its query as an object",
-                                                            help,
-                                                        ));
-                                                    }
-                                                    _ => {
-                                                        return Err(refuse(
-                                                            first_arg.span,
-                                                            format!(
-                                                                "`api.{kind}.list()` takes an optional query object"
-                                                            ),
-                                                            help,
-                                                        ));
-                                                    }
-                                                };
-                                                (kind.clone(), query)
+                                        } if matches!(prop.as_str(), "list" | "get" | "count") => match &obj.kind {
+                                            ExprKind::Member {
+                                                obj: root,
+                                                prop: kind,
+                                                optional: false,
+                                                ..
+                                            } if matches!(&root.kind, ExprKind::Ident(api_name) if a.bindings.get(api_name) == Some(&Binding::GeneratedApi)) => {
+                                                (kind.clone(), prop.clone())
                                             }
                                             _ => {
                                                 return Err(refuse(
                                                     first_arg.span,
-                                                    "`useLive` takes a typed query from `_generated/api`",
+                                                    format!("`{hook_name}` takes a typed query from `_generated/api`"),
                                                     help,
                                                 ));
                                             }
@@ -609,86 +674,153 @@ pub fn analyse(
                                         _ => {
                                             return Err(refuse(
                                                 first_arg.span,
-                                                "`useLive` takes a typed query from `_generated/api`",
+                                                format!(
+                                                    "`{hook_name}` takes an `api.<kind>.list(...)`, `.get(...)`, or `.count(...)` query"
+                                                ),
                                                 help,
                                             ));
                                         }
-                                    },
-                                    _ => {
-                                        return Err(refuse(
-                                            first_arg.span,
-                                            "`useLive` takes an `api.<kind>.list(...)` query",
-                                            help,
-                                        ));
-                                    }
-                                },
+                                    };
+                                    let (id_expr, query) = if op == "get" {
+                                        match call_args.as_slice() {
+                                            [ArrEl::Item(id)] => (Some(id.clone()), empty_obj(first_arg.span)),
+                                            [ArrEl::Item(id), ArrEl::Item(q)] => (Some(id.clone()), q.clone()),
+                                            _ => {
+                                                return Err(refuse(
+                                                    first_arg.span,
+                                                    format!("`api.{kind}.get()` takes an id and optional query object"),
+                                                    help,
+                                                ));
+                                            }
+                                        }
+                                    } else {
+                                        match call_args.as_slice() {
+                                            [] => (None, empty_obj(first_arg.span)),
+                                            [ArrEl::Item(q)] => (None, q.clone()),
+                                            [ArrEl::Spread(x), ..] => {
+                                                return Err(refuse(
+                                                    x.span,
+                                                    format!("`{hook_name}` takes its query as an object"),
+                                                    help,
+                                                ));
+                                            }
+                                            _ => {
+                                                return Err(refuse(
+                                                    first_arg.span,
+                                                    format!("`api.{kind}.{op}()` takes an optional query object"),
+                                                    help,
+                                                ));
+                                            }
+                                        }
+                                    };
+                                    let enabled = parse_options(args.get(1))?;
+                                    (kind, op, id_expr, query, enabled)
+                                }
+                                // Form 2 (Convex-style): `useQuery(api.<kind>.list, reactiveArgs?, { enabled }?)`
+                                ExprKind::Member {
+                                    obj,
+                                    prop,
+                                    optional: false,
+                                    ..
+                                } if matches!(prop.as_str(), "list" | "get" | "count") => {
+                                    let kind = match &obj.kind {
+                                        ExprKind::Member {
+                                            obj: root,
+                                            prop: kind,
+                                            optional: false,
+                                            ..
+                                        } if matches!(&root.kind, ExprKind::Ident(api_name) if a.bindings.get(api_name) == Some(&Binding::GeneratedApi)) => {
+                                            kind.clone()
+                                        }
+                                        _ => {
+                                            return Err(refuse(
+                                                first_arg.span,
+                                                format!("`{hook_name}` takes a typed query from `_generated/api`"),
+                                                help,
+                                            ));
+                                        }
+                                    };
+                                    let op = prop.clone();
+                                    let (id_expr, query, skipped) = match args.get(1) {
+                                        None => {
+                                            if op == "get" {
+                                                return Err(refuse(
+                                                    init.span,
+                                                    format!("`{hook_name}(api.{kind}.get, id)` takes an id argument"),
+                                                    help,
+                                                ));
+                                            }
+                                            (None, empty_obj(first_arg.span), false)
+                                        }
+                                        Some(ArrEl::Item(Expr {
+                                            kind: ExprKind::Str(s), ..
+                                        })) if s == "skip" => (None, empty_obj(first_arg.span), true),
+                                        Some(ArrEl::Item(Expr {
+                                            kind: ExprKind::Null | ExprKind::Undefined | ExprKind::Bool(false),
+                                            ..
+                                        })) => (None, empty_obj(first_arg.span), true),
+                                        Some(ArrEl::Item(arg2)) => {
+                                            if op == "get" {
+                                                (Some(arg2.clone()), empty_obj(first_arg.span), false)
+                                            } else {
+                                                (None, arg2.clone(), false)
+                                            }
+                                        }
+                                        Some(ArrEl::Spread(x)) => {
+                                            return Err(refuse(
+                                                x.span,
+                                                format!("`{hook_name}` takes its query as an object"),
+                                                help,
+                                            ));
+                                        }
+                                    };
+                                    let enabled = if skipped {
+                                        Expr {
+                                            kind: ExprKind::Bool(false),
+                                            span: init.span,
+                                        }
+                                    } else {
+                                        parse_options(args.get(2))?
+                                    };
+                                    (kind, op, id_expr, query, enabled)
+                                }
                                 _ => {
                                     return Err(refuse(
                                         first_arg.span,
-                                        "`useLive` takes a typed query from `_generated/api`",
+                                        format!("`{hook_name}` takes a typed query from `_generated/api`"),
                                         help,
                                     ));
                                 }
                             };
-                            // The browser subscribes to the read the server answered: its arguments
-                            // come from props and literals, which both sides have.
-                            let mut fixed = true;
-                            visit(&query, &mut |x| {
-                                if let ExprKind::Ident(n) = &x.kind
-                                    && !matches!(
-                                        a.bindings.get(n),
-                                        Some(Binding::Prop) | Some(Binding::Static(_)) | None
-                                    )
-                                {
-                                    fixed = false;
-                                }
-                                if matches!(x.kind, ExprKind::Func(_) | ExprKind::Await(_)) {
-                                    fixed = false;
-                                }
-                            });
-                            if !fixed {
+                            // Reactive `useState` / derived / prop / computed arguments are supported!
+                            // Only async awaits and function literals inside query arguments are refused.
+                            let mut invalid_arg: Option<Span> = None;
+                            for expr in [&query, &enabled].into_iter().chain(id_expr.iter()) {
+                                visit(expr, &mut |x| {
+                                    if matches!(x.kind, ExprKind::Func(_) | ExprKind::Await(_)) {
+                                        invalid_arg.get_or_insert(x.span);
+                                    }
+                                });
+                            }
+                            if let Some(bad_span) = invalid_arg {
                                 return Err(refuse(
-                                    query.span,
-                                    "a `useLive` query reads props and literals only",
-                                    "pass what the query depends on as a prop; a query that follows state changes isn't supported yet",
+                                    bad_span,
+                                    format!("`{hook_name}` arguments must be synchronous data values"),
+                                    "pass state, props, derived values, or plain objects/literals as query arguments",
                                 ));
                             }
-                            let enabled = match opt_arg {
-                                None => Expr {
-                                    kind: ExprKind::Bool(true),
-                                    span: init.span,
-                                },
-                                Some(ArrEl::Item(Expr {
-                                    kind: ExprKind::Object(props),
-                                    span: ospan,
-                                })) => {
-                                    let mut enabled = Expr {
-                                        kind: ExprKind::Bool(true),
-                                        span: *ospan,
-                                    };
-                                    for p in props {
-                                        match p {
-                                            Prop::KV(PropKey::Static(k), v) if k == "enabled" => enabled = v.clone(),
-                                            _ => {
-                                                return Err(refuse(
-                                                    *ospan,
-                                                    "`useLive` options are `{ enabled }`",
-                                                    "the server's answer seeds the read, so there is no `seed` option",
-                                                ));
-                                            }
-                                        }
-                                    }
-                                    enabled
-                                }
-                                Some(ArrEl::Item(o)) | Some(ArrEl::Spread(o)) => {
-                                    return Err(refuse(
-                                        o.span,
-                                        "`useLive` options are an object",
-                                        "write `{ enabled: false }`",
-                                    ));
-                                }
-                            };
-                            a.live.push((name.clone(), kind, query, enabled));
+                            let reactive = a.reactive(&query, &[])
+                                || a.reactive(&enabled, &[])
+                                || id_expr.as_ref().is_some_and(|id| a.reactive(id, &[]));
+                            a.live.push(LiveQuery {
+                                field: name.clone(),
+                                kind,
+                                op,
+                                id: id_expr,
+                                query,
+                                enabled,
+                                reactive,
+                            });
                             a.bindings.insert(name.clone(), Binding::State { setter: None });
                         }
                         "useMutation" => {
@@ -701,12 +833,16 @@ pub fn analyse(
                             };
                             let help =
                                 "import `{ api }` from \"#sp/api\" and write `const save = useMutation(api.saveNote)`";
-                            let [ArrEl::Item(arg)] = args.as_slice() else {
-                                return Err(refuse(
-                                    init.span,
-                                    "`useMutation` takes an action reference from `#sp/api`",
-                                    help,
-                                ));
+                            let (arg, opt_arg) = match args.as_slice() {
+                                [ArrEl::Item(arg)] => (arg, None),
+                                [ArrEl::Item(arg), opt] => (arg, Some(opt)),
+                                _ => {
+                                    return Err(refuse(
+                                        init.span,
+                                        "`useMutation` takes an action reference from `#sp/api` and optional `{ optimistic }`",
+                                        help,
+                                    ));
+                                }
                             };
                             let action_name = match &arg.kind {
                                 ExprKind::Member {
@@ -761,7 +897,58 @@ pub fn analyse(
                                 }
                                 return Err(d);
                             }
-                            a.mutations.push((name.clone(), action_name.clone()));
+                            let optimistic = match opt_arg {
+                                None => None,
+                                Some(ArrEl::Item(Expr {
+                                    kind: ExprKind::Object(props),
+                                    span: ospan,
+                                })) => {
+                                    let mut found = None;
+                                    for p in props {
+                                        match p {
+                                            Prop::KV(PropKey::Static(k), v) if k == "optimistic" => match &v.kind {
+                                                ExprKind::Func(f) => {
+                                                    if f.is_async || f.is_generator {
+                                                        return Err(refuse(
+                                                            f.span,
+                                                            "`optimistic` must be synchronous",
+                                                            "apply optimistic cache updates synchronously so the UI updates with 0 ms latency",
+                                                        ));
+                                                    }
+                                                    found = Some(f.clone());
+                                                }
+                                                _ => {
+                                                    return Err(refuse(
+                                                        v.span,
+                                                        "`optimistic` must be a function `(store, args) => { ... }`",
+                                                        "write `{ optimistic(store, args) { store.setQuery(...); } }`",
+                                                    ));
+                                                }
+                                            },
+                                            _ => {
+                                                return Err(refuse(
+                                                    *ospan,
+                                                    "`useMutation` options are `{ optimistic }`",
+                                                    "write `useMutation(api.saveNote, { optimistic(store, args) { ... } })`",
+                                                ));
+                                            }
+                                        }
+                                    }
+                                    found
+                                }
+                                Some(ArrEl::Item(o)) | Some(ArrEl::Spread(o)) => {
+                                    return Err(refuse(
+                                        o.span,
+                                        "`useMutation` options are an object `{ optimistic }`",
+                                        "write `useMutation(api.saveNote, { optimistic(store, args) { ... } })`",
+                                    ));
+                                }
+                            };
+                            a.mutations.push(MutationSpec {
+                                field: name.clone(),
+                                action: action_name.clone(),
+                                optimistic,
+                            });
                             a.bindings.insert(name.clone(), Binding::Mutation(action_name));
                         }
                         "useRef" => {
@@ -799,16 +986,28 @@ pub fn analyse(
                     ));
                 };
                 if let ExprKind::Func(func) = &init.kind {
-                    a.actions.push((name.clone(), func.clone()));
+                    a.actions.push(Action {
+                        name: name.clone(),
+                        func: func.clone(),
+                        items: BTreeSet::new(),
+                    });
                     a.bindings.insert(name.clone(), Binding::Action);
                 } else {
-                    a.derived.push((name.clone(), init.clone()));
+                    a.derived.push(Derived {
+                        name: name.clone(),
+                        expr: init.clone(),
+                        items: BTreeSet::new(),
+                    });
                     a.bindings.insert(name.clone(), Binding::Derived);
                 }
             }
             Stmt::Func(func) => {
                 let name = func.name.clone().unwrap_or_default();
-                a.actions.push((name.clone(), func.clone()));
+                a.actions.push(Action {
+                    name: name.clone(),
+                    func: func.clone(),
+                    items: BTreeSet::new(),
+                });
                 a.bindings.insert(name, Binding::Action);
             }
             Stmt::Expr(e) => {
@@ -931,7 +1130,11 @@ pub fn analyse(
                         };
                         n += 1;
                         let name = format!("on{}{n}", capitalize(&event));
-                        a.actions.push((name.clone(), callback(1)?));
+                        a.actions.push(Action {
+                            name: name.clone(),
+                            func: callback(1)?,
+                            items: BTreeSet::new(),
+                        });
                         a.events.push((target, event, name));
                     }
                     Some(other) => {
@@ -1045,14 +1248,15 @@ pub fn analyse(
     if let Some(err) = upload_err {
         return Err(err);
     }
-    for (_, action) in &a.mutations {
-        called.insert(action.clone());
+    for m in &a.mutations {
+        called.insert(m.action.clone());
     }
     if a.loading.is_some() && a.needs_eager_bindings(f) {
         a.loading = None;
     }
     a.server_actions = called;
     a.file_uploads = uploads;
+    a.dynamic = a.dynamic_derived();
     Ok(a)
 }
 
@@ -1073,11 +1277,12 @@ impl Analysis {
     }
 
     /// The directive reference for an identifier used in markup: `context.count`, `state.label`.
-    pub fn reference(&self, name: &str) -> Option<String> {
+    pub fn reference(&self, name: &str, items: &[String]) -> Option<String> {
+        if items.iter().any(|i| i == name) {
+            return Some(format!("context.{name}"));
+        }
         match self.bindings.get(name)? {
-            Binding::State { .. } | Binding::Mutation(_) | Binding::Prop | Binding::Item => {
-                Some(format!("context.{name}"))
-            }
+            Binding::State { .. } | Binding::Mutation(_) | Binding::Prop => Some(format!("context.{name}")),
             Binding::Derived | Binding::Shared => Some(format!("state.{name}")),
             Binding::Action => Some(format!("actions.{name}")),
             _ => None,
@@ -1086,7 +1291,7 @@ impl Analysis {
 
     /// The name of the action for a handler expression in markup: a named handler, or a generated
     /// name for an inline arrow (recorded so the store defines it).
-    pub fn handler(&mut self, value: &Expr, event: &str) -> Result<String> {
+    pub fn handler(&mut self, value: &Expr, event: &str, items: &[String]) -> Result<String> {
         match &value.kind {
             ExprKind::Ident(n) if self.bindings.get(n) == Some(&Binding::Action) => Ok(n.clone()),
             ExprKind::Func(f) => {
@@ -1096,7 +1301,11 @@ impl Analysis {
                 }
                 let name = format!("{event}{}", self.inline.len() + 1);
                 self.inline.insert(key, name.clone());
-                self.actions.push((name.clone(), f.clone()));
+                self.actions.push(Action {
+                    name: name.clone(),
+                    func: f.clone(),
+                    items: items.iter().cloned().collect(),
+                });
                 Ok(name)
             }
             _ => Err(refuse(
@@ -1107,30 +1316,50 @@ impl Analysis {
         }
     }
 
+    /// Component-level derived `const`s whose value depends (directly or transitively) on
+    /// mutable/live state (`useState`, `useLive`/`useQuery`, `useMutation`, `sharedState`).
+    /// Derived values built solely from props and literals are excluded.
+    fn dynamic_derived(&self) -> BTreeSet<String> {
+        let mut dynamic = BTreeSet::new();
+        for d in &self.derived {
+            if self.bindings.get(&d.name) == Some(&Binding::Derived)
+                && self.read_walk(&d.expr, &[], ReadMode::Dynamic(&dynamic)).reads
+            {
+                dynamic.insert(d.name.clone());
+            }
+        }
+        dynamic
+    }
+
+    /// Whether `e` reads a value that can change in the browser or is `null` in a `<template>`:
+    /// `useState`, `useLive`/`useQuery`, `useMutation`, `sharedState`, an active list item, or a
+    /// derived value built from any of them. Immutable props and literals return `false`.
+    pub fn is_dynamic(&self, e: &Expr, items: &[String]) -> bool {
+        self.read_walk(e, items, ReadMode::Dynamic(&self.dynamic)).reads
+    }
+
     /// Whether an expression only reads things the client can recompute: state, props, derived
-    /// values, shared state and literals. Directives bind such expressions; anything else is
-    /// server-only and rendered once.
-    pub fn reactive(&self, e: &Expr) -> bool {
-        let mut reads = false;
-        let mut ok = true;
-        visit(e, &mut |x| match &x.kind {
-            ExprKind::Ident(n) => match self.bindings.get(n) {
-                Some(
-                    Binding::State { .. }
-                    | Binding::Mutation(_)
-                    | Binding::Prop
-                    | Binding::Derived
-                    | Binding::Shared
-                    | Binding::Item,
-                ) => reads = true,
-                // A class map is the same on both sides: inlined into the store.
-                Some(Binding::Static(_)) | None => {}
-                Some(_) => ok = false,
-            },
-            ExprKind::Jsx(_) | ExprKind::Await(_) | ExprKind::Func(_) => ok = false,
-            _ => {}
-        });
-        reads && ok
+    /// values, shared state, active list items and literals, including through synchronous
+    /// callbacks such as `items.filter((it) => done.includes(it.key))` or `.reduce(...)`.
+    /// Directives bind such expressions; anything else is server-only and rendered once.
+    pub fn reactive(&self, e: &Expr, items: &[String]) -> bool {
+        if matches!(e.kind, ExprKind::Func(_)) {
+            return false;
+        }
+        let walk = self.read_walk(e, items, ReadMode::Browser);
+        walk.reads && !walk.refused
+    }
+
+    fn read_walk<'a>(&'a self, e: &Expr, items: &'a [String], mode: ReadMode<'a>) -> ReadWalk<'a> {
+        let mut walk = ReadWalk {
+            analysis: self,
+            items,
+            mode,
+            reads: false,
+            refused: false,
+        };
+        walk.expr(e, &BTreeSet::new());
+        walk
     }
 
     fn needs_eager_bindings(&self, component: &Func) -> bool {
@@ -1141,8 +1370,8 @@ impl Analysis {
         // Core evaluates derived getters on the first render. Their action implementations
         // and any helper for calling a server action must already be present.
         let mut eager = false;
-        for (_, expr) in &self.derived {
-            visit_deep(expr, &mut |x| {
+        for d in &self.derived {
+            visit_deep(&d.expr, &mut |x| {
                 eager |= match &x.kind {
                     ExprKind::Ident(n) => matches!(
                         self.bindings.get(n),
@@ -1175,7 +1404,7 @@ impl Analysis {
                         match &value.kind {
                             ExprKind::Func(f) => !f.params.is_empty(),
                             ExprKind::Ident(n) => {
-                                self.actions.iter().any(|(name, f)| name == n && !f.params.is_empty())
+                                self.actions.iter().any(|a| a.name == *n && !a.func.params.is_empty())
                             }
                             _ => false,
                         }
@@ -1201,9 +1430,18 @@ impl Analysis {
         for (name, init) in &self.shared {
             let _ = writeln!(out, "    {name}: {},", self.js(init, &Scope::default())?);
         }
-        for (name, e) in &self.derived {
-            let body = format!("      return {};\n", self.js(e, &Scope::default())?);
-            let _ = writeln!(out, "    get {name}() {{\n{}{body}    }},", prologue(&body, "      "));
+        for d in &self.derived {
+            let scope = Scope {
+                items: d.items.clone(),
+                ..Scope::default()
+            };
+            let body = format!("      return {};\n", self.js(&d.expr, &scope)?);
+            let _ = writeln!(
+                out,
+                "    get {}() {{\n{}{body}    }},",
+                d.name,
+                prologue(&body, "      ")
+            );
         }
         out.push_str("  }");
         Ok(out)
@@ -1215,19 +1453,26 @@ impl Analysis {
         let Some(policy) = &self.loading else { return Ok(None) };
         let policy = serde_json::to_string(policy).expect("loading policy");
         let names = |items: &[(String, Rc<Func>)]| items.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
-        let watch_names: Vec<String> = self.watch.iter().map(|w| w.name.clone()).collect();
+        let action_names: Vec<String> = self.actions.iter().map(|a| a.name.clone()).collect();
+        let mut watches: Vec<String> = self.watch.iter().map(|w| w.name.clone()).collect();
         let mut mounts = names(&self.init);
         if self.has_dep_effects() {
             mounts.push("__spCleanup".to_string());
         }
-        mounts.extend(self.live.iter().map(|(field, ..)| format!("live_{field}")));
+        for q in &self.live {
+            if q.reactive {
+                watches.push(format!("live_{}", q.field));
+            } else {
+                mounts.push(format!("live_{}", q.field));
+            }
+        }
         Ok(Some(format!(
             "import {{ store, getContext, getConfig, withScope }} from '@wordpress/interactivity';\nimport {{ deferredIsland }} from '@spacepress/defer';\nconst ns = {};\nconst {{ state }} = store(ns, {{ state: {} }});\ndeferredIsland(ns, {policy}, () => import({}), {}, {}, {});\n",
             js_str(&self.namespace),
             self.state_source()?,
             js_str(implementation),
-            serde_json::to_string(&names(&self.actions)).unwrap(),
-            serde_json::to_string(&watch_names).unwrap(),
+            serde_json::to_string(&action_names).unwrap(),
+            serde_json::to_string(&watches).unwrap(),
             serde_json::to_string(&mounts).unwrap(),
         )))
     }
@@ -1239,10 +1484,16 @@ impl Analysis {
             "import { store, getContext, getElement, getConfig, withScope, withSyncEvent } from \"@wordpress/interactivity\";\n\n",
         );
         if !self.live.is_empty() {
-            out.push_str("import { live } from \"@spacepress/live\";\n");
+            let has_reactive = self.live.iter().any(|q| q.reactive);
+            let has_static = self.live.iter().any(|q| !q.reactive);
+            match (has_static, has_reactive) {
+                (true, true) => out.push_str("import { live, liveWatch } from \"@spacepress/live\";\n"),
+                (false, true) => out.push_str("import { liveWatch } from \"@spacepress/live\";\n"),
+                _ => out.push_str("import { live } from \"@spacepress/live\";\n"),
+            }
         }
-        // Server actions and file uploads run through the app's typed client, with the REST root
-        // and nonce the page prints for `@spacepress/client`.
+        // Server actions and file uploads run through the app's single per-page typed client, with
+        // the REST root and nonce the page prints for `@spacepress/client`.
         let uses_client = !self.server_actions.is_empty() || !self.file_uploads.is_empty();
         if uses_client {
             out.push_str("import { createClient } from \"@spacepress/client\";\n");
@@ -1260,18 +1511,18 @@ impl Analysis {
             );
         }
         if uses_client {
-            out.push_str("let client;\n");
+            out.push_str("const __spClient = () => (globalThis[Symbol.for(\"sp/pageClient\")] ??= createClient());\n");
             if !self.server_actions.is_empty() {
-                out.push_str("const call = (name, input) => (client ??= createClient()).actions[name](input);\n");
+                out.push_str("const call = (name, input) => __spClient().actions[name](input);\n");
             }
             if !self.mutations.is_empty() {
                 out.push_str(
-                    "const __spMutate = async (state, name, input) => {\n  state.pending = true;\n  state.error = undefined;\n  try {\n    return await call(name, input);\n  } catch (e) {\n    state.error = { code: e?.code ?? \"error\", message: e?.message ?? String(e) };\n    throw e;\n  } finally {\n    state.pending = false;\n  }\n};\n",
+                    "const __spMutate = async (state, name, input, optimistic) => {\n  state.pending = true;\n  state.error = undefined;\n  const client = __spClient();\n  const updates = [];\n  if (typeof optimistic === \"function\") {\n    const apply = (query, updater) => updates.push(client.cache.optimistic(query, updater));\n    const store = Object.assign(apply, {\n      getQuery: (query) => client.cache.get(query),\n      setQuery: (query, valueOrUpdater) => updates.push(client.cache.set(query, valueOrUpdater)),\n      update: apply,\n      updateKind: (kind, updater) => updates.push(client.cache.updateKind(kind, updater)),\n      invalidate: (topics) => client.cache.invalidate(topics),\n    });\n    try {\n      optimistic(store, input);\n    } catch (e) {\n      for (let i = updates.length - 1; i >= 0; i--) updates[i].rollback();\n      state.pending = false;\n      throw e;\n    }\n  }\n  try {\n    const result = await client.actions[name](input);\n    for (const u of updates) u.settle();\n    return result;\n  } catch (e) {\n    for (let i = updates.length - 1; i >= 0; i--) updates[i].rollback();\n    state.error = { code: e?.code ?? \"error\", message: e?.message ?? String(e) };\n    throw e;\n  } finally {\n    state.pending = false;\n  }\n};\n",
                 );
             }
             if !self.file_uploads.is_empty() {
                 out.push_str(
-                    "const __spUpload = (bucket, file, opts) => (client ??= createClient()).files[bucket].upload(file, opts);\n",
+                    "const __spUpload = (bucket, file, opts) => __spClient().files[bucket].upload(file, opts);\n",
                 );
             }
             out.push('\n');
@@ -1281,32 +1532,51 @@ impl Analysis {
             let _ = writeln!(out, "  state: {},", self.state_source()?);
         }
         out.push_str("  actions: {\n");
-        for (name, f) in &self.actions {
-            out.push_str(&self.function(name, f, "    ")?);
+        for act in &self.actions {
+            out.push_str(&self.function(&act.name, &act.func, &act.items, "    ")?);
         }
         out.push_str("  },\n  callbacks: {\n");
+        let no_items = BTreeSet::new();
         for effect in &self.watch {
             match &effect.deps {
-                None => out.push_str(&self.function(&effect.name, &effect.func, "    ")?),
+                None => out.push_str(&self.function(&effect.name, &effect.func, &no_items, "    ")?),
                 Some(deps) => out.push_str(&self.dep_effect_function(&effect.name, &effect.func, deps, "    ")?),
             }
         }
         for (name, f) in &self.init {
-            out.push_str(&self.function(name, f, "    ")?);
+            out.push_str(&self.function(name, f, &no_items, "    ")?);
         }
         if self.has_dep_effects() {
             out.push_str(
                 "    __spCleanup() {\n      const el = getElement().ref ?? getContext();\n      if (!el) return;\n      return () => {\n        const map = __spEffects.get(el);\n        if (!map) return;\n        for (const entry of map.values()) {\n          if (typeof entry.cleanup === \"function\") entry.cleanup();\n        }\n        __spEffects.delete(el);\n      };\n    },\n",
             );
         }
-        // Each `useLive` field subscribes when its element hydrates, to the read whose answer the
-        // server put in context (its descriptor and token beside it), and stops when it goes.
-        for (field, _, _, _) in &self.live {
-            let _ = writeln!(
-                out,
-                "    live_{field}() {{\n      const context = getContext();\n      return live(context, {});\n    }},",
-                js_str(field)
-            );
+        // Each `useQuery` / `useLive` field subscribes when its element hydrates (and re-subscribes
+        // automatically whenever reactive arguments change, cancelling stale in-flight requests).
+        for q in &self.live {
+            if q.reactive {
+                let query_js = self.js(&q.query, &Scope::default())?;
+                let enabled_js = self.js(&q.enabled, &Scope::default())?;
+                let id_js = match &q.id {
+                    Some(id) => self.js(id, &Scope::default())?,
+                    None => "undefined".to_string(),
+                };
+                let _ = writeln!(
+                    out,
+                    "    live_{}() {{\n      const context = getContext();\n      const {{ ref }} = getElement();\n      return liveWatch(context, ref, {}, {}, {}, {query_js}, {enabled_js}, {id_js});\n    }},",
+                    q.field,
+                    js_str(&q.field),
+                    js_str(&q.kind),
+                    js_str(&q.op),
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "    live_{}() {{\n      const context = getContext();\n      return live(context, {});\n    }},",
+                    q.field,
+                    js_str(&q.field)
+                );
+            }
         }
         out.push_str("  },\n});\n");
         Ok(out)
@@ -1353,8 +1623,11 @@ impl Analysis {
 
     /// One action or callback: an async handler is a generator (each `await` a `yield`), and a
     /// handler that touches the event's sync-only API is wrapped in `withSyncEvent`.
-    fn function(&self, name: &str, f: &Func, pad: &str) -> Result<String> {
-        let mut scope = Scope::default();
+    fn function(&self, name: &str, f: &Func, items: &BTreeSet<String>, pad: &str) -> Result<String> {
+        let mut scope = Scope {
+            items: items.clone(),
+            ..Scope::default()
+        };
         let params = self.params(f, &mut scope)?.join(", ");
         scope.awaits = if f.is_async { Awaits::Yield } else { Awaits::Refuse };
         // Defaults run before the function body. Give nontrivial parameters an enclosing scope
@@ -1408,13 +1681,7 @@ impl Analysis {
     /// Statements at `pad`. A binding belongs to the whole block, even before its declaration.
     /// JavaScript itself checks whether a lexical binding has been initialized when it is read.
     fn stmts(&self, stmts: &[Stmt], scope: &mut Scope, pad: &str) -> Result<String> {
-        for s in stmts {
-            match s {
-                Stmt::Func(f) => scope.locals.extend(f.name.clone()),
-                Stmt::Decl { pat, .. } => scope.bind_pattern(pat),
-                _ => {}
-            }
-        }
+        hoist(stmts, &mut scope.locals);
         let mut o = String::new();
         for s in stmts {
             o.push_str(&self.stmt(s, scope, pad)?);
@@ -1730,8 +1997,9 @@ impl Analysis {
                 ));
             }
             ExprKind::Ident(n) if scope.locals.contains(n) => n.clone(),
+            ExprKind::Ident(n) if scope.items.contains(n) => format!("context.{n}"),
             ExprKind::Ident(n) => match self.bindings.get(n) {
-                Some(Binding::State { .. } | Binding::Mutation(_) | Binding::Prop | Binding::Item) => {
+                Some(Binding::State { .. } | Binding::Mutation(_) | Binding::Prop) => {
                     format!("context.{n}")
                 }
                 // A derived value's getter reads `getContext()`, and a handler reads it when it
@@ -1988,6 +2256,67 @@ impl Analysis {
                         prop,
                         optional: false,
                         ..
+                    } if matches!(prop.as_str(), "list" | "get" | "count")
+                        && matches!(
+                            &obj.kind,
+                            ExprKind::Member {
+                                obj: root,
+                                optional: false,
+                                ..
+                            } if matches!(&root.kind, ExprKind::Ident(api_name) if !scope.locals.contains(api_name) && self.bindings.get(api_name) == Some(&Binding::GeneratedApi))
+                        ) =>
+                    {
+                        let ExprKind::Member { prop: kind, .. } = &obj.kind else {
+                            unreachable!()
+                        };
+                        match prop.as_str() {
+                            "get" => match args.as_slice() {
+                                [ArrEl::Item(id)] => format!(
+                                    "({{ __sp: \"query\", kind: {}, op: \"get\", id: {}, args: {{}} }})",
+                                    js_str(kind),
+                                    js(id)?
+                                ),
+                                [ArrEl::Item(id), ArrEl::Item(q)] => format!(
+                                    "({{ __sp: \"query\", kind: {}, op: \"get\", id: {}, args: {} }})",
+                                    js_str(kind),
+                                    js(id)?,
+                                    js(q)?
+                                ),
+                                _ => {
+                                    return Err(refuse(
+                                        e.span,
+                                        format!("`api.{kind}.get()` takes an id and optional query object"),
+                                        format!("write `api.{kind}.get(id)`"),
+                                    ));
+                                }
+                            },
+                            op => match args.as_slice() {
+                                [] => format!(
+                                    "({{ __sp: \"query\", kind: {}, op: {}, args: {{}} }})",
+                                    js_str(kind),
+                                    js_str(op)
+                                ),
+                                [ArrEl::Item(q)] => format!(
+                                    "({{ __sp: \"query\", kind: {}, op: {}, args: {} }})",
+                                    js_str(kind),
+                                    js_str(op),
+                                    js(q)?
+                                ),
+                                _ => {
+                                    return Err(refuse(
+                                        e.span,
+                                        format!("`api.{kind}.{op}()` takes an optional query object"),
+                                        format!("write `api.{kind}.{op}({{ ... }})`"),
+                                    ));
+                                }
+                            },
+                        }
+                    }
+                    ExprKind::Member {
+                        obj,
+                        prop,
+                        optional: false,
+                        ..
                     } if matches!(&obj.kind, ExprKind::Ident(n) if !scope.locals.contains(n) && matches!(self.bindings.get(n), Some(Binding::Mutation(_)))) =>
                     {
                         let ExprKind::Ident(n) = &obj.kind else { unreachable!() };
@@ -2007,7 +2336,19 @@ impl Analysis {
                                         ));
                                     }
                                 };
-                                format!("__spMutate(context.{n}, {}, {input})", js_str(action))
+                                let optimistic_js = self
+                                    .mutations
+                                    .iter()
+                                    .find(|m| m.field == *n)
+                                    .and_then(|m| m.optimistic.as_ref())
+                                    .map(|f| self.callback(f, scope, "      "))
+                                    .transpose()?;
+                                match optimistic_js {
+                                    Some(opt) => {
+                                        format!("__spMutate(context.{n}, {}, {input}, ({opt}))", js_str(action))
+                                    }
+                                    None => format!("__spMutate(context.{n}, {}, {input})", js_str(action)),
+                                }
                             }
                             "reset" => format!("(context.{n}.error = undefined)"),
                             _ => {
@@ -2106,6 +2447,13 @@ impl Analysis {
         if let ExprKind::Ident(n) = &root.kind
             && !scope.locals.contains(n)
         {
+            if scope.items.contains(n) {
+                return Err(refuse(
+                    target.span,
+                    format!("`{n}` can't be assigned here"),
+                    "keep changing values in `useState`",
+                ));
+            }
             return match self.bindings.get(n) {
                 Some(Binding::State { setter: Some(s) }) if std::ptr::eq(root, target) => Err(refuse(
                     target.span,
@@ -2132,10 +2480,284 @@ impl Analysis {
     }
 }
 
-/// Locals declared inside a handler, and what `await` compiles to where the code runs.
+/// What [`ReadWalk`] looks for.
+#[derive(Clone, Copy)]
+enum ReadMode<'a> {
+    /// [`Analysis::reactive`]: reads of anything the browser holds, refusing what it can't compute.
+    Browser,
+    /// [`Analysis::is_dynamic`]: reads of values that change in the browser (these derived names
+    /// included); nothing is refused.
+    Dynamic(&'a BTreeSet<String>),
+}
+
+/// One walk over an expression, its synchronous callbacks and their statements, with JavaScript's
+/// lexical scoping: callback parameters and block declarations shadow component names.
+struct ReadWalk<'a> {
+    analysis: &'a Analysis,
+    /// The enclosing reactive `.map()` item names.
+    items: &'a [String],
+    mode: ReadMode<'a>,
+    reads: bool,
+    /// In [`ReadMode::Browser`], the browser can't compute the expression.
+    refused: bool,
+}
+
+impl ReadWalk<'_> {
+    fn done(&self) -> bool {
+        match self.mode {
+            ReadMode::Browser => self.refused,
+            ReadMode::Dynamic(_) => self.reads,
+        }
+    }
+
+    fn refuse(&mut self) {
+        if matches!(self.mode, ReadMode::Browser) {
+            self.refused = true;
+        }
+    }
+
+    fn ident(&mut self, n: &str, locals: &BTreeSet<String>) {
+        if n == "this" || n == "arguments" {
+            return self.refuse();
+        }
+        if locals.contains(n) {
+            return;
+        }
+        if self.items.iter().any(|i| i == n) {
+            self.reads = true;
+            return;
+        }
+        let binding = self.analysis.bindings.get(n);
+        match self.mode {
+            ReadMode::Browser => match binding {
+                Some(
+                    Binding::State { .. } | Binding::Mutation(_) | Binding::Prop | Binding::Derived | Binding::Shared,
+                ) => self.reads = true,
+                // A class map is inlined into the store; an unbound name is either a browser
+                // global (valid in JS) or a module helper (which `js()` refuses when the whole
+                // expression is reactive, and stays server-only when `reads` is false).
+                Some(Binding::Static(_)) | None => {}
+                Some(_) => self.refuse(),
+            },
+            ReadMode::Dynamic(derived) => {
+                self.reads |= derived.contains(n)
+                    || matches!(
+                        binding,
+                        Some(Binding::State { .. } | Binding::Mutation(_) | Binding::Shared)
+                    );
+            }
+        }
+    }
+
+    fn expr(&mut self, e: &Expr, locals: &BTreeSet<String>) {
+        if self.done() {
+            return;
+        }
+        match &e.kind {
+            ExprKind::Ident(n) => return self.ident(n, locals),
+            ExprKind::Func(f) => return self.func(f, locals),
+            ExprKind::Jsx(_)
+            | ExprKind::Await(_)
+            | ExprKind::Yield { .. }
+            | ExprKind::Class(_)
+            | ExprKind::Delete(_)
+            | ExprKind::AssignPattern(..)
+            | ExprKind::BigInt(_)
+            | ExprKind::TemplateStrings { .. } => self.refuse(),
+            _ => {}
+        }
+        visit_direct_children(e, &mut |child| self.expr(child, locals));
+    }
+
+    fn pattern(&mut self, pat: &Pat, locals: &BTreeSet<String>) {
+        pattern_defaults(pat, &mut |d| self.expr(d, locals));
+    }
+
+    /// A synchronous arrow or `function` callback (mirrors [`Analysis::callback`]).
+    fn func(&mut self, f: &Func, outer: &BTreeSet<String>) {
+        if f.is_async || f.is_generator || f.receives_this {
+            self.refuse();
+        }
+        if self.done() {
+            return;
+        }
+        let mut inner = outer.clone();
+        if !f.is_arrow
+            && let Some(name) = &f.name
+        {
+            inner.insert(name.clone());
+        }
+        for p in &f.params {
+            bind_names(&p.pat, &mut inner);
+        }
+        for p in &f.params {
+            self.pattern(&p.pat, &inner);
+            if let Some(d) = &p.default {
+                self.expr(d, &inner);
+            }
+        }
+        match &f.body {
+            FnBody::Expr(body) => self.expr(body, &inner),
+            FnBody::Block(stmts) => self.stmts(stmts, &inner),
+        }
+    }
+
+    /// A block (mirrors [`Analysis::stmts`]): its declarations belong to the whole block.
+    fn stmts(&mut self, stmts: &[Stmt], outer: &BTreeSet<String>) {
+        let mut locals = outer.clone();
+        hoist(stmts, &mut locals);
+        for s in stmts {
+            self.stmt(s, &mut locals);
+        }
+    }
+
+    /// One statement (mirrors [`Analysis::stmt`]).
+    fn stmt(&mut self, s: &Stmt, locals: &mut BTreeSet<String>) {
+        if self.done() {
+            return;
+        }
+        match s {
+            Stmt::Expr(e) | Stmt::Return(Some(e), _) | Stmt::Throw(e) => self.expr(e, locals),
+            Stmt::Return(None, _) | Stmt::Break(..) | Stmt::Continue(..) => {}
+            Stmt::Decl { kind, pat, init, .. } => {
+                if *kind == DeclKind::Var {
+                    self.refuse();
+                }
+                bind_names(pat, locals);
+                self.pattern(pat, locals);
+                if let Some(e) = init {
+                    self.expr(e, locals);
+                }
+            }
+            Stmt::If(c, t, e) => {
+                self.expr(c, locals);
+                self.stmts(t, locals);
+                if let Some(e) = e {
+                    self.stmts(e, locals);
+                }
+            }
+            Stmt::For {
+                init,
+                test,
+                update,
+                body,
+                ..
+            } => {
+                let mut inner = locals.clone();
+                if let Some(init) = init.as_deref() {
+                    if matches!(init, Stmt::Block(_)) {
+                        self.refuse();
+                    }
+                    self.stmt(init, &mut inner);
+                }
+                for e in test.iter().chain(update) {
+                    self.expr(e, &inner);
+                }
+                self.stmts(body, &inner);
+            }
+            Stmt::ForOf {
+                is_await,
+                kind,
+                pat,
+                iter,
+                body,
+                ..
+            } => {
+                if *is_await || *kind == DeclKind::Var {
+                    self.refuse();
+                }
+                self.expr(iter, locals);
+                let mut inner = locals.clone();
+                bind_names(pat, &mut inner);
+                self.pattern(pat, &inner);
+                self.stmts(body, &inner);
+            }
+            Stmt::ForIn {
+                kind,
+                target,
+                iter,
+                body,
+                ..
+            } => {
+                if matches!(kind, Some(DeclKind::Var)) {
+                    self.refuse();
+                }
+                self.expr(iter, locals);
+                let mut inner = locals.clone();
+                match (kind, &target.kind) {
+                    (Some(_), ExprKind::Ident(n)) => {
+                        inner.insert(n.clone());
+                    }
+                    (Some(_), _) => self.refuse(),
+                    (None, _) => self.expr(target, &inner),
+                }
+                self.stmts(body, &inner);
+            }
+            Stmt::While(test, body) | Stmt::DoWhile(body, test) => {
+                self.expr(test, locals);
+                self.stmts(body, locals);
+            }
+            Stmt::Labeled(_, body, _) => self.stmt(body, locals),
+            Stmt::Switch { disc, cases, .. } => {
+                self.expr(disc, locals);
+                let mut inner = locals.clone();
+                for (test, body) in cases {
+                    if let Some(t) = test {
+                        self.expr(t, &inner);
+                    }
+                    inner.extend(body.iter().filter_map(|s| match s {
+                        Stmt::Func(f) => f.name.clone(),
+                        _ => None,
+                    }));
+                    self.stmts(body, &inner);
+                }
+            }
+            Stmt::Try {
+                block,
+                param,
+                handler,
+                finalizer,
+            } => {
+                self.stmts(block, locals);
+                if let Some(h) = handler {
+                    let mut inner = locals.clone();
+                    inner.extend(param.iter().map(|(n, _)| n.clone()));
+                    self.stmts(h, &inner);
+                }
+                if let Some(f) = finalizer {
+                    self.stmts(f, locals);
+                }
+            }
+            Stmt::Block(b) => self.stmts(b, locals),
+            Stmt::Func(f) => self.func(f, locals),
+            _ => self.refuse(),
+        }
+    }
+}
+
+/// Every name a binding pattern declares.
+fn bind_names(pat: &Pat, out: &mut BTreeSet<String>) {
+    let mut names = Vec::new();
+    pat.bindings(&mut names);
+    out.extend(names.into_iter().map(|(n, _)| n.to_string()));
+}
+
+/// A block's declarations, which belong to the whole block, even before they are declared.
+fn hoist(stmts: &[Stmt], locals: &mut BTreeSet<String>) {
+    for s in stmts {
+        match s {
+            Stmt::Func(f) => locals.extend(f.name.clone()),
+            Stmt::Decl { pat, .. } => bind_names(pat, locals),
+            _ => {}
+        }
+    }
+}
+
+/// Locals declared inside a handler, active reactive list items, and what `await` compiles to.
 #[derive(Debug, Default, Clone)]
 pub struct Scope {
     pub locals: BTreeSet<String>,
+    pub items: BTreeSet<String>,
     pub awaits: Awaits,
     /// Inside a callback nested in a handler, which may run after the handler has returned.
     pub deferred: bool,
@@ -2146,9 +2768,7 @@ const SCOPED: &str = "__spScope";
 
 impl Scope {
     fn bind_pattern(&mut self, pat: &Pat) {
-        let mut names = Vec::new();
-        pat.bindings(&mut names);
-        self.locals.extend(names.into_iter().map(|(name, _)| name.to_string()));
+        bind_names(pat, &mut self.locals);
     }
 
     /// An expression that calls `getContext()` or `getElement()` when it runs (a derived value,
@@ -2294,9 +2914,13 @@ pub fn js_str(s: &str) -> String {
 /// Every expression below `e`, `e` first.
 pub fn visit(e: &Expr, f: &mut dyn FnMut(&Expr)) {
     f(e);
-    let mut go = |x: &Expr| visit(x, f);
+    visit_direct_children(e, &mut |x| visit(x, f));
+}
+
+/// Immediate child expressions of `e` (without descending into `ExprKind::Func` bodies).
+fn visit_direct_children(e: &Expr, go: &mut dyn FnMut(&Expr)) {
     match &e.kind {
-        ExprKind::Template(_, xs) | ExprKind::Sequence(xs) => xs.iter().for_each(&mut go),
+        ExprKind::Template(_, xs) | ExprKind::Sequence(xs) => xs.iter().for_each(&mut *go),
         ExprKind::Array(items) => items.iter().for_each(|i| match i {
             ArrEl::Item(x) | ArrEl::Spread(x) => go(x),
         }),
@@ -2340,7 +2964,7 @@ pub fn visit(e: &Expr, f: &mut dyn FnMut(&Expr)) {
             go(value)
         }
         ExprKind::Update { target, .. } => go(target),
-        ExprKind::Jsx(j) => j.exprs().into_iter().for_each(&mut go),
+        ExprKind::Jsx(j) => j.exprs().into_iter().for_each(&mut *go),
         _ => {}
     }
 }
@@ -2428,7 +3052,7 @@ fn func_exprs(func: &Func, f: &mut dyn FnMut(&Expr)) {
 }
 
 /// [`visit`], descending into function bodies too.
-fn visit_deep(e: &Expr, f: &mut dyn FnMut(&Expr)) {
+pub fn visit_deep(e: &Expr, f: &mut dyn FnMut(&Expr)) {
     visit(e, &mut |x| {
         f(x);
         if let ExprKind::Func(func) = &x.kind {

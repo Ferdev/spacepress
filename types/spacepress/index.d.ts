@@ -111,6 +111,17 @@ export type DeletedMode = "exclude" | "include" | "only";
 
 export type Awaitable<T> = T | Promise<T>;
 
+declare global {
+  interface PromiseWithResolvers<T> {
+    promise: Promise<T>;
+    resolve: (value: T | PromiseLike<T>) => void;
+    reject: (reason?: any) => void;
+  }
+  interface PromiseConstructor {
+    withResolvers<T>(): PromiseWithResolvers<T>;
+  }
+}
+
 /** Phantom keys: carry type information without showing up in autocomplete. */
 declare const columnBrand: unique symbol;
 declare const collectionBrand: unique symbol;
@@ -1540,8 +1551,8 @@ export interface ConfigInput<TLocales extends LocalesConfig = LocalesConfig> {
   license?: string;
   /**
    * Directory for SpacePress app sources, routes, hooks, `_generated/`, and `dist/`, relative to
-   * `spacepress.config.ts`. Default `"sp"`. Customize this when coexisting with another app in the
-   * same repository.
+   * `spacepress.config.ts`. Default `"sp"`. Set to `"."` to place SpacePress directly at the
+   * project root, or to a custom folder (e.g. `"cms"`) when coexisting with another app.
    */
   dir?: string;
   webhooks?: Webhook[];

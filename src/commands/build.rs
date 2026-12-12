@@ -81,7 +81,7 @@ fn migrations_dir(project: &Path, layout: &layout::Layout) -> PathBuf {
 /// Reads all committed `<id>/ops.json` migration folders in `<dir>/_generated/migrations/` and folds
 /// them into the baseline schema state.
 fn read_previous(project: &Path, layout: &layout::Layout) -> Result<pipeline::Previous, Diag> {
-    if project.join(layout.old_ledger()).exists() {
+    if !layout.is_root() && project.join(layout.old_ledger()).exists() {
         return Err(pipeline::moved_ledger_for(layout));
     }
     let root = crate::project_root::ProjectRoot::new(&loader::Disk, project)
@@ -618,8 +618,9 @@ fn remove_empty_dirs(dir: &Path) -> std::io::Result<bool> {
 }
 
 /// What `spacepress check --json` answers: the `spacepress-diagnostics` envelope, and the build when it has
-/// no diagnostics. Compiles in memory and writes nothing.
-pub(crate) fn check(project: &Path, frozen: bool) -> (serde_json::Value, Option<Built>) {
+/// no diagnostics. Compiles in memory and writes nothing. With `types`, a project that compiles is also
+/// type-checked: its type errors are `typeDiagnostics` and make `ok` false.
+pub(crate) fn check(project: &Path, frozen: bool, types: bool) -> (serde_json::Value, Option<Built>) {
     let built = match load(project) {
         Err(diagnostics) => Err(diagnostics),
         Ok((program, generated)) => build_program(project, &program, &generated, frozen)
@@ -635,6 +636,15 @@ pub(crate) fn check(project: &Path, frozen: bool) -> (serde_json::Value, Option<
         && built.plugin_report.as_array().is_some_and(|p| !p.is_empty())
     {
         envelope["plugins"] = built.plugin_report.clone();
+    }
+    if types && let Ok(built) = &built {
+        let types = crate::typecheck::check(project, built);
+        if !types.diagnostics.is_empty() {
+            envelope["typeDiagnostics"] = serde_json::to_value(&types.diagnostics).expect("type diagnostics serialize");
+        }
+        if types.errors > 0 {
+            envelope["ok"] = false.into();
+        }
     }
     if let Ok(built) = &built
         && !built.lint_warnings.is_empty()
@@ -684,9 +694,9 @@ pub(super) fn run(args: &crate::cli::Args) -> ExitCode {
     }
     let frozen = frozen(args.frozen);
     if args.command == "check" && args.json {
-        let (envelope, built) = check(&project, frozen);
+        let (envelope, built) = check(&project, frozen, true);
         println!("{envelope}");
-        return if built.is_some() {
+        return if built.is_some() && envelope["ok"] == true {
             ExitCode::SUCCESS
         } else {
             ExitCode::from(1)
@@ -789,6 +799,18 @@ pub(super) fn run(args: &crate::cli::Args) -> ExitCode {
             for h in built.hints.iter().chain(&agent_files) {
                 eprintln!("hint: {h}");
             }
+        }
+        let types = crate::typecheck::check(&project, &built);
+        for d in &types.diagnostics {
+            eprintln!("{d}");
+        }
+        if types.errors > 0 {
+            eprintln!(
+                "error: {} type error{}",
+                types.errors,
+                if types.errors == 1 { "" } else { "s" }
+            );
+            return ExitCode::from(1);
         }
         println!("ok: {} ({:.0?})", built.summary(), started.elapsed());
         return ExitCode::SUCCESS;
@@ -922,6 +944,16 @@ mod tests {
         std::fs::create_dir_all(project.path().join("sp/migrations")).unwrap();
         let error = read_previous(project.path(), &crate::layout::Layout::default()).unwrap_err();
         assert_eq!(error.message, "sp/migrations/ moved to sp/_generated/migrations/");
+
+        // Custom subdirectories still refuse a legacy `<dir>/migrations/` ledger.
+        std::fs::create_dir_all(project.path().join("cms/migrations")).unwrap();
+        let cms_err = read_previous(project.path(), &crate::layout::Layout::new("cms").unwrap()).unwrap_err();
+        assert_eq!(cms_err.message, "cms/migrations/ moved to cms/_generated/migrations/");
+
+        // Root-dir layout (`dir: "."`) never had a legacy SpacePress ledger, so a root `migrations/` dir is ignored.
+        std::fs::create_dir_all(project.path().join("migrations")).unwrap();
+        let root_prev = read_previous(project.path(), &crate::layout::Layout::new(".").unwrap()).unwrap();
+        assert!(root_prev.ids.is_empty());
     }
 
     /// Every changed file is linted, not only the first: a syntax error anywhere fails the build.
