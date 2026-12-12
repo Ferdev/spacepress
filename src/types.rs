@@ -113,7 +113,12 @@ pub enum Ty {
     FileBucket(String),
     /// A reference back into a recursive type alias that is being defined (`children: Inline[]`
     /// inside `type Inline = ...`). The alias's body is in [`REC_TYPES`]; [`Ty::unfold`] reads it.
-    Rec(usize),
+    /// Runtime references normalize the next edge when read, leaving the authored body intact
+    /// for utilities such as Required and for checking generic constraints.
+    Rec {
+        id: usize,
+        runtime: bool,
+    },
 }
 
 /// Compile-time capability carried by a `db` handle.
@@ -426,7 +431,7 @@ impl Ty {
             Ty::Once => "Once".into(),
             Ty::Files => "Files".into(),
             Ty::FileBucket(b) => format!("file bucket \"{b}\""),
-            Ty::Rec(id) => REC_TYPES
+            Ty::Rec { id, .. } => REC_TYPES
                 .with(|t| t.borrow().get(*id).map(|(name, _)| name.clone()))
                 .unwrap_or_default(),
         }
@@ -434,8 +439,8 @@ impl Ty {
 
     pub fn field(&self, name: &str) -> Option<(Ty, bool)> {
         match self {
-            Ty::Rec(_) => self.unfold().field(name),
-            Ty::Union(items) if items.iter().any(|t| matches!(t, Ty::Rec(_))) => self.unfold().field(name),
+            Ty::Rec { .. } => self.unfold().field(name),
+            Ty::Union(items) if items.iter().any(|t| matches!(t, Ty::Rec { .. })) => self.unfold().field(name),
             Ty::Instance(_, fields) => fields.field(name),
             Ty::Obj(fields) | Ty::ObjLiteral(fields) => fields.get(name).cloned(),
             Ty::Map(t) => Some(((**t).clone(), false)),
@@ -458,6 +463,39 @@ impl Ty {
             }
             _ => None,
         }
+    }
+}
+
+/// Normalize runtime shapes while retaining JavaScript undefined identity.
+pub(crate) fn runtime_type(t: Ty) -> Ty {
+    match t {
+        Ty::Void => Ty::Undefined,
+        Ty::Rec { id, .. } => Ty::Rec { id, runtime: true },
+        Ty::Array(t) => Ty::Array(Box::new(runtime_type(*t))),
+        Ty::NonEmptyArray(t) => Ty::NonEmptyArray(Box::new(runtime_type(*t))),
+        Ty::Rest(t) => Ty::Rest(Box::new(runtime_type(*t))),
+        Ty::Tuple(ts) => Ty::Tuple(ts.into_iter().map(runtime_type).collect()),
+        Ty::Obj(fields) => Ty::Obj(
+            fields
+                .into_iter()
+                .map(|(k, (t, opt))| {
+                    // Optional presence also admits a present undefined value.
+                    // Keep this lift at the runtime boundary so Required can
+                    // remove optional undefined during annotation normalization.
+                    let t = if opt { Ty::union([t, Ty::Undefined]) } else { t };
+                    (k, (runtime_type(t), opt))
+                })
+                .collect(),
+        ),
+        Ty::Map(t) => Ty::Map(Box::new(runtime_type(*t))),
+        Ty::MapOf(k, v) => Ty::MapOf(Box::new(runtime_type(*k)), Box::new(runtime_type(*v))),
+        Ty::SetOf(t) => Ty::SetOf(Box::new(runtime_type(*t))),
+        Ty::Iter(t) => Ty::Iter(Box::new(runtime_type(*t))),
+        Ty::Instance(identity, fields) => Ty::Instance(identity, Box::new(runtime_type(*fields))),
+        Ty::Union(ts) => Ty::union(ts.into_iter().map(runtime_type)),
+        Ty::Fn(ps, ret) => Ty::Fn(ps.into_iter().map(runtime_type).collect(), Box::new(runtime_type(*ret))),
+        Ty::Promise(t) => Ty::Promise(Box::new(runtime_type(*t))),
+        t => t,
     }
 }
 
@@ -575,7 +613,7 @@ pub fn any_part(t: &Ty, pred: &dyn Fn(&Ty) -> bool) -> bool {
             return true;
         }
         match t {
-            Ty::Rec(id) => {
+            Ty::Rec { id, .. } => {
                 if seen.contains(id) {
                     return false;
                 }
@@ -596,8 +634,11 @@ impl Ty {
     /// alias's body, one level: what reading a value of the type sees.
     pub fn unfold(&self) -> Ty {
         match self {
-            Ty::Rec(id) => REC_TYPES.with(|t| t.borrow()[*id].1.clone()),
-            Ty::Union(items) if items.iter().any(|t| matches!(t, Ty::Rec(_))) => {
+            Ty::Rec { id, runtime } => {
+                let body = REC_TYPES.with(|t| t.borrow()[*id].1.clone());
+                if *runtime { runtime_type(body) } else { body }
+            }
+            Ty::Union(items) if items.iter().any(|t| matches!(t, Ty::Rec { .. })) => {
                 Ty::union(items.iter().map(Ty::unfold))
             }
             other => other.clone(),
@@ -1146,7 +1187,7 @@ fn wire_omits(t: &Ty) -> bool {
         Ty::Undefined | Ty::Void | Ty::Fn(..) | Ty::Unknown | Ty::Dynamic => true,
         Ty::Union(items) => items.iter().any(wire_omits),
         // A recursive alias whose members include `undefined` (`type N = undefined | { child: N }`).
-        Ty::Rec(_) => wire_omits(&t.unfold()),
+        Ty::Rec { .. } => wire_omits(&t.unfold()),
         _ => false,
     }
 }
@@ -1157,7 +1198,7 @@ fn wire_present(t: &Ty) -> Ty {
         Ty::Union(items) => Ty::union(items.iter().map(wire_present)),
         // An alias with an `undefined` member names it too (as `null`, which an omitted property
         // never is), so a present value is another alias: of its other members.
-        Ty::Rec(id) if wire_omits(t) => present_alias(*id, wire_present(&t.unfold())),
+        Ty::Rec { id, .. } if wire_omits(t) => present_alias(*id, wire_present(&t.unfold())),
         _ => t.clone(),
     }
 }
@@ -1175,7 +1216,7 @@ fn present_alias(id: usize, present: Ty) -> Ty {
                 t.len() - 1
             }
         };
-        Ty::Rec(at)
+        Ty::Rec { id: at, runtime: false }
     })
 }
 

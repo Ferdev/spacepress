@@ -511,7 +511,7 @@ pub fn check_string_coercion_type(ty: &crate::types::Ty, span: Span) -> Result<(
     fn function(ty: &Ty, seen: &mut Vec<usize>) -> bool {
         match ty {
             Ty::Fn(..) => true,
-            Ty::Rec(id) => {
+            Ty::Rec { id, .. } => {
                 !seen.contains(id) && {
                     seen.push(*id);
                     function(&ty.unfold(), seen)
@@ -537,7 +537,7 @@ pub fn check_json_serialization_type(ty: &crate::types::Ty, span: Span) -> Resul
         match ty {
             Ty::Fn(..) | Ty::Unknown | Ty::Dynamic => true,
             Ty::Union(items) => items.iter().any(|t| callable(t, seen)),
-            Ty::Rec(id) if !seen.contains(id) => {
+            Ty::Rec { id, .. } if !seen.contains(id) => {
                 seen.push(*id);
                 callable(&ty.unfold(), seen)
             }

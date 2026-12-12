@@ -419,12 +419,12 @@ fn ty_ts(t: &Ty, rows: &[(String, Ty)]) -> String {
         ),
         // A recursive value takes an index signature: `type N = Record<string, N>` is a circular
         // alias in TypeScript.
-        Ty::Map(v) if crate::types::any_part(v, &|t| matches!(t, Ty::Rec(_))) => {
+        Ty::Map(v) if crate::types::any_part(v, &|t| matches!(t, Ty::Rec { .. })) => {
             format!("{{ [key: string]: {} }}", ty_ts(v, rows))
         }
         Ty::Map(v) => format!("Record<string, {}>", ty_ts(v, rows)),
         Ty::Union(ts) => ts.iter().map(|t| ty_ts(t, rows)).collect::<Vec<_>>().join(" | "),
-        Ty::Rec(id) => rec_name(*id),
+        Ty::Rec { id, .. } => rec_name(*id),
         _ => "unknown".into(),
     }
 }

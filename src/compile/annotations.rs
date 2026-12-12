@@ -37,7 +37,7 @@ impl Compiler<'_, '_> {
         if self.annotation_depth >= 96 {
             return err(
                 annotation_span(a),
-                "type expansion exceeds SpacePress's 96-level limit (recursive types aren't supported)",
+                "type expansion exceeds SpacePress's 96-level limit",
             );
         }
         self.annotation_depth += 1;
@@ -57,7 +57,7 @@ impl Compiler<'_, '_> {
     /// PHP compilation and cached class shapes need runtime types even when class
     /// dispatch reenters compilation from inside an alias normalization.
     pub(super) fn resolve_runtime_ann(&mut self, a: &TyAnn, module: usize) -> Result<Ty> {
-        self.resolve_annotation_root(a, module).map(runtime_type)
+        self.resolve_annotation_root(a, module).map(types::runtime_type)
     }
 
     /// Resolve the authored domain before PHP/wire null normalization.
@@ -659,7 +659,7 @@ impl Compiler<'_, '_> {
             // A non-generic alias may refer to itself (a tree's `children: Node[]`): the reference
             // is `Ty::Rec`, which reads as the alias's body one level at a time.
             if params.is_empty() && args.is_empty() {
-                let key = (owner, local.to_string());
+                let key = (self.owner(), owner, local.to_string());
                 if let Some(ty) = self.recursive_aliases.get(&key) {
                     return Ok(ty.clone());
                 }
@@ -676,7 +676,7 @@ impl Compiler<'_, '_> {
                             id
                         }
                     };
-                    return Ok(Ty::Rec(id));
+                    return Ok(Ty::Rec { id, runtime: false });
                 }
                 self.resolving_aliases.push((key.clone(), None));
                 let result = self.resolve_ann(&body, owner, &HashMap::new());
@@ -910,16 +910,31 @@ fn map_objects(
 /// Unlike runtime assignment (which protects exact mutable shapes), type-level extends
 /// is structural and permits extra fields. It never supplies an access/completion proof.
 pub(super) fn structural_extends(a: &Ty, b: &Ty) -> bool {
+    structural_extends_inner(a, b, &mut Vec::new())
+}
+
+fn structural_extends_inner(a: &Ty, b: &Ty, assumptions: &mut Vec<(Ty, Ty)>) -> bool {
     if a == b || *a == Ty::Never || *b == Ty::Unknown {
         return true;
+    }
+    if matches!(a, Ty::Rec { .. }) || matches!(b, Ty::Rec { .. }) {
+        let pair = (a.clone(), b.clone());
+        if assumptions.contains(&pair) {
+            return true;
+        }
+        assumptions.push(pair);
+        let ok = structural_extends_inner(&a.unfold(), &b.unfold(), assumptions);
+        assumptions.pop();
+        return ok;
     }
     if matches!(b, Ty::Obj(fields) if fields.is_empty()) {
         return !a.is_nullable();
     }
+    let mut extends = |a: &Ty, b: &Ty| structural_extends_inner(a, b, assumptions);
     match (a, b) {
         (Ty::Undefined, Ty::Void) => true,
-        (Ty::Union(xs), _) => xs.iter().all(|a| structural_extends(a, b)),
-        (_, Ty::Union(ys)) => ys.iter().any(|b| structural_extends(a, b)),
+        (Ty::Union(xs), _) => xs.iter().all(|a| extends(a, b)),
+        (_, Ty::Union(ys)) => ys.iter().any(|b| extends(a, b)),
         (Ty::Obj(have), Ty::Obj(need)) => {
             let weak_unrelated = !have.is_empty()
                 && !need.is_empty()
@@ -929,7 +944,7 @@ pub(super) fn structural_extends(a: &Ty, b: &Ty) -> bool {
                 && need.iter().all(|(k, (t, optional))| match have.get(k) {
                     Some((ht, ho)) => {
                         (!ho || *optional)
-                            && structural_extends(
+                            && extends(
                                 ht,
                                 &if *optional {
                                     Ty::union([t.clone(), Ty::Undefined])
@@ -942,13 +957,11 @@ pub(super) fn structural_extends(a: &Ty, b: &Ty) -> bool {
                 })
         }
         (Ty::Array(a) | Ty::NonEmptyArray(a), Ty::Array(b)) | (Ty::NonEmptyArray(a), Ty::NonEmptyArray(b)) => {
-            structural_extends(a, b)
+            extends(a, b)
         }
-        (Ty::Tuple(xs), Ty::NonEmptyArray(b)) => !xs.is_empty() && xs.iter().all(|a| structural_extends(a, b)),
-        (Ty::Tuple(ts), Ty::Array(b)) => ts.iter().all(|a| structural_extends(a, b)),
-        (Ty::Tuple(xs), Ty::Tuple(ys)) => {
-            xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| structural_extends(a, b))
-        }
+        (Ty::Tuple(xs), Ty::NonEmptyArray(b)) => !xs.is_empty() && xs.iter().all(|a| extends(a, b)),
+        (Ty::Tuple(ts), Ty::Array(b)) => ts.iter().all(|a| extends(a, b)),
+        (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| extends(a, b)),
         (Ty::NumLit(_), Ty::Num) | (Ty::StrLit(_), Ty::Str) | (Ty::BoolLit(_), Ty::Bool) => true,
         // Runtime assignment includes PHP representation conversions (Date to number).
         // Those conversions must never decide a TypeScript constraint or conditional.
@@ -1044,7 +1057,7 @@ fn literal_key_domain(a: &TyAnn) -> bool {
 /// map element: `type A = A | string` has no finite reading, `type A = { next: A | null }` does.
 fn recursion_is_guarded(t: &Ty, id: usize) -> bool {
     match t {
-        Ty::Rec(r) => *r != id,
+        Ty::Rec { id: r, .. } => *r != id,
         Ty::Union(items) => items.iter().all(|t| recursion_is_guarded(t, id)),
         _ => true,
     }
@@ -1217,38 +1230,6 @@ fn intersect(a: Ty, b: Ty, span: Span, steps: &mut usize) -> Result<Ty> {
 
 fn without_undefined(t: Ty) -> Ty {
     Ty::union(union_parts(t).into_iter().filter(|t| *t != Ty::Undefined))
-}
-
-/// Normalize runtime shapes while retaining JavaScript undefined identity.
-pub(super) fn runtime_type(t: Ty) -> Ty {
-    match t {
-        Ty::Void => Ty::Undefined,
-        Ty::Array(t) => Ty::Array(Box::new(runtime_type(*t))),
-        Ty::NonEmptyArray(t) => Ty::NonEmptyArray(Box::new(runtime_type(*t))),
-        Ty::Rest(t) => Ty::Rest(Box::new(runtime_type(*t))),
-        Ty::Tuple(ts) => Ty::Tuple(ts.into_iter().map(runtime_type).collect()),
-        Ty::Obj(fields) => Ty::Obj(
-            fields
-                .into_iter()
-                .map(|(k, (t, opt))| {
-                    // Optional presence also admits a present undefined value.
-                    // Keep this lift at the runtime boundary so Required can
-                    // remove optional undefined during annotation normalization.
-                    let t = if opt { Ty::union([t, Ty::Undefined]) } else { t };
-                    (k, (runtime_type(t), opt))
-                })
-                .collect(),
-        ),
-        Ty::Map(t) => Ty::Map(Box::new(runtime_type(*t))),
-        Ty::MapOf(k, v) => Ty::MapOf(Box::new(runtime_type(*k)), Box::new(runtime_type(*v))),
-        Ty::SetOf(t) => Ty::SetOf(Box::new(runtime_type(*t))),
-        Ty::Iter(t) => Ty::Iter(Box::new(runtime_type(*t))),
-        Ty::Instance(identity, fields) => Ty::Instance(identity, Box::new(runtime_type(*fields))),
-        Ty::Union(ts) => Ty::union(ts.into_iter().map(runtime_type)),
-        Ty::Fn(ps, ret) => Ty::Fn(ps.into_iter().map(runtime_type).collect(), Box::new(runtime_type(*ret))),
-        Ty::Promise(t) => Ty::Promise(Box::new(runtime_type(*t))),
-        t => t,
-    }
 }
 
 fn normalize_union(t: Ty) -> Ty {

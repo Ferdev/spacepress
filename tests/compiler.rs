@@ -1899,6 +1899,25 @@ export const page = query({}, async () => ({ markdown: doc.map(render).join("\n\
     assert!(types.contains("children: Inline$"), "{types}");
     assert!(!types.contains("unknown[]"), "{types}");
 
+    // Structural constraints ignore extra fields, even when comparing a pair of aliases
+    // recursively. Runtime reads still normalize void on the other side of a recursive edge.
+    let (out, _) = check(
+        r#"type A = { children: A[] };
+type B = { children: B[]; extra: number };
+type Box<T extends A> = { value: T };
+function extra(box: Box<B>): number { return box.value.extra; }
+type Node = { next?: Node; value: void };
+function read(n: Node): undefined { return n.next!.value; }
+type N = { kind: "a" | "b"; value: string } | { kind: "c" | "d"; value: number };
+function text(n: N): string { if (n.kind === "a") return n.value.toUpperCase(); return ""; }
+export const q = query({}, async () => ({
+  extra: extra({ value: { children: [], extra: 1 } }),
+  value: read({ value: undefined, next: { value: undefined } }),
+  text: text({ kind: "a", value: "x" }),
+}));"#,
+    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
     // A narrowed member keeps its own field types after a call that may write below it: the
     // write can't change its literal `type`, so restoring the field checks it against that
     // member, not the union of every member's field (a component taking one member type).
@@ -2005,6 +2024,37 @@ export const nested: UOutput = { child: { child: {} } };
     assert!(tsc.status.success(), "{}", String::from_utf8_lossy(&tsc.stdout));
 
     for (source, message) in [
+        // A recursive edge can close the comparison, but other fields still have to match.
+        (
+            r#"type A = { children: A[]; value: string };
+type B = { children: B[]; value: number };
+type Box<T extends A> = { value: T };
+function f(box: Box<B>): number { return box.value.value; }
+export const q = query({}, async () => f({ value: { children: [], value: 1 } }));"#,
+            "doesn't satisfy constraint",
+        ),
+        // Writing a field whose type differs between members breaks its correlation with
+        // the discriminant, including through a helper or a nested write.
+        (
+            r#"type N = { kind: "a"; v: string } | { kind: "b"; v: number };
+function f(n: N): string { n.v = 7; switch (n.kind) { case "a": return n.v; default: return ""; } }
+export const q = query({}, async () => f({ kind: "a", v: "x" }));"#,
+            "this returns string | number",
+        ),
+        (
+            r#"type N = { kind: "a"; v: string } | { kind: "b"; v: number };
+function set(n: { v: string | number }): void { n.v = 7; }
+function f(n: N): string { set(n); if (n.kind === "a") return n.v; return ""; }
+export const q = query({}, async () => f({ kind: "a", v: "x" }));"#,
+            "this returns string | number",
+        ),
+        (
+            r#"type N = { kind: "a"; v: { p: string } } | { kind: "b"; v: { p: number } };
+function set(n: { v: { p: string | number } }): void { n.v.p = 7; }
+function f(n: N): string { set(n); switch (n.kind) { case "a": return n.v.p; default: return ""; } }
+export const q = query({}, async () => f({ kind: "a", v: { p: "x" } }));"#,
+            "this returns string | number",
+        ),
         // The narrowed member has no such field.
         (
             r#"type N = { type: "a"; items: string[] } | { type: "b"; count: number };

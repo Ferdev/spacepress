@@ -50,13 +50,13 @@ thread_local! {
     static PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// An indexed read can select a named object property as well as an array
-/// element. Keep the remainder so container operations preserve nested values.
 /// Whether a write at `written` can change the value read at `view` (one is a prefix of the other).
 pub fn overlaps(written: &[Step], view: &[Step]) -> bool {
     projected_suffix(written, view).is_some() || projected_suffix(view, written).is_some()
 }
 
+/// An indexed read can select a named object property as well as an array
+/// element. Keep the remainder so container operations preserve nested values.
 fn projected_suffix<'a>(path: &'a [Step], prefix: &[Step]) -> Option<&'a [Step]> {
     #[cfg(debug_assertions)]
     PROJECTIONS.with(|count| count.set(count.get() + 1));
@@ -169,6 +169,16 @@ impl Effects {
             .flatten()
             .cloned()
             .collect()
+    }
+
+    pub fn record_writes(&self, event: Span, written: &mut HashSet<Span>) {
+        if let Some(paths) = self.places_in(&self.write_events, event) {
+            written.extend(paths.map(|p| p.binding));
+        }
+    }
+
+    pub fn has_incoming_writes(&self, binding: Span) -> bool {
+        self.incoming_writes.contains_key(&binding)
     }
 
     pub fn binding_reassigned(&self, binding: Span) -> bool {
@@ -513,6 +523,7 @@ pub(super) fn narrowed_members(ty: &Ty, constraint: &Ty) -> Option<Ty> {
         };
         let literals: Vec<(&String, &str)> = fields
             .iter()
+            .filter(|(_, (_, optional))| !optional)
             .filter_map(|(k, (t, _))| t.str_literal().map(|lit| (k, lit)))
             .collect();
         if literals.is_empty() {
@@ -523,7 +534,7 @@ pub(super) fn narrowed_members(ty: &Ty, constraint: &Ty) -> Option<Ty> {
                 && !matching.contains(m)
                 && literals.iter().all(|(key, lit)| {
                     m.field(key)
-                        .is_some_and(|(declared, _)| declared.unfold().can_be_str_literal(lit))
+                        .is_none_or(|(declared, _)| declared.unfold().can_be_str_literal(lit))
                 })
             {
                 matching.push(m.clone());
@@ -3782,6 +3793,23 @@ mod tests {
         let mut effects = Effects::default();
         effects.numeric.entry(binding).or_default().insert(path);
         effects
+    }
+
+    #[test]
+    fn only_required_discriminants_can_rule_out_declared_members() {
+        let member = |tag: &str, optional: bool, value: Ty| {
+            Ty::Obj(IndexMap::from([
+                ("kind".into(), (Ty::StrLit(tag.into()), optional)),
+                ("value".into(), (value, false)),
+            ]))
+        };
+        let a = member("a", true, Ty::Str);
+        let b = member("b", true, Ty::Num);
+        assert_eq!(narrowed_members(&a, &Ty::union([a.clone(), b])), None);
+        let a = member("a", false, Ty::Str);
+        let untagged = Ty::Obj(IndexMap::from([("value".into(), (Ty::Num, false))]));
+        let declared = Ty::union([a.clone(), untagged.clone(), member("b", false, Ty::Num)]);
+        assert_eq!(narrowed_members(&a, &declared), Some(Ty::union([a, untagged])));
     }
 
     #[test]
