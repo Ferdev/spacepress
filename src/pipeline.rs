@@ -30,6 +30,8 @@ pub struct Built {
     pub routes_ts: Option<String>,
     /// Per-route `./$types.d.ts` declarations under `<dir>/_generated/types/`.
     pub route_type_files: Vec<(String, String)>,
+    /// Project-relative frontend module and its contents, only before the first frontend build.
+    pub unbuilt_frontend: Option<(String, String)>,
     /// Zero-server-code `<dir>/_generated/api.js` runtime bridge.
     pub api_js: String,
     /// Strongly typed `<dir>/_generated/api.d.ts` declarations matching `api_js`.
@@ -670,7 +672,7 @@ pub fn build(
     let references = schema
         .runtime_schema
         .is_some()
-        .then(|| crate::runtime_schema::references(&schema, &program.root));
+        .then(|| crate::runtime_schema::references_with_layout(&schema, &program.root, &program.layout));
     // Tailwind's names come from both layers, the project's file over the generated one, as WordPress merges them.
     let layered = crate::theme::combine(schema.style.as_ref().map(crate::theme::theme_json), theme.clone());
     let theme_css = crate::theme::tokens(
@@ -712,6 +714,7 @@ pub fn build(
         gen_ts,
         routes_ts,
         route_type_files,
+        unbuilt_frontend: program.unbuilt_frontend.clone(),
         warnings,
         lint_warnings,
         hints: ext.hints,
