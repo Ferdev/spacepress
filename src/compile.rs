@@ -522,6 +522,8 @@ struct FnCtx {
     /// Switch statements whose cases cover the compiled discriminant type.
     exhaustive_switches: HashSet<Span>,
     loop_bindings: HashSet<Span>,
+    /// Bindings already written in this function, including through a helper or alias.
+    written: HashSet<Span>,
     /// The closure whose captured environment resolves free names.
     env: Rc<Scope>,
     module: usize,
@@ -544,6 +546,9 @@ struct FnCtx {
     access: Option<(Option<String>, String)>,
 }
 
+/// Plugin, declaring module and local name. Class identities in the alias body belong to a plugin.
+type AliasKey = (usize, usize, String);
+
 pub struct Compiler<'a, 'p> {
     classes: HashMap<usize, classes::CompiledClass>,
     /// Class ids by (owning plugin, class value).
@@ -559,6 +564,10 @@ pub struct Compiler<'a, 'p> {
     duplicate_type_aliases: HashSet<(usize, String)>,
     annotation_depth: usize,
     annotation_steps: usize,
+    /// Non-generic type aliases being resolved, with the `Ty::Rec` id a reference back into one
+    /// got (`type Inline = ... | { children: Inline[] }`), and each recursive alias resolved.
+    resolving_aliases: Vec<(AliasKey, Option<usize>)>,
+    recursive_aliases: HashMap<AliasKey, Ty>,
     resolving_json_types: HashSet<usize>,
     /// Compiled module-level helpers, separated by their database authority mode.
     helpers: HashMap<(usize, usize, DbMode), String>,
@@ -760,6 +769,8 @@ impl<'a, 'p> Compiler<'a, 'p> {
             duplicate_type_aliases,
             annotation_depth: 0,
             annotation_steps: 0,
+            resolving_aliases: Vec::new(),
+            recursive_aliases: HashMap::new(),
             resolving_json_types: HashSet::new(),
             implicit_this: None,
             home_receiver: None,
@@ -1221,15 +1232,25 @@ impl<'a, 'p> Compiler<'a, 'p> {
         }
         let result = (|| {
             let authored = self.resolve_annotation_root(ann, *module)?;
-            let ty = annotations::runtime_type(authored.clone());
-            if classes::wire_type(&ty) != ty {
+            let ty = types::runtime_type(authored.clone());
+            // A projection of a recursive alias (`f.json<N["children"]>()`) reaches the alias's
+            // body only through references, so check every recursive body it reaches as well.
+            let reached = std::cell::RefCell::new(vec![ty.clone()]);
+            types::any_part(&ty, &|t| {
+                if let Ty::Rec { .. } = t {
+                    reached.borrow_mut().push(t.unfold());
+                }
+                false
+            });
+            let reached = reached.into_inner();
+            if reached.iter().any(|ty| classes::wire_type(ty) != *ty) {
                 return err_help(
                     *span,
                     "JSON schemas cannot use class instance types",
                     "describe the stored own fields with an object type; JSON does not restore methods or instanceof identity",
                 );
             }
-            if !assignable(&types::json_wire_type(&ty), &ty) {
+            if !reached.iter().all(|ty| assignable(&types::json_wire_type(ty), ty)) {
                 return err_help(
                     *span,
                     "JSON schemas must accept their serialized values",
@@ -1772,6 +1793,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
             diverging: HashSet::new(),
             exhaustive_switches: HashSet::new(),
             loop_bindings: HashSet::new(),
+            written: HashSet::new(),
             env: closure.env.clone(),
             module: f.module,
             php_names: HashSet::new(),
@@ -2102,7 +2124,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 ),
             );
         }
-        Ok(Some(Ty::Predicate(index, Box::new(annotations::runtime_type(target)))))
+        Ok(Some(Ty::Predicate(index, Box::new(types::runtime_type(target)))))
     }
 
     fn compile_function_body(
@@ -3199,7 +3221,55 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 let tmp = self.tmp_var();
                 let _ = writeln!(out, "{p}{tmp} = {};", d.php);
                 let _ = writeln!(out, "{p}switch (true) {{");
+                // `switch (node.type)` over an object union: a case body sees the members whose
+                // `type` can be one of the literals that reach it. A body reached from `default`,
+                // from a case whose test isn't a string literal, or after the subject may have
+                // changed (a write in an earlier body or test) keeps the declared type.
+                let subject = match &disc.kind {
+                    ExprKind::Member {
+                        obj,
+                        prop,
+                        optional: false,
+                        ..
+                    } => self.path_ty(obj).map(|(path, ty)| (path, ty, prop.clone())),
+                    _ => None,
+                };
+                let stable = subject
+                    .as_ref()
+                    .is_some_and(|(path, ty, _)| self.stable_variants(path, ty));
+                // A body that falls into the next one may have written the subject's fields
+                // (`case "a": n.v = "x"; case "b": return n.v;`), so a case it reaches keeps the
+                // declared type unless nothing writes anywhere below the subject.
+                let untouched = subject.as_ref().is_some_and(|(path, _, _)| self.never_written(path));
+                let mut falls_in = false;
+                // The literals that can reach the next body, or None once anything else can.
+                let mut reaching: Option<Vec<String>> = Some(Vec::new());
                 for (test, body) in cases {
+                    reaching = match (reaching, test) {
+                        (
+                            Some(mut lits),
+                            Some(Expr {
+                                kind: ExprKind::Str(lit),
+                                ..
+                            }),
+                        ) => {
+                            lits.push(lit.clone());
+                            Some(lits)
+                        }
+                        _ => None,
+                    };
+                    let mut facts = Vec::new();
+                    if let (Some((path, ty, prop)), Some(lits), true) =
+                        (&subject, &reaching, stable && (untouched || !falls_in))
+                    {
+                        let hits: Option<Vec<Ty>> = lits
+                            .iter()
+                            .map(|lit| discriminate(ty, prop, lit).map(|(hit, _)| hit))
+                            .collect();
+                        if let Some(hits) = hits {
+                            facts.push(Refinement::branches(path.clone(), Ty::union(hits), ty.clone(), false));
+                        }
+                    }
                     match test {
                         Some(t) => {
                             let tv = self.expr(t)?;
@@ -3216,10 +3286,21 @@ impl<'a, 'p> Compiler<'a, 'p> {
                         labels: labels.clone(),
                     });
                     self.fx().conditional_depth += 1;
+                    self.fx().scopes.push(HashMap::new());
+                    self.apply_narrowing(&facts, true);
                     let inner = self.block(body, indent + 2);
+                    self.fx().scopes.pop();
                     self.fx().conditional_depth -= 1;
                     self.fx().jumps.pop();
                     out.push_str(&inner?);
+                    // A body that can't complete normally doesn't fall into the next one.
+                    let fx = self.fx();
+                    if !block_completions(body, &fx.diverging, &fx.exhaustive_switches).contains(&Completion::Normal) {
+                        reaching = Some(Vec::new());
+                        falls_in = false;
+                    } else if !body.is_empty() {
+                        falls_in = true;
+                    }
                 }
                 if switch_is_exhaustive(&d.ty, &case_types) {
                     self.fx().exhaustive_switches.insert(*span);
@@ -3833,8 +3914,11 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     out.push(Refinement::branches(n, yes, no, false));
                     return;
                 }
-                // `r.status === "fulfilled"` narrows a discriminated object union on a string-literal field.
-                let disc_member = match (&l.kind, &r.kind) {
+                // `node.type === "list"` keeps the members of an object union whose `type` can be
+                // that literal (TypeScript's discriminated unions); the other side keeps the members
+                // whose `type` can be anything else. Narrowing the object first lets the literal
+                // check below still narrow the property itself.
+                let discriminant = match (&l.kind, &r.kind) {
                     (
                         ExprKind::Member {
                             obj,
@@ -3852,70 +3936,15 @@ impl<'a, 'p> Compiler<'a, 'p> {
                             optional: false,
                             ..
                         },
-                    ) => Some((obj, prop.as_str(), s.as_str())),
+                    ) => Some((obj, prop, s)),
                     _ => None,
                 };
-                if let Some((obj, prop, lit)) = disc_member
+                if let Some((obj, prop, lit)) = discriminant
                     && let Some((n, t)) = self.path_ty(obj)
-                    && let Ty::Union(items) = &t
-                    && items.iter().any(|item| {
-                        let fields = match item {
-                            Ty::Obj(f) | Ty::ObjLiteral(f) => Some(f),
-                            Ty::Instance(_, inner) => match &**inner {
-                                Ty::Obj(f) | Ty::ObjLiteral(f) => Some(f),
-                                _ => None,
-                            },
-                            _ => None,
-                        };
-                        fields.is_some_and(|f| {
-                            f.get(prop)
-                                .is_some_and(|(ft, opt)| !opt && matches!(ft, Ty::StrLit(_) | Ty::FreshStrLit(_)))
-                        })
-                    })
+                    && let Some((hit, miss)) = discriminate(&t, prop, lit)
+                    && (self.before_first_write(&n) || self.stable_variants(&n, &t))
                 {
-                    let (mut hit, mut miss) = (Vec::new(), Vec::new());
-                    for item in items {
-                        let field = match item {
-                            Ty::Obj(f) | Ty::ObjLiteral(f) => f.get(prop),
-                            Ty::Instance(_, inner) => match &**inner {
-                                Ty::Obj(f) | Ty::ObjLiteral(f) => f.get(prop),
-                                _ => None,
-                            },
-                            Ty::Null | Ty::Undefined | Ty::Void => continue,
-                            _ => {
-                                hit.push(item.clone());
-                                miss.push(item.clone());
-                                continue;
-                            }
-                        };
-                        match field {
-                            Some((ft, false)) if matches!(ft, Ty::StrLit(_) | Ty::FreshStrLit(_)) => {
-                                if ft.can_be_str_literal(lit) {
-                                    hit.push(item.clone());
-                                } else {
-                                    miss.push(item.clone());
-                                }
-                            }
-                            Some((ft, false)) => {
-                                if ft.can_be_str_literal(lit) {
-                                    hit.push(item.clone());
-                                }
-                                if ft.without_str(lit) != Ty::Never {
-                                    miss.push(item.clone());
-                                }
-                            }
-                            Some((ft, true)) => {
-                                if ft.can_be_str_literal(lit) {
-                                    hit.push(item.clone());
-                                }
-                                miss.push(item.clone());
-                            }
-                            None => miss.push(item.clone()),
-                        }
-                    }
-                    let (yes, no) = (Ty::union(hit), Ty::union(miss));
-                    out.push(Refinement::branches(n, yes, no, (*op == BinOp::Ne) != negate));
-                    return;
+                    out.push(Refinement::branches(n, hit, miss, (*op == BinOp::Ne) != negate));
                 }
                 // `user === false` and `user !== false` split a union on its boolean literal, as
                 // WordPress's "or false" results need (`get_userdata`, `get_permalink`).
@@ -4057,6 +4086,60 @@ impl<'a, 'p> Compiler<'a, 'p> {
         Some((path, t?))
     }
 
+    /// An if guard can precede a write to the member it selects. Check that write against
+    /// the narrowed type. Loops, captured values and arguments may already have changed.
+    fn before_first_write(&self, path: &str) -> bool {
+        let Some(local) = self.scope_local(path.split('.').next().expect("path")) else {
+            return false;
+        };
+        let fx = self.fx.as_ref().expect("fn");
+        !fx.written.contains(&local.binding)
+            && !fx.loop_bindings.contains(&local.binding)
+            && !self.effects.captured(local.binding)
+            && !self.effects.has_incoming_writes(local.binding)
+    }
+
+    /// A tag identifies a member only while fields that differ between members stay intact.
+    /// A write to a shared counter is harmless, but a helper taking a wider field type can
+    /// replace a string with a number even without touching the tag.
+    fn stable_variants(&self, path: &str, ty: &Ty) -> bool {
+        let Ty::Union(items) = ty.unfold() else { return false };
+        let mut parts = path.split('.');
+        let Some(local) = self.scope_local(parts.next().expect("path")) else {
+            return false;
+        };
+        let view: Vec<_> = parts.map(|part| effects::Step::Field(part.to_string())).collect();
+        !self.effects.binding_reassigned(local.binding)
+            && self.effects.writes_below(local.binding).iter().all(|written| {
+                if !effects::overlaps(written, &view) {
+                    return true;
+                }
+                let Some(effects::Step::Field(field)) = written.get(view.len()) else {
+                    return false;
+                };
+                let mut fields = items.iter().filter(|t| !t.is_nullable()).map(|t| t.field(field));
+                let first = fields.next();
+                fields.all(|field| Some(field) == first)
+            })
+    }
+
+    /// Whether nothing anywhere can write the value at `path` (a local, or a member path below
+    /// one): the binding is never reassigned and no write reaches it or below it, through any
+    /// alias or helper.
+    fn never_written(&self, path: &str) -> bool {
+        let mut parts = path.split('.');
+        let Some(local) = self.scope_local(parts.next().expect("path")) else {
+            return false;
+        };
+        let view: Vec<_> = parts.map(|part| effects::Step::Field(part.to_string())).collect();
+        !self.effects.binding_reassigned(local.binding)
+            && self
+                .effects
+                .writes_below(local.binding)
+                .iter()
+                .all(|written| !effects::overlaps(written, &view))
+    }
+
     fn scope_local(&self, name: &str) -> Option<&Local> {
         let mut context = self.fx.as_ref();
         while let Some(fx) = context {
@@ -4088,19 +4171,16 @@ impl<'a, 'p> Compiler<'a, 'p> {
 
     /// A narrowed type recorded for a member path (`ctx.user` after `if (ctx.user)`).
     fn narrowed_path(&self, path: &str) -> Option<Ty> {
-        self.fx
-            .as_ref()?
-            .scopes
-            .iter()
-            .rev()
-            .find_map(|s| s.get(path))
-            .map(|l| {
-                if self.fx.as_ref().unwrap().loop_bindings.contains(&l.binding) {
-                    self.effects.read_view_type(l.binding, &l.view, &l.ty)
-                } else {
-                    l.ty.clone()
-                }
-            })
+        let fx = self.fx.as_ref()?;
+        let local = fx.scopes.iter().rev().find_map(|s| s.get(path))?;
+        // A loop or callback binding may be a recursive edge. Its path override must expose
+        // the same shape as expr() does, both for a property read and an assignment target.
+        let ty = local.ty.unfold();
+        Some(if fx.loop_bindings.contains(&local.binding) {
+            self.effects.read_view_type(local.binding, &local.view, &ty)
+        } else {
+            ty
+        })
     }
 
     fn apply_narrowing(&mut self, facts: &[Refinement], truthy: bool) {
@@ -4952,6 +5032,11 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 Out { ty: t, ..v }
             }
         };
+        // A value read through a recursive alias's edge (`node.children[0]`) is the alias's body.
+        let out = Out {
+            ty: out.ty.unfold(),
+            ..out
+        };
         if out.ty == Ty::Never {
             self.fx().diverging.insert(span);
         }
@@ -4960,6 +5045,8 @@ impl<'a, 'p> Compiler<'a, 'p> {
     }
 
     fn apply_effects(&mut self, span: Span) {
+        self.effects
+            .record_writes(span, &mut self.fx.as_mut().expect("fn").written);
         // A closure's body is compiled now, but its captured writes occur at
         // its call sites. Do not apply them to the enclosing function here.
         for local in self
@@ -6216,6 +6303,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
         }
         let classes = keys(&self.classes);
         let class_ids = keys(&self.class_ids);
+        let recursive_aliases = keys(&self.recursive_aliases);
         let helpers = keys(&self.helpers);
         let helper_types = keys(&self.helper_types);
         let helper_values = keys(&self.helper_values);
@@ -6264,6 +6352,8 @@ impl<'a, 'p> Compiler<'a, 'p> {
         if built.is_err() {
             self.classes.retain(|k, _| classes.contains(k));
             self.class_ids.retain(|k, _| class_ids.contains(k));
+            // An alias resolved by the discarded helper may refer to a discarded class id.
+            self.recursive_aliases.retain(|k, _| recursive_aliases.contains(k));
             self.helpers.retain(|k, _| helpers.contains(k));
             self.helper_types.retain(|k, _| helper_types.contains(k));
             self.helper_values.retain(|k, _| helper_values.contains(k));
@@ -6520,6 +6610,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
             diverging: HashSet::new(),
             exhaustive_switches: HashSet::new(),
             loop_bindings: HashSet::new(),
+            written: HashSet::new(),
             env: outer.env.clone(),
             module,
             php_names: outer.php_names.clone(),
@@ -9548,6 +9639,20 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 obj, prop, optional, ..
             } => {
                 let receiver = self.argument_constraint(obj)?;
+                // A receiver narrowed to some members of an object union (`n.kind === "a"`) holds
+                // one of those members, so its fields take only what those members allow, as in
+                // TypeScript. The effects pass restores fields below it against the same members.
+                let receiver = self
+                    .path_of(obj)
+                    .and_then(|path| self.narrowed_path(&path))
+                    .and_then(|narrowed| effects::narrowed_members(&narrowed.non_null(), &receiver.non_null()))
+                    .map_or(receiver.clone(), |members| {
+                        if receiver.is_nullable() {
+                            members.nullable()
+                        } else {
+                            members
+                        }
+                    });
                 let missing = *optional && receiver.is_nullable();
                 let shape = receiver.non_null();
                 shape.field(prop).map(|(ty, optional)| {
@@ -14455,7 +14560,9 @@ fn truthiness_part(t: &Ty, truthy: bool) -> Ty {
         Ty::Str | Ty::StrLit(_) | Ty::FreshStrLit(_) | Ty::Num | Ty::BigInt | Ty::Unknown | Ty::Dynamic | Ty::Never => {
             t.clone()
         }
-        Ty::Arguments
+        // A recursive alias stands for an object or array type: always truthy.
+        Ty::Rec { .. }
+        | Ty::Arguments
         | Ty::Array(_)
         | Ty::NonEmptyArray(_)
         | Ty::Instance(..)
@@ -14921,6 +15028,7 @@ fn widen_fresh_literals(t: &Ty) -> Ty {
         | Ty::Dynamic
         | Ty::Arguments
         | Ty::Never
+        | Ty::Rec { .. }
         | Ty::Date
         | Ty::Intl(_)
         | Ty::Regex
@@ -14968,9 +15076,25 @@ fn protected_option_literal(function: &str, access: &str, name: &Ty, span: Span)
     Ok(())
 }
 
+thread_local! {
+    /// Pairs of recursive alias references being compared: assumed assignable while their bodies
+    /// are (the comparison of two recursive types is co-inductive).
+    static REC_ASSUMED: std::cell::RefCell<Vec<(Ty, Ty)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 pub fn assignable(a: &Ty, b: &Ty) -> bool {
     if a == b || *b == Ty::Unknown || *b == Ty::Dynamic || *a == Ty::Never {
         return true;
+    }
+    if matches!(a, Ty::Rec { .. }) || matches!(b, Ty::Rec { .. }) {
+        let pair = (a.clone(), b.clone());
+        if REC_ASSUMED.with(|s| s.borrow().contains(&pair)) {
+            return true;
+        }
+        REC_ASSUMED.with(|s| s.borrow_mut().push(pair));
+        let ok = assignable(&a.unfold(), &b.unfold());
+        REC_ASSUMED.with(|s| s.borrow_mut().pop());
+        return ok;
     }
     match (a, b) {
         (Ty::Instance(id, fields), Ty::Instance(other, want)) => {
@@ -15118,6 +15242,53 @@ fn followed_by(mut first: HashSet<Completion>, second: HashSet<Completion>) -> H
         first.extend(second);
     }
     first
+}
+
+/// Splits an object union on a literal property: the members whose `prop` can strictly equal
+/// `lit`, and the members whose `prop` can be something else. None unless `t` (nullish members
+/// aside) is a union of objects where at least one member's `prop` is a literal: a plain
+/// `string` field says nothing about which member a value is.
+fn discriminate(t: &Ty, prop: &str, lit: &str) -> Option<(Ty, Ty)> {
+    let t = t.unfold();
+    let Ty::Union(items) = &t else { return None };
+    let objects: Vec<&Ty> = items
+        .iter()
+        .filter(|i| !matches!(i, Ty::Null | Ty::Undefined | Ty::Void))
+        .collect();
+    if objects.len() < 2
+        || !objects
+            .iter()
+            .all(|i| matches!(i, Ty::Obj(_) | Ty::ObjLiteral(_) | Ty::Instance(..)))
+    {
+        return None;
+    }
+    // A recursive alias in the field is read as its members, so `kind: Tag` with `Tag = "a" | ...`
+    // can be "a".
+    let field = |i: &Ty| i.field(prop).map(|(ty, optional)| (ty.unfold(), optional));
+    if !objects.iter().any(|i| {
+        matches!(field(i), Some((f, false)) if f.str_literal().is_some()
+            || matches!(f, Ty::Union(ref parts) if parts.iter().all(|part| part.str_literal().is_some())))
+    }) {
+        return None;
+    }
+    let (mut hit, mut miss) = (Vec::new(), Vec::new());
+    for item in objects {
+        match field(item) {
+            Some((f, optional)) => {
+                if f == Ty::Dynamic || f.can_be_str_literal(lit) {
+                    hit.push(item.clone());
+                }
+                if optional || f.without_str(lit) != Ty::Never {
+                    miss.push(item.clone());
+                }
+            }
+            None => {
+                hit.push(item.clone());
+                miss.push(item.clone());
+            }
+        }
+    }
+    Some((Ty::union(hit), Ty::union(miss)))
 }
 
 fn switch_is_exhaustive(ty: &Ty, case_types: &[Ty]) -> bool {
