@@ -100,11 +100,9 @@ final class KindUrls {
 	public function rewrites(): void {
 		// A kind's feed, below the literal start of its permalink (Feeds): `/whats-new/feed/`. Before
 		// the kinds' own rules, the first match wins: `/whats-new/:slug` would take `feed` as a slug.
-		foreach ( Feeds::bases() as $name => $base ) {
-			$path = implode( '/', array_map( static fn ( string $part ): string => preg_quote( $part, '#' ), explode( '/', $base ) ) );
-			// `sp_feed_format` says the URL named a format: `/whats-new/feed/feed/` is not `/whats-new/feed/`.
-			add_rewrite_rule( '^' . $path . '/feed/' . Feeds::TYPES . '/?$', 'index.php?sp_feed=' . $name . '&feed=$matches[1]&sp_feed_format=1', 'top' );
-			add_rewrite_rule( '^' . $path . '/feed/?$', 'index.php?sp_feed=' . $name . '&feed=feed', 'top' );
+		foreach ( Feeds::rules() as $pattern => [$name, $named] ) {
+			$format = $named ? '$matches[1]&sp_feed_format=1' : 'feed';
+			add_rewrite_rule( $pattern, 'index.php?sp_feed=' . $name . '&feed=' . $format, 'top' );
 		}
 		foreach ( $this->kinds as $name => $kind ) {
 			if ( self::root( $kind ) ) {

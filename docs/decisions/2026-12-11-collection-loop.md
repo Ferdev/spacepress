@@ -238,7 +238,9 @@ Creating, renaming or deleting a term at a feed address purges the ancestor's pa
 the affected feed links.
 
 A kind's own feed still reserves the explicit format address (`/notes/feed/rss2/`), even
-for nested items.
+for nested items. Editor discovery uses the same ordered rewrite patterns and publication
+check as the request. A scheduled item named `feed` becomes the editable record at
+`/notes/feed/` only on publication. An RSS or Atom response has no editable record.
 
 **A feed is a signed-out visitor's document, whoever asks.** A feed request runs with no user and
 no post-password cookie, as a sitemap request does, so an editor's cookie or an unlocked post

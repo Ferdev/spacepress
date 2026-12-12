@@ -940,6 +940,9 @@ foreach ( array( 'cached miss', 'cold' ) as $lookup ) {
 	if ( 'future' !== get_post_status( $named ) || 'application/rss+xml' !== feed( fetch( "$url/whats-new/feed/" ), $url )['type'] ) {
 		throw new RuntimeException( 'A scheduled item claimed the feed address before publication.' );
 	}
+	if ( null !== \SpacePress\Wp\Editing::describe( '/whats-new/feed/' )['current'] ) {
+		throw new RuntimeException( 'Editor discovery offered a scheduled item at an RSS address.' );
+	}
 	if ( 'cached miss' === $lookup ) {
 		wp_cache_set_salted( 'get_page_by_path:' . md5( 'feed' . serialize( 'sp_changes' ) ), 0, 'post-queries', wp_cache_get_last_changed( 'posts' ) );
 		if ( null !== get_page_by_path( 'feed', OBJECT, 'sp_changes' ) ) {
@@ -949,6 +952,10 @@ foreach ( array( 'cached miss', 'cold' ) as $lookup ) {
 		wp_cache_set_posts_last_changed();
 	}
 	wp_publish_post( $named );
+	if ( $named !== ( \SpacePress\Wp\Editing::describe( '/whats-new/feed/' )['current']['id'] ?? null )
+		|| null !== \SpacePress\Wp\Editing::describe( '/whats-new/feed/rss2/' )['current'] ) {
+		throw new RuntimeException( 'Only the published item at the short URL should be editable.' );
+	}
 	if ( "$url/whats-new/feed/rss2/" !== \SpacePress\Wp\Feeds::link( 'changes' ) ) {
 		throw new RuntimeException( "The feed still links to the newly published item ($lookup)." );
 	}

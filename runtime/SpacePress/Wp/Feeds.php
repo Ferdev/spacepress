@@ -203,6 +203,32 @@ final class Feeds {
 	}
 
 	/**
+	 * Collection feed patterns in WordPress rewrite order. Both routing and editor
+	 * discovery must distinguish a short address from one naming a format.
+	 *
+	 * @return \Generator<string, array{string, bool}> pattern => [kind, explicit format]
+	 */
+	public static function rules(): \Generator {
+		foreach ( self::bases() as $name => $base ) {
+			$prefix = '^' . preg_quote( $base, '#' ) . '/feed';
+			yield $prefix . '/' . self::TYPES . '/?$' => array( $name, true );
+			yield $prefix . '/?$' => array( $name, false );
+		}
+	}
+
+	/** An editor can read a scheduled item called `feed` before it owns the URL. */
+	public static function owns_path( string $path ): bool {
+		$path = ltrim( rawurldecode( $path ), '/' );
+		foreach ( self::rules() as $pattern => [$name, $named] ) {
+			if ( preg_match( '#' . $pattern . '#D', $path ) ) {
+				return null === self::$instance->taken( $name, $named );
+			}
+		}
+
+		return false;
+	}
+
+	/**
 	 * `$kind`'s items that have a term of the taxonomy kind `$taxonomy`, as a `where`: every terms
 	 * field `$kind` has for it. Null when it has none.
 	 *
@@ -238,7 +264,7 @@ final class Feeds {
 		// (`/feed/rss2/`) is always the kind's feed.
 		$named = isset( $vars['sp_feed_format'] );
 		unset( $vars['sp_feed_format'] );
-		$post = $named ? null : self::$instance->taken( $name );
+		$post = self::$instance->taken( $name, $named );
 		if ( null !== $post ) {
 			unset( $vars['feed'] );
 
@@ -252,8 +278,8 @@ final class Feeds {
 	}
 
 	/** Only a request for the short feed URL needs to check whether a published item owns it. */
-	private function taken( string $name ): ?\WP_Post {
-		if ( ! $this->kinds[ $name ]['item'] ) {
+	private function taken( string $name, bool $named ): ?\WP_Post {
+		if ( $named || ! $this->kinds[ $name ]['item'] ) {
 			return null;
 		}
 		$post = get_page_by_path( 'feed', OBJECT, $this->kinds[ $name ]['type'] );
