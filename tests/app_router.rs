@@ -153,7 +153,22 @@ fn app_router_serves_pages_on_wordpress() {
             "</ul>",
         )
     );
-    assert!(downloads.contains(&expected_downloads), "{downloads}");
+    let tiles = downloads
+        .split_once(r#"<div class="sp-file-list">"#)
+        .and_then(|(_, rest)| rest.split_once("</div>"))
+        .expect("authored FileList")
+        .0;
+    let pdf = r#"<span aria-hidden="true"><span>pdf</span></span>"#;
+    let csv = r#"<span aria-hidden="true"><span>csv</span></span>"#;
+    assert_eq!(
+        tiles,
+        expected_downloads
+            .replace(">résumé", &format!(">{pdf}résumé"))
+            .replace(">price", &format!(">{csv}price"))
+    );
+    assert!(downloads.contains(r#"<span aria-hidden="true"></span>README</a>"#));
+    assert!(downloads.contains(r#"<ul><li><a href="/about/">About</a></li></ul>"#));
+    assert_eq!(seen["file list styles"], serde_json::json!({"downloads": 1, "home": 0}));
     let access = &seen["page access"];
     for (link, path) in [
         ("Office", "/office/?view=todo#queue"),
@@ -7575,9 +7590,18 @@ fn static_routes_have_code_owned_pages() {
     };
     // One Page per static page.tsx route: `page.md` routes own their own, parameterised routes none.
     let routes: Vec<&String> = seen["pages"].as_object().unwrap().keys().collect();
-    assert_eq!(routes, ["(site)/about", "/", "account", "broken", "notes"], "{seen}");
+    assert_eq!(
+        routes,
+        ["(site)/about", "/", "account", "broken", "downloads", "notes"],
+        "{seen}"
+    );
     // Each Page's permalink is its route's one address (`/about/`).
-    for (route, path) in [("(site)/about", "/about/"), ("/", "/"), ("notes", "/notes/")] {
+    for (route, path) in [
+        ("(site)/about", "/about/"),
+        ("/", "/"),
+        ("downloads", "/downloads/"),
+        ("notes", "/notes/"),
+    ] {
         let page = &seen["pages"][route];
         assert_eq!(
             (page["status"].as_str(), page["link"].as_str(), page["meta"].as_str()),
@@ -7591,7 +7615,7 @@ fn static_routes_have_code_owned_pages() {
     assert_eq!(seen["front"], serde_json::json!(["page", true]));
     assert_eq!(seen["canonical"], url("/notes/"));
     // Hidden from wp-admin, its counts and REST edit lists; a public REST list has them like any page.
-    for title in ["Home", "Notes", "About", "Account", "Broken"] {
+    for title in ["Home", "Notes", "About", "Account", "Broken", "Downloads"] {
         assert!(
             !seen["admin list"].as_array().unwrap().iter().any(|t| t == title),
             "{title}: {seen}"
@@ -7630,7 +7654,7 @@ fn static_routes_have_code_owned_pages() {
     // The sitemap lists the route once, from the app's pages; core's page sitemap leaves code Pages out.
     assert_eq!(
         (&seen["sitemap pages"], &seen["sitemap app"]),
-        (&serde_json::json!(4), &serde_json::json!(3))
+        (&serde_json::json!(4), &serde_json::json!(4))
     );
 }
 
