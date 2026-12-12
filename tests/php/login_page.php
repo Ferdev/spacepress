@@ -851,9 +851,15 @@ $n4        = planted( $url, $n4User );
 $elsewhere = WP_Session_Tokens::get_instance( $n4User )->create( time() + 3600 );
 $n4->go( '/identity/account' );
 preg_match( '#"csrf":"([0-9a-f]{64})"#', $n4->go( '/wp-json/spacepress-identity/v1/account' )['body'], $nc );
-$headers           = array( "Origin: $url", 'X-Identity-CSRF: ' . ( $nc[1] ?? '' ), 'Content-Type: application/json' );
-$setup             = json_decode( $n4->go( '/wp-json/spacepress-identity/v1/mfa/setup', array(), $headers )['body'], true );
-$code              = \SpacePress\Identity\Vendor\OTPHP\TOTP::createFromSecret( (string) ( $setup['data']['secret'] ?? 'AAAA' ) )->now();
+$headers   = array( "Origin: $url", 'X-Identity-CSRF: ' . ( $nc[1] ?? '' ), 'Content-Type: application/json' );
+$setup     = json_decode( $n4->go( '/wp-json/spacepress-identity/v1/mfa/setup', array(), $headers )['body'], true );
+$n4Factor  = \SpacePress\Identity\Vendor\OTPHP\TOTP::createFromSecret( (string) ( $setup['data']['secret'] ?? 'AAAA' ) );
+// The verifier accepts only the current time step. Leave time for the HTTP request.
+$remaining = $n4Factor->expiresIn();
+if ( $remaining <= 2 ) {
+	sleep( $remaining );
+}
+$code              = $n4Factor->now();
 $enable            = $n4->go( '/wp-json/spacepress-identity/v1/mfa/enable', array( 'code' => $code ), array( "Origin: $url", 'X-Identity-CSRF: ' . ( $nc[1] ?? '' ) ) );
 $out['mfa enable'] = array(
 	'status'          => $enable['status'],
