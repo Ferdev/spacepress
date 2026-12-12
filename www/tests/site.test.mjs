@@ -221,7 +221,8 @@ test("Wapuu moves independently of the brand link and respects reduced motion", 
     await brand.evaluate((link) => link.scrollIntoView({ block: "center", behavior: "instant" }));
     const before = await brand.boundingBox();
     await brand.hover();
-    const animation = await brand.locator("img").evaluate((img) => {
+    const logo = brand.locator("img");
+    const animation = await logo.evaluate((img) => {
       const [hop] = img.getAnimations();
       hop.pause();
       hop.currentTime = hop.effect.getTiming().duration * 0.4;
@@ -230,7 +231,9 @@ test("Wapuu moves independently of the brand link and respects reduced motion", 
     assert.notEqual(animation, "none");
     assert.deepEqual(await brand.boundingBox(), before);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    assert.equal(await brand.locator("img").evaluate((img) => getComputedStyle(img).transform), "none");
+    // Chromium can acknowledge the media change before it cancels the paused CSS animation.
+    await page.waitForFunction((img) => img.getAnimations().length === 0, await logo.elementHandle());
+    assert.equal(await logo.evaluate((img) => getComputedStyle(img).transform), "none");
     await page.mouse.move(0, 0);
     await page.emulateMedia({ reducedMotion: "no-preference" });
   }
