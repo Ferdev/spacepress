@@ -29,7 +29,7 @@ use crate::extract::{Extracted, Root, Slot};
 use crate::ir::*;
 use crate::num::php_number;
 use crate::schema::{ColType, Column, HookKind, Owner, RelKind, RouteDependency, Schema};
-use crate::types::{self, JSON_TYPES, Ty};
+use crate::types::{self, JSON_TYPES, RowSource, Ty};
 use crate::value::*;
 use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
@@ -13202,7 +13202,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
             kind: ExprKind::Object(rest),
             span: e.span,
         };
-        let (php, ty) = self.query_opts(table, &opts, list)?;
+        let (php, ty) = self.query_opts(table, &opts, list, RowSource::Database)?;
         if extra.is_empty() {
             return Ok((php, ty));
         }
@@ -13212,7 +13212,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
     }
 
     /// Compiles a query options literal, checking names against the schema and computing the result type.
-    fn query_opts(&mut self, table: &str, e: &Expr, many: bool) -> Result<(String, Ty)> {
+    fn query_opts(&mut self, table: &str, e: &Expr, many: bool, source: RowSource) -> Result<(String, Ty)> {
         let ExprKind::Object(props) = &e.kind else {
             return err_help(
                 e.span,
@@ -13262,7 +13262,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     format!("[{}]", out.join(", "))
                 }
                 "with" => {
-                    let (php, rels) = self.with_opts(table, v)?;
+                    let (php, rels) = self.with_opts(table, v, source)?;
                     with_rels = rels;
                     php
                 }
@@ -13317,13 +13317,13 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     }
                     other => other,
                 },
-                None => types::with_relations(self.schema, table, row, &rel, nested),
+                None => source.with_relation(self.schema, table, row, &rel, nested),
             };
         }
         Ok((format!("[{}]", parts.join(", ")), row))
     }
 
-    fn with_opts(&mut self, table: &str, e: &Expr) -> Result<(String, Vec<(String, Ty)>)> {
+    fn with_opts(&mut self, table: &str, e: &Expr, source: RowSource) -> Result<(String, Vec<(String, Ty)>)> {
         let ExprKind::Object(props) = &e.kind else {
             return err(e.span, "`with` must be an object like `{ location: true }`");
         };
@@ -13336,7 +13336,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
             if let Some(loaded) = self.schema.collections[table]
                 .columns
                 .get(rel)
-                .and_then(types::loaded_column)
+                .and_then(|col| source.loaded_column(col))
             {
                 if !matches!(v.kind, ExprKind::Bool(true)) {
                     return err(v.span, format!("`with.{rel}` loads the media or file row; use `true`"));
@@ -13359,7 +13359,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     rels.push((rel.clone(), types::row(self.schema, &r.collection)));
                 }
                 ExprKind::Object(_) => {
-                    let (php, t) = self.query_opts(&r.collection, v, r.kind == RelKind::Many)?;
+                    let (php, t) = self.query_opts(&r.collection, v, r.kind == RelKind::Many, source)?;
                     parts.push(format!("{} => {php}", php_str(rel)));
                     rels.push((rel.clone(), t));
                 }

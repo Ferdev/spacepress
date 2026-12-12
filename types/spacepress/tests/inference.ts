@@ -1,5 +1,5 @@
 // Positive checks: inferred types are exactly what the 1.0 spec says.
-import { defineConfig, f, job, mutation, type AccessCtx, type BlockValue, type InferInsertModel, type InferSelectModel, type MutationCtx, type User, type ValidateCtx } from "spacepress";
+import { defineConfig, f, job, mutation, type AccessCtx, type BlockValue, type InferInsertModel, type InferSelectModel, type MediaRow, type MutationCtx, type User, type ValidateCtx } from "spacepress";
 import { db } from "spacepress/server";
 import { authors, comments, items, locations, notes, posts, settings, shoppingList } from "./schema";
 
@@ -53,8 +53,8 @@ expectType<Equal<Post["publishedAt"], string | null>>();
 expectType<Equal<Author["status"], "draft" | "published" | "scheduled">>();
 expectType<Equal<keyof Comment, "id" | "postId" | "body" | "approved" | "author" | "createdAt" | "updatedAt" | "deletedAt" | "deletedBy">>();
 expectType<Equal<"status" extends keyof Item ? true : false, false>>();
-// title is required; slug({ source }) derives, so it's optional; status defaults to published.
-expectType<Equal<RequiredKeys<InferInsertModel<typeof posts>>, "title">>();
+// slug({ source }) derives, so it's optional; status defaults to published.
+expectType<Equal<RequiredKeys<InferInsertModel<typeof posts>>, "title" | "cover">>();
 
 // Globals read every field (defaults applied), update any subset.
 expectType<Equal<(typeof settings)["$inferSelect"], { siteTitle: string; postsPerPage: number; website: string | null; social: { label: string; href: string }[] | null }>>();
@@ -97,10 +97,16 @@ async function queries() {
   await db.notes.create({ title: "n" });
   await db.notes.update(1, { labelIds: [1, 2] });
 
-  // The id is required. The post itself can be hidden from the visitor.
+  // API 1 db queries preserve required refs and media at every level of `with`.
   const comment = await db.comments.get(1, { with: { postId: true } });
   expectType<Equal<Comment["postId"], number>>();
-  expectType<Equal<NonNullable<typeof comment>["postId"], Post | null>>();
+  expectType<Equal<NonNullable<typeof comment>["postId"], Post>>();
+  const loaded = await db.posts.list({
+    with: { cover: true, photos: true, comments: { with: { postId: { with: { cover: true } } } } },
+  });
+  expectType<Equal<(typeof loaded)[number]["cover"], MediaRow>>();
+  expectType<Equal<(typeof loaded)[number]["photos"], MediaRow[] | null>>();
+  expectType<Equal<(typeof loaded)[number]["comments"][number]["postId"]["cover"], MediaRow>>();
 
   // columns pick + nested with
   const loc = await db.locations.get(1, {
