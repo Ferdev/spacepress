@@ -317,6 +317,8 @@ final class CollectionLoop {
 	public static function keep_selection( \WP_Query $query ): void {
 		$token = $query->get( 'sp_loop' );
 		if ( is_string( $token ) && isset( self::$loops[ $token ] ) ) {
+			// WordPress returns ID-only results before applying the_posts.
+			$query->set( 'fields', 'all' );
 			$query->set( 'suppress_filters', false );
 		}
 	}

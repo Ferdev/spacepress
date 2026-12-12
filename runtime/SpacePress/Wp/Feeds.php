@@ -579,6 +579,8 @@ final class Feeds {
 		}
 		// Managed feeds restore their selection in the_posts. Core feeds rely on that filter
 		// and the post and comment WHERE clauses to enforce a signed-out visitor's read.
+		// Core skips the_posts entirely for ID-only results.
+		$query->set( 'fields', 'all' );
 		$query->set( 'suppress_filters', false );
 		$viewer        = new \SpacePress\Viewer( null );
 		$this->items   = array();

@@ -45,9 +45,10 @@ add_action('pre_get_posts', static function ($query): void {
         $query->set('paged', (int) $_SERVER['HTTP_X_TEST_PAGED']);
     }
 }, 12);
-// A late query hook skips the first selected item and suppresses WordPress's result filters.
+// A late query hook requests only IDs, skips selected items and suppresses result filters.
 add_action('pre_get_posts', static function ($query): void {
     if (isset($_SERVER['HTTP_X_TEST_SUPPRESS']) && $query->is_main_query() && $query->is_feed()) {
+        $query->set('fields', 'ids');
         $query->set('suppress_filters', true);
         $query->set('offset', (int) $_SERVER['HTTP_X_TEST_SUPPRESS']);
     }
@@ -106,6 +107,7 @@ add_filter('the_posts', static function ($posts, $query) {
 add_filter('query_loop_block_query_vars', static fn (array $query): array => '1' === ($_SERVER['HTTP_X_TEST_LIMIT'] ?? '') ? array('posts_per_page' => 1, 'offset' => 1, 'showposts' => 1) + $query : $query, 20);
 add_action('pre_get_posts', static function ($query): void {
     if ('2' === ($_SERVER['HTTP_X_TEST_LIMIT'] ?? '') && ! $query->is_main_query()) {
+        $query->set('fields', 'id=>parent');
         $query->set('suppress_filters', true);
         $query->set('showposts', 1);
     }
