@@ -532,7 +532,11 @@ $out['widened feed']  = array(
 	// Core searches for Bravo. A plugin adds a public note from a kind with feeds disabled.
 	array_column( feed( fetch( "$url/?post_type=sp_changes&s=Bravo&feed=rss2", array( "X-Test-Widen: $note" ) ), $url )['items'] ?? array(), 'title' ),
 );
-$out['off directly']  = array( fetch( "$url/?post_type=sp_notes&feed=rss2" )['status'], fetch( "$url/?post_type=sp_memos&feed=rss2" )['status'] );
+$out['off directly']  = array(
+	fetch( "$url/?post_type=sp_notes&feed=rss2" )['status'],
+	fetch( "$url/?post_type=sp_memos&feed=rss2" )['status'],
+	fetch( "$url/?post_type[]=sp_memos&feed=rss2" )['status'],
+);
 // A term only editors read has no feed, and is no item's `<category>`; an editor's cookie changes neither.
 $out['hidden feed']   = array( fetch( "$url/whats-new/teams/core/feed/" )['status'], fetch( "$url/whats-new/teams/core/feed/", $editor )['status'] );
 $out['editor term']   = array_column( feed( fetch( "$url/whats-new/tags/cli/feed/", $editor ), $url )['items'] ?? array(), 'title' );

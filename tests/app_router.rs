@@ -4254,7 +4254,7 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
         json!([["Charlie", "Bravo", "Delta"], ["Charlie", "Delta"], ["Bravo"]]),
         "{seen}"
     );
-    assert_eq!(seen["off directly"], json!([404, 404]), "{seen}");
+    assert_eq!(seen["off directly"], json!([404, 404, 404]), "{seen}");
     assert_eq!(seen["hidden feed"], json!([404, 404]), "{seen}");
     assert_eq!(seen["editor term"], json!(["Bravo", "Delta", "Alpha"]), "{seen}");
     // Core's own feeds, asked for by an editor: a feed of two post types lists the public item and

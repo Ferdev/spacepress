@@ -402,6 +402,11 @@ final class Feeds {
 		// Only a request entirely for kinds without feeds is gone. A mixed feed keeps core's
 		// query, with those kinds excluded by guard().
 		$types = (array) ( $vars['post_type'] ?? array() );
+		// WP::parse_request drops non-public types before this filter. Check the original
+		// names only to reject a disabled feed, never to add a type back to the query.
+		if ( array() === $types && isset( $_GET['post_type'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public feed selection.
+			$types = array_map( 'sanitize_key', (array) wp_unslash( $_GET['post_type'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public feed selection.
+		}
 		if ( array() !== $types ) {
 			$off = array_column( array_filter( $this->kinds, static fn ( array $kind ): bool => $kind['off'] ), 'type' );
 			if ( array() === array_diff( $types, $off ) ) {
