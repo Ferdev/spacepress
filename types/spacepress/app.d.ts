@@ -1,8 +1,8 @@
 // "spacepress/app": pages, layouts and HTTP routes under <dir>/app/ (docs/spec/rendering.md §2–§4).
-// Types only: the compiler lowers these to PHP; nothing here runs in Node or the browser.
+// The native compiler lowers these helpers to PHP. Link also renders in React.
 /// <reference path="./assets.d.ts" />
 import type { AccessCtx, Action, KindOrderBy, KindRow, KindWhere, KindWith, LoopableKind, ReadOnlyDb, RouteRequest, RouteResponse, User } from "./index.d.ts";
-import type { JSX } from "./jsx-runtime.d.ts";
+import type { JSX, NativeProps, ReactChild } from "./jsx-runtime.d.ts";
 
 export type { RouteRequest, RouteResponse };
 
@@ -265,15 +265,23 @@ export declare function Image(props: {
   id?: string;
   style?: Record<string, string | number | undefined>;
 }): JSX.Element;
-/**
- * A link. A path on this site navigates inside the router region (`@wordpress/interactivity-router`)
- * once JavaScript runs; without it, it is an ordinary link.
- */
-export declare function Link(props: {
+// Merge with the host's ref types without requiring React in native projects.
+declare global {
+  namespace React {
+    interface RefAttributes<T> {}
+  }
+}
+type AnchorElement = typeof globalThis extends { HTMLAnchorElement: { prototype: infer Anchor } } ? Anchor : never;
+type ReactAnchor = React.AnchorHTMLAttributes<AnchorElement> & React.RefAttributes<AnchorElement>;
+type ReactLinkElement = Extract<ReactChild, { type: unknown; props: unknown; key: unknown }>;
+
+interface NativeLinkProps {
   href: Href;
-  children?: JSX.Element | string | number | (JSX.Element | string | number)[];
+  children?: JSX.Children;
+  /** Load the destination document in the current browsing context. */
+  reloadDocument?: boolean;
   prefetch?: boolean;
-  /** Override automatic sign-in routing for a local destination. By default its page and layout guards decide. */
+  /** WordPress only. Override automatic sign-in routing for a local destination. */
   requireAuth?: boolean;
   className?: string;
   id?: string;
@@ -281,7 +289,19 @@ export declare function Link(props: {
   rel?: string;
   target?: string;
   "aria-current"?: string;
-}): JSX.Element;
+}
+
+type ReactLinkProps = Omit<ReactAnchor, "href"> & Pick<NativeLinkProps, "href" | "reloadDocument"> & {
+  requireAuth?: never;
+};
+
+/**
+ * Link to a route in native pages or React. Native pages use the WordPress router
+ * for eligible links. React renders an ordinary anchor during SSR and hydration.
+ */
+export declare const Link: NativeProps<NativeLinkProps> & ((
+  props: ReactLinkProps
+) => JSX.Element & ([ReactLinkElement] extends [never] ? unknown : ReactLinkElement));
 
 /** A GET search form using the app's `q` query parameter. */
 export declare function Search(props: { action?: Href; label?: string; placeholder?: string; className?: string }): JSX.Element;

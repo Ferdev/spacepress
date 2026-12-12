@@ -501,6 +501,178 @@ export default function Home() {
 }
 
 #[test]
+fn app_link_selects_a_react_island_and_keeps_server_helpers_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "spacepress.config.ts",
+        r#"import { defineConfig } from "spacepress";
+export default defineConfig({ name: "link-demo" });"#,
+    );
+    let component = "sp/components/Navigation.tsx";
+    write(
+        root,
+        component,
+        r#""use client";
+import { type PageProps } from "spacepress/app";
+export function Navigation() { return <a href="/">Home</a>; }"#,
+    );
+    assert!(loader::react_island_inputs(root).unwrap().is_empty());
+
+    write(
+        root,
+        component,
+        r#""use client";
+import { Link as Anchor, type PageProps } from "spacepress/app";
+export function Navigation() { return <Anchor href="/">Home</Anchor>; }"#,
+    );
+    let islands = loader::react_island_inputs(root).unwrap();
+    assert_eq!(islands.len(), 1);
+    assert_eq!(islands[0].namespace, "link-demo/Navigation");
+
+    for invalid in ["{ Link as Anchor, notFound }", "* as app", "Anchor"] {
+        write(
+            root,
+            component,
+            &format!(
+                r#""use client";
+import {invalid} from "spacepress/app";
+export function Navigation() {{ return <div />; }}"#
+            ),
+        );
+        let err = compile_err(root);
+        assert!(err.contains("can't import \"spacepress/app\""), "{invalid}: {err}");
+    }
+}
+
+#[test]
+fn check_uses_project_react_in_islands_and_native_jsx_on_pages() {
+    let host = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/host-types");
+    assert!(
+        host.join("node_modules/@types/react").is_dir(),
+        "run npm ci --prefix tests/host-types"
+    );
+    let tmp = tempfile::tempdir_in(host).unwrap();
+    let root = &tmp.path().join("app");
+    write(
+        root,
+        "spacepress.config.ts",
+        r#"import { defineConfig } from "spacepress";
+export default defineConfig({ name: "typed-links" });"#,
+    );
+    let island = r#""use client";
+import { Link } from "spacepress/app";
+import { useId, type ReactNode } from "react";
+export function Navigation(): ReactNode {
+  const id = useId();
+  return <Link id={id} href="/docs" onClick={event => event.currentTarget.focus()}>Docs</Link>;
+}"#;
+    let page = r#"import { Navigation } from "../components/Navigation";
+import { Link } from "spacepress/app";
+import { Pulse } from "@acme/pulse";
+function NativeLink() { return <Link href="/" requireAuth>Home</Link>; }
+export default async function Home() { return <main><NativeLink /><Navigation /><Pulse /></main>; }"#;
+    // A hoisted Interactivity component still needs the shim's zero-argument useRef.
+    let package = tmp.path().join("node_modules/@acme/pulse");
+    write(
+        &package,
+        "package.json",
+        r#"{"name":"@acme/pulse","exports":"./index.tsx"}"#,
+    );
+    write(
+        &package,
+        "index.tsx",
+        r#""use client";
+import { useRef } from "react";
+export function Pulse() {
+  const button = useRef<HTMLButtonElement>();
+  return <button ref={button}>OK</button>;
+}"#,
+    );
+    let component = "sp/components/Navigation.tsx";
+    write(root, component, island);
+    write(root, "sp/app/page.tsx", page);
+    write(
+        root,
+        "sp/app/docs/page.tsx",
+        "export default function Docs() { return <main />; }",
+    );
+    let check = || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_spacepress"))
+            .args(["check", "--json"])
+            .arg(root)
+            .output()
+            .unwrap()
+    };
+    let valid = check();
+    assert!(valid.status.success(), "{}", String::from_utf8_lossy(&valid.stdout));
+
+    write(
+        root,
+        component,
+        r#""use client";
+import { Link } from "spacepress/app";
+export function Navigation() {
+  const props = { href: "/docs", requireAuth: true } as const;
+  return <><Link {...props} /><Link href="/docs" requireAuth /></>;
+}"#,
+    );
+    let auth = check();
+    assert_eq!(auth.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&auth.stdout).unwrap();
+    let errors = report["typeDiagnostics"].as_array().unwrap();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    for error in errors {
+        assert_eq!(error["file"], component);
+        assert_eq!(error["code"], "TS2322");
+    }
+    assert!(
+        errors[0]["message"].as_str().unwrap().contains("requireAuth"),
+        "{errors:?}"
+    );
+
+    write(
+        root,
+        component,
+        &island.replace("/docs", "/typo").replace("focus()", "missing"),
+    );
+    // Leave the invalid component unmounted so this tests the native JSX type diagnostic.
+    write(
+        root,
+        "sp/app/page.tsx",
+        &page
+            .replace("<NativeLink />", "")
+            .replace("href=\"/\"", "href=\"/\" onClick={() => 0}"),
+    );
+    let invalid = check();
+    assert_eq!(invalid.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&invalid.stdout).unwrap();
+    let errors = report["typeDiagnostics"].as_array().unwrap();
+    let locations: Vec<_> = errors
+        .iter()
+        .map(|e| {
+            (
+                e["file"].as_str().unwrap(),
+                e["line"].as_u64().unwrap(),
+                e["column"].as_u64().unwrap(),
+                e["code"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        locations,
+        [
+            ("sp/app/page.tsx", 4, 47, "TS2322"),
+            (component, 6, 24, "TS2322"),
+            (component, 6, 75, "TS2339")
+        ],
+        "{errors:?}"
+    );
+    assert!(errors[2]["message"].as_str().unwrap().contains("HTMLAnchorElement"));
+}
+
+#[test]
 fn tier3_react_island_still_refuses_server_only_imports() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

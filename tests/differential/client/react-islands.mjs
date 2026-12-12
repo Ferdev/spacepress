@@ -57,6 +57,15 @@ try {
     console,
     scripts: await page.evaluate(() => [...document.querySelectorAll('script[type="module"]')].map((s) => s.src).filter((s) => s.includes("spacepress-assets"))),
   };
+  // Preview navigation loads the destination script inside the embedded document.
+  const hostUrl = page.url();
+  await page.setContent('<iframe src="/"></iframe>');
+  const preview = page.frameLocator("iframe");
+  await preview.getByRole("link", { name: "See reference" }).click();
+  const destination = preview.locator("#oracle[data-markup]");
+  await destination.waitFor({ state: "attached" });
+  result.embeddedUrl = await destination.evaluate((element) => element.ownerDocument.location.href);
+  result.keptParent = page.url() === hostUrl;
   // The actual SpacePress editor loads Gutenberg assets through REST. Registration alone
   // is not enough: the React adapter has to mount and survive a saved post round trip.
   const editor = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
