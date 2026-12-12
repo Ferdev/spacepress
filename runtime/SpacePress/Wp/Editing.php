@@ -89,6 +89,9 @@ final class Editing {
 	}
 
 	private static function current( Plugin $plugin, Viewer $viewer, string $path, array $destinations ): ?array {
+		if ( Feeds::owns_path( $path ) ) {
+			return null;
+		}
 		$router = AppRouter::instance();
 		if ( null !== $router ) {
 			$record = $router->editing_record( $path, $viewer );

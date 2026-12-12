@@ -43,6 +43,47 @@ fn export_at(program: &loader::Program, module: usize, name: &str) -> Span {
     at(program, module)
 }
 
+/// A page whose `search` declares `page` as something other than a whole number, with a paged
+/// `<CollectionLoop>` that reads the same parameter as its page number.
+pub(super) fn paged_search_clash(program: &loader::Program, file: &str) -> Diag {
+    let span = program
+        .app_files
+        .iter()
+        .find(|(path, _)| path == file)
+        .map_or(Span::NONE, |(_, module)| {
+            search_page_at(program, *module).unwrap_or_else(|| export_at(program, *module, "search"))
+        });
+    Diag::new(
+        span,
+        "`search.page` is not a whole number, and this page's <CollectionLoop> reads `?page=N` as its page number",
+    )
+    .help("declare it `page: f.integer().default(1)`, give the field another name, or pass the loop `perPage=\"all\"`")
+}
+
+/// Where `export const search = { page: … }` declares `page`: the field's own value.
+fn search_page_at(program: &loader::Program, module: usize) -> Option<Span> {
+    use crate::ir::{ExprKind, Pat, Prop, PropKey, Stmt};
+    program.modules[module].body.iter().find_map(|stmt| {
+        let Stmt::Exported(inner) = stmt else { return None };
+        let Stmt::Decl {
+            pat: Pat::Id(name, _),
+            init: Some(init),
+            ..
+        } = inner.as_ref()
+        else {
+            return None;
+        };
+        let ExprKind::Object(props) = &init.kind else {
+            return None;
+        };
+        (name == "search").then_some(())?;
+        props.iter().find_map(|prop| match prop {
+            Prop::KV(PropKey::Static(key), value) if key == "page" => Some(value.span),
+            _ => None,
+        })
+    })
+}
+
 /// `export const route = { id: "notes.show" }` on a page: an ID that stays when the file moves.
 fn route_id(v: &Value, span: Span) -> Result<String, Diag> {
     let bad = || {
@@ -256,15 +297,13 @@ fn register_guard(
         }
         file.handler_guard = Some(guard_rule(methods, span, path, "access.handlers", true, roots)?);
     } else {
-        let rule = guard_rule(value, span, path, "access", handler, roots)?;
-        if handler {
-            file.handler_guard = Some(rule);
-        } else {
-            // A shared function fills its handler name along with its page name (see fill).
-            if !file.methods.is_empty() && file.signature.is_none() && !matches!(rule, Access::Fn(_)) {
-                file.handler_guard = Some(rule.clone());
-            }
-            file.guard = Some(rule);
+        if !handler {
+            file.guard = Some(guard_rule(value, span, path, "access", false, roots)?);
+        }
+        // A shared rule is also a handler rule. Compile that binding with the same
+        // read-only restrictions as an explicit `access.handlers` function.
+        if handler || (!file.methods.is_empty() && file.signature.is_none()) {
+            file.handler_guard = Some(guard_rule(value, span, path, "access", true, roots)?);
         }
     }
     Ok(())
@@ -1756,12 +1795,7 @@ pub fn fill(schema: &mut Schema, slot: &Slot, name: &str) -> bool {
             true
         }
         Slot::AppGuard { file } => {
-            let file = app.files.get_mut(file).expect("app file");
-            let guard = Access::Fn(name.to_string());
-            if !file.methods.is_empty() && file.handler_guard.is_none() && file.signature.is_none() {
-                file.handler_guard = Some(guard.clone());
-            }
-            file.guard = Some(guard);
+            app.files.get_mut(file).expect("app file").guard = Some(Access::Fn(name.to_string()));
             true
         }
         Slot::AppStaticParams { file } => {
