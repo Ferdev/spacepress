@@ -1143,6 +1143,15 @@ foreach ( $digests as $kind ) {
 	);
 }
 
+// Even when a prefix contains "feed", an authored page owns its address.
+$special = fetch( "$url/special/feed/feed/" );
+$out['authored feed'] = array(
+	\SpacePress\Wp\Feeds::link( 'specials' ),
+	$special['status'],
+	strtok( $special['headers']['content-type'][0] ?? '', ';' ),
+	str_contains( $special['body'], 'Special announcements' ),
+);
+
 // WordPress stores non-Latin slugs as percent escapes. The links built from
 // those slugs and the UTF-8 paths both name the same rows for the page and feed.
 wp_set_current_user( 1 );

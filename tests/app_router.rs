@@ -4460,6 +4460,7 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
             "{seen}"
         );
     }
+    assert_eq!(seen["authored feed"], json!([null, 200, "text/html", true]));
     let kyoto = json!([200, ["Kyoto"], 200, ["Kyoto"]]);
     for taxonomy in ["sp_areas", "sp_tags"] {
         assert_eq!(seen["encoded terms"][taxonomy], json!([kyoto, kyoto]), "{seen}");

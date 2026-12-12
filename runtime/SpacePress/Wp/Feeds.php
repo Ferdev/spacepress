@@ -125,9 +125,12 @@ final class Feeds {
 		// feed's other formats are), keeps its address: the kind has no feed there.
 		foreach ( $plugin->schema->app()['routes'] ?? array() as $route ) {
 			$segments = explode( '/', trim( (string) ( $route['pattern'] ?? '' ), '/' ) );
-			$at       = array_search( 'feed', $segments, true );
-			if ( false !== $at && count( $segments ) - $at <= 2 && array() === preg_grep( '/^[:*]/', array_slice( $segments, 0, $at ) ) ) {
-				$bases[ implode( '/', array_slice( $segments, 0, $at ) ) ] = true;
+			// A nested collection's literal prefix can itself contain "feed".
+			foreach ( array_keys( $segments, 'feed', true ) as $at ) {
+				$prefix = array_slice( $segments, 0, $at );
+				if ( count( $segments ) - $at <= 2 && array() === preg_grep( '/^[:*]/', $prefix ) ) {
+					$bases[ implode( '/', $prefix ) ] = true;
+				}
 			}
 		}
 		foreach ( $plugin->schema->collections() as $name => $spec ) {

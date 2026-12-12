@@ -16,6 +16,7 @@ export default defineConfig({
     digest: "/digest/[slug]",
     briefs: "/digest/feed/feed/[slug]",
     editions: "/digest/feed/[slug]",
+    specials: "/special/feed/[slug]",
     bulletins: "/bulletins/[slug]",
   },
 });

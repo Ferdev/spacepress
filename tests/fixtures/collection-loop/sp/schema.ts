@@ -48,6 +48,7 @@ const entry = { title: f.text(), slug: f.slug({ source: "title" }).optional() };
 export const digest = collection(entry, { title: "title" });
 export const briefs = collection(entry, { title: "title" });
 export const editions = collection(entry, { title: "title" });
+export const specials = collection(entry, { title: "title" });
 
 // WordPress's own posts: their feed moves below their permalink, `/blog/feed/`.
 export const posts = extend("posts", { feed: { size: 2 } });
