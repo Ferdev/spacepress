@@ -1,3 +1,9 @@
+//! `spacepress sync` against a real WordPress site (design §5.7): a project is built with `spacepress build`,
+//! installed on a fresh WordPress-on-SQLite served by `php -S` (tests/php/wp.php serve), and synced
+//! with the `spacepress` binary over application passwords. Each step drives the CLI and checks the files,
+//! the site (over its API) and the exit code.
+
+// Runs the `spacepress` binary: only with the cli feature (the browser build of the core has none).
 #![cfg(feature = "cli")]
 
 use std::io::{BufRead, Read, Write};
@@ -106,16 +112,22 @@ export { docs }; export { people }; export { notes }; export { snippets }; expor
 "#;
 
 struct Site {
+    /// The `php tests/php/wp.php serve` process: WordPress on SQLite behind php -S, gone with it.
     child: Child,
     port: u16,
+    /// The site's directory (its SQLite file lives below `content/database`).
     dir: PathBuf,
+    /// An editor's `user:application password`: the credential `spacepress sync` sends as Basic auth.
     token: String,
+    /// An author's credential: signed in, but the collections' update rule is "editor".
     author: String,
+    /// An administrator's credential.
     admin: String,
 }
 
 impl Drop for Site {
     fn drop(&mut self) {
+        // SIGTERM lets the server remove its site directory; kill() would leave it behind.
         let _ = Command::new("kill").arg(self.child.id().to_string()).output();
         let _ = self.child.wait();
     }
@@ -136,6 +148,7 @@ impl Site {
         out["data"].as_array().unwrap().clone()
     }
 
+    /// The same site as another user: the calls go to the same server with that credential.
     fn as_user(&self, credential: &str) -> SiteAs {
         SiteAs {
             port: self.port,
@@ -143,6 +156,8 @@ impl Site {
         }
     }
 
+    /// One SQL statement on the site's database, through the plugin's connection (what WP-CLI's
+    /// `wp db query` is to an operator): `{prefix}` is the table prefix.
     fn sql(&self, statement: &str) {
         let out = Command::new("php")
             .args(["-d", "memory_limit=512M", "-r"])
@@ -161,6 +176,7 @@ impl Site {
     }
 }
 
+/// A view of a served site as one user (see `Site::as_user`).
 struct SiteAs {
     port: u16,
     token: String,
@@ -238,10 +254,12 @@ fn setup() -> (PathBuf, Site) {
     setup_with(&[])
 }
 
+/// `setup()`, with `env` in the served site's environment (its `php -S` reads it).
 fn setup_with(env: &[(&str, &str)]) -> (PathBuf, Site) {
     setup_config(CONFIG, env)
 }
 
+/// `setup_with()`, for a project whose config is `config`.
 fn setup_config(config: &str, env: &[(&str, &str)]) -> (PathBuf, Site) {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -249,6 +267,7 @@ fn setup_config(config: &str, env: &[(&str, &str)]) -> (PathBuf, Site) {
     let _ = std::fs::remove_dir_all(&project);
     std::fs::create_dir_all(project.join("content/notes")).unwrap();
     std::fs::write(project.join("spacepress.config.ts"), config).unwrap();
+    // A component content may use as a block (`<Note kind="tip">…</Note>` in a Markdown file).
     std::fs::create_dir_all(project.join("sp/components")).unwrap();
     std::fs::write(
         project.join("sp/components/Note.tsx"),
@@ -257,6 +276,8 @@ fn setup_config(config: &str, env: &[(&str, &str)]) -> (PathBuf, Site) {
     .unwrap();
     let out = first().arg("build").arg(&project).output().unwrap();
     assert!(out.status.success(), "build: {}", String::from_utf8_lossy(&out.stderr));
+    // A fresh WordPress on SQLite with the built plugins active, served by php -S: one JSON line with
+    // its url and the users' application passwords, then it serves until it's told to stop.
     let mut child = Command::new("php")
         .args(["-d", "memory_limit=512M"])
         .arg(root().join("tests/php/wp.php"))
@@ -342,12 +363,14 @@ fn read(project: &Path, rel: &str) -> String {
 fn syncs_files_and_records_both_ways_against_a_wordpress_site() {
     let (project, site) = setup();
 
+    // A file written by hand (no uid yet) and a record created on the site.
     std::fs::write(project.join("content/notes/hello.md"), "---\ntitle: Hello\nslug: hello\nlevel: intro\nauthorId: null\n---\n# Hello\n\nFirst paragraph.\n\nSecond paragraph.\n").unwrap();
     let (s, ada) = site.call("POST", "/people", Some(serde_json::json!({"name": "Ada"})));
     assert_eq!(s, 201, "{ada}");
     let (s, made) = site.call("POST", "/notes", Some(serde_json::json!({"title": "From the site", "authorId": ada["data"]["id"], "body": "<!-- wp:paragraph -->\n<p>Made <strong>online</strong>.</p>\n<!-- /wp:paragraph -->"})));
     assert_eq!(s, 201, "{made}");
 
+    // --check: exit 2, nothing written anywhere.
     let check = sync(&project, &site, &["--check"]);
     assert_eq!(
         check.status.code(),
@@ -358,6 +381,8 @@ fn syncs_files_and_records_both_ways_against_a_wordpress_site() {
     assert!(!read(&project, "content/notes/hello.md").contains("uid:"));
     assert_eq!(site.rows("notes").len(), 1);
 
+    // First run: the file gets a uid and is pushed; the site's record becomes a file; one commit
+    // holding only what sync wrote.
     let ignore = read(&project, ".gitignore");
     assert!(
         ignore.contains(".sp/*\n!.sp/sync-base.json\n"),
@@ -394,6 +419,7 @@ fn syncs_files_and_records_both_ways_against_a_wordpress_site() {
     );
     assert!(pulled.ends_with("---\nMade **online**.\n"), "{pulled}");
     let committed = git(&project, &["show", "--name-only", "--format=%s", "HEAD"]);
+    assert!(committed.starts_with("spacepress sync: "), "{committed}");
     assert!(
         committed.contains("content/notes/hello.md")
             && committed.contains(".sp/sync-base.json")
@@ -401,6 +427,7 @@ fn syncs_files_and_records_both_ways_against_a_wordpress_site() {
         "{committed}"
     );
 
+    // A second run changes nothing and commits nothing.
     let head = git(&project, &["rev-parse", "HEAD"]);
     let second = sync(&project, &site, &[]);
     assert_eq!(
@@ -412,6 +439,7 @@ fn syncs_files_and_records_both_ways_against_a_wordpress_site() {
     assert_eq!(git(&project, &["rev-parse", "HEAD"]), head);
     assert_eq!(sync(&project, &site, &["--check"]).status.code(), Some(0));
 
+    // Both sides change different fields and different paragraphs: everything merges.
     let id = pushed["id"].as_i64().unwrap();
     std::fs::write(
         project.join("content/notes/hello.md"),
@@ -447,12 +475,14 @@ fn syncs_files_and_records_both_ways_against_a_wordpress_site() {
             && row["body"].as_str().unwrap().contains("edited on the site"),
         "{row}"
     );
+    // The slug didn't change, so the file stays where it was, now holding both edits.
     let both = read(&project, "content/notes/hello.md");
     assert!(
         both.contains("title: Hello there") && both.contains("edited on the site"),
         "{both}"
     );
 
+    // The same field changed differently on both sides: a conflict file, neither side touched.
     std::fs::write(
         project.join("content/notes/hello.md"),
         both.replace("title: Hello there", "title: Local title"),
@@ -488,6 +518,7 @@ fn syncs_files_and_records_both_ways_against_a_wordpress_site() {
         "a pending conflict makes --check exit 2"
     );
 
+    // Resolve: keep the remote version with a new title. Markers left in are refused first.
     let usage = sync(&project, &site, &["resolve", &uid, "--check"]);
     assert_eq!(usage.status.code(), Some(3), "resolve has no read-only mode");
     assert!(
@@ -536,6 +567,7 @@ fn syncs_files_and_records_both_ways_against_a_wordpress_site() {
         "resolved means both sides agree"
     );
 
+    // Renaming the slug on the site moves the file.
     let (s, _) = site.call(
         "PATCH",
         &format!("/notes/{id}"),
@@ -545,6 +577,7 @@ fn syncs_files_and_records_both_ways_against_a_wordpress_site() {
     assert_eq!(sync(&project, &site, &[]).status.code(), Some(0));
     assert!(project.join("content/notes/renamed.md").exists() && !project.join("content/notes/hello.md").exists());
 
+    // Deleting the file deletes the record; deleting the record deletes the file.
     std::fs::remove_file(project.join("content/notes/renamed.md")).unwrap();
     assert_eq!(sync(&project, &site, &[]).status.code(), Some(0));
     assert!(!site.rows("notes").iter().any(|r| r["id"] == id));
@@ -554,6 +587,7 @@ fn syncs_files_and_records_both_ways_against_a_wordpress_site() {
     assert_eq!(sync(&project, &site, &[]).status.code(), Some(0));
     assert!(!project.join("content/notes/from-the-site.md").exists());
 
+    // A wrong credential is exit 4, before any file is read.
     let denied = first()
         .arg("sync")
         .arg(&project)
@@ -583,6 +617,7 @@ export default defineConfig({});
     );
     std::fs::create_dir_all(project.join("content/cuisines")).unwrap();
     std::fs::create_dir_all(project.join("content/recipes")).unwrap();
+    // A term with no description: its empty body is the empty text the column stores.
     std::fs::write(
         project.join("content/cuisines/italian.json"),
         "{\n  \"uid\": \"zr_000000000000000000a1\",\n  \"name\": \"Italian\",\n  \"slug\": \"italian\",\n  \"body\": null\n}\n",
@@ -601,6 +636,7 @@ export default defineConfig({});
     let (s, recipes) = site.call("GET", "/recipes?with=cuisine", None);
     assert_eq!(s, 200, "{recipes}");
     assert_eq!(recipes["data"][0]["cuisine"][0]["uid"], "zr_000000000000000000a1");
+    // A term made in WordPress comes down as a file, and a second run has nothing to do.
     let (s, _) = site.call(
         "POST",
         "/cuisine",
@@ -622,6 +658,7 @@ fn a_first_run_against_a_new_site_never_deletes() {
         "---\nuid: zr_0123456789abcdef0123\ntitle: Kept\nslug: kept\nlevel: null\nauthorId: null\n---\n",
     )
     .unwrap();
+    // Bases from another site: none of them apply to this one.
     std::fs::create_dir_all(project.join(".sp")).unwrap();
     std::fs::write(project.join(".sp/sync-base.json"), r#"{"version":1,"sites":{"some-other-site":{"notes":{"zr_0123456789abcdef0123":{"digest":"sha256:x","record":{}}}}}}"#).unwrap();
     let out = sync(&project, &site, &[]);
@@ -719,6 +756,7 @@ fn records_that_reference_each_other_are_created_in_one_run() {
         std::fs::create_dir_all(project.join(dir)).unwrap();
     }
     let (team, player) = ("zr_aaaaaaaaaaaaaaaaaaa1", "zr_aaaaaaaaaaaaaaaaaaa2");
+    // A required reference to a record already on the site must survive the identity-only spacepress push.
     let (s, owner) = site.call("POST", "/people", Some(serde_json::json!({"name": "Owner"})));
     assert_eq!(s, 201, "{owner}");
     let owner = owner["data"]["uid"].as_str().unwrap().to_string();
@@ -758,6 +796,7 @@ fn access_refusals_exit_4_and_an_unreadable_directory_deletes_nothing() {
     std::fs::write(project.join("content/notes/n.md"), "---\ntitle: N\nslug: n\n---\n").unwrap();
     assert_eq!(sync(&project, &site, &["--only", "notes"]).status.code(), Some(0));
 
+    // An author is signed in but may not sync (the update rule is "editor").
     let author = site.author.clone();
     let denied = first()
         .arg("sync")
@@ -774,6 +813,7 @@ fn access_refusals_exit_4_and_an_unreadable_directory_deletes_nothing() {
         String::from_utf8_lossy(&denied.stderr)
     );
 
+    // The directory turns into a file: it can't be listed, so its record must not be trashed.
     std::fs::rename(project.join("content/notes"), project.join("content/notes.bak")).unwrap();
     std::fs::write(project.join("content/notes"), "not a directory").unwrap();
     let out = sync(&project, &site, &["--only", "notes", "--no-commit"]);
@@ -805,6 +845,7 @@ fn a_deferred_push_keeps_what_the_merge_took_from_the_site() {
         sync(&project, &site, &["--only", "teams,players"]).status.code(),
         Some(0)
     );
+    // The site renames the team; the file points it at a player that only exists in the files so far.
     let id = site.rows("teams")[0]["id"].as_i64().unwrap();
     let (s, _) = site.call(
         "PATCH",
@@ -813,6 +854,7 @@ fn a_deferred_push_keeps_what_the_merge_took_from_the_site() {
     );
     assert_eq!(s, 200);
     let player = "zr_bbbbbbbbbbbbbbbbbbb2";
+    // Without a slug, the CLI names the file by its uid.
     let team_file = project.join(format!("content/teams/{team}.json"));
     let t = std::fs::read_to_string(&team_file).unwrap();
     std::fs::write(
@@ -851,6 +893,9 @@ fn deferred_records_land_in_dependency_order_and_irreducible_cycles_are_reported
     let (s, person) = site.call("POST", "/people", Some(serde_json::json!({"name": "Start"})));
     assert_eq!(s, 201, "{person}");
     let person = person["data"]["uid"].as_str().unwrap().to_string();
+    // top needs mid, mid needs bottom, bottom needs the person (all NOT NULL). The optional loopIds tie
+    // the three into one reference cycle, so no collection is ordered before another and the CLI meets
+    // top first: top waits for mid, which waits for bottom. Only repeated passes land all three.
     let (top, mid, bottom) = (
         "zr_cccccccccccccccccc01",
         "zr_cccccccccccccccccc02",
@@ -871,6 +916,7 @@ fn deferred_records_land_in_dependency_order_and_irreducible_cycles_are_reported
         format!(r#"{{"uid": "{bottom}", "personId": "{person}", "loopId": null}}"#),
     )
     .unwrap();
+    // Two records each requiring the other: no order creates them, so nothing is written for them.
     let (egg, chicken) = ("zr_dddddddddddddddddd01", "zr_dddddddddddddddddd02");
     std::fs::write(
         project.join("content/eggs/e.json"),
@@ -924,6 +970,9 @@ fn a_pointerless_reference_refusal_is_not_reported_as_a_missing_target() {
     let path = project.join(format!("content/snippets/{uid}.json"));
     std::fs::remove_file(&path).unwrap();
 
+    // A hidden incoming relationship (`safes.snippetId`, admin-only) that holds a row refuses the
+    // delete (docs/decisions/2026-11-16-per-row-delete-visibility.md). This is not a target another
+    // push could create, so preserve the server's refusal rather than defer it.
     let admin_site = site.as_user(&site.admin);
     let (s, vault) = admin_site.call("POST", "/vaults", Some(serde_json::json!({"name": "Hidden keeper"})));
     assert_eq!(s, 201, "{vault}");
@@ -954,6 +1003,8 @@ fn a_reference_to_an_unreadable_record_never_lands() {
     let vault = vault["data"]["uid"].as_str().unwrap().to_string();
     std::fs::create_dir_all(project.join("content/safes")).unwrap();
     std::fs::create_dir_all(project.join("content/people")).unwrap();
+    // An unavailable optional keeper must not turn the identity-only pass into a bypass for the
+    // required vault reference: the editor cannot read that row even when its UID is known.
     let safe = "zr_eeeeeeeeeeeeeeeeee01";
     std::fs::write(
         project.join("content/safes/s.json"),
@@ -993,6 +1044,7 @@ fn an_edit_made_between_passes_is_not_overwritten() {
         Some(0)
     );
     let id = site.rows("teams")[0]["id"].as_i64().unwrap();
+    // The file points the team at a new player; a site hook-free edit lands while that push waits.
     let player = "zr_ffffffffffffffffff02";
     let team_file = project.join(format!("content/teams/{team}.json"));
     let t = std::fs::read_to_string(&team_file).unwrap();
@@ -1006,6 +1058,8 @@ fn an_edit_made_between_passes_is_not_overwritten() {
         format!(r#"{{"uid": "{player}", "name": "Mo", "teamId": "{team}"}}"#),
     )
     .unwrap();
+    // A wrapper site that renames the team between the first and second pass: the first /sync/players
+    // push is the moment the deferred team push is waiting.
     let edited = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let editor = site.as_user(&site.token);
     let proxy = proxy_acting_on_first(
@@ -1053,6 +1107,8 @@ fn data_or_error(out: &Output) -> serde_json::Value {
         .unwrap_or_else(|| json["error"]["data"].clone())
 }
 
+/// A pass-through HTTP proxy in front of `site` that, the first time a POST to `trigger` passes through,
+/// first runs `act`: the deterministic moment at which someone else edits (the site, or a file).
 fn proxy_acting_on_first(
     site: &Site,
     trigger: &'static str,
@@ -1062,6 +1118,8 @@ fn proxy_acting_on_first(
     proxy_with_outage(site, trigger, act, done, None)
 }
 
+/// As proxy_acting_on_first; once `act` has run, every GET starting with `outage` gets a broken
+/// answer, which makes the run stop there.
 fn proxy_with_outage(
     site: &Site,
     trigger: &'static str,
@@ -1077,6 +1135,7 @@ fn proxy_with_outage(
             let Ok(mut client) = stream else { continue };
             let mut request = Vec::new();
             let mut buf = [0u8; 65536];
+            // Read the head, then the body by Content-Length.
             loop {
                 let n = client.read(&mut buf).unwrap_or(0);
                 if n == 0 {
@@ -1104,6 +1163,7 @@ fn proxy_with_outage(
                 }
             }
             let head = String::from_utf8_lossy(&request).to_string();
+            // `trigger` is a path (matched on POST), or "GET <path prefix>".
             let hit = match trigger.strip_prefix("GET ") {
                 Some(prefix) => head.starts_with(&format!("GET {prefix}")),
                 None => head.starts_with(&format!("POST {trigger} ")),
@@ -1111,6 +1171,7 @@ fn proxy_with_outage(
             if hit && !done.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 act();
             }
+            // Forward as one write with Connection: close, and relay the answer.
             let text = String::from_utf8_lossy(&request).replace("Connection: keep-alive", "Connection: close");
             let text = if text.to_ascii_lowercase().contains("\r\nconnection:") {
                 text
@@ -1154,6 +1215,8 @@ fn a_file_edited_while_its_push_waits_is_planned_again() {
         sync(&project, &site, &["--only", "teams,players"]).status.code(),
         Some(0)
     );
+    // The file points the team at a new player, so its push waits for the player; while it waits,
+    // someone edits the same file again. The later pass must send that edit, not the stale plan.
     let player = "zr_fafafafafafafafafa02";
     let team_file = project.join(format!("content/teams/{team}.json"));
     let t = std::fs::read_to_string(&team_file).unwrap();
@@ -1214,10 +1277,17 @@ fn creating_an_identity_counts_as_progress() {
     for dir in ["content/heads", "content/rungs"] {
         std::fs::create_dir_all(project.join(dir)).unwrap();
     }
+    // A rung already on the site that ends the ladder (its required nextId is itself). The API can't
+    // create a row that references itself, so it's written straight into the site's table.
     let anchor = "zr_a0a0a0a0a0a0a0a0a0a0";
     site.sql(&format!(
         "INSERT INTO {{prefix}}sp_rungs (id, nextId, headId, uid) VALUES (1000, 1000, NULL, '{anchor}')"
     ));
+    // head A -> rung B -> rung C -> anchor, all required; B and C name A as their head (optional).
+    //   first pass:  A can't be created (B missing), B can't (C missing); C's identity is created.
+    //   later pass:  A still can't; B's identity is created now that C exists; C still waits for A.
+    //                Nothing completed, all three still wait, yet the site gained B.
+    //   later pass:  A lands (B exists), then B and C land (A exists).
     let (a, b, c) = (
         "zr_a0a0a0a0a0a0a0a0a0a1",
         "zr_a0a0a0a0a0a0a0a0a0a2",
@@ -1271,6 +1341,8 @@ fn an_identity_created_this_run_is_provisional_when_its_file_changes() {
     let (s, owner) = site.call("POST", "/people", Some(serde_json::json!({"name": "Owner"})));
     assert_eq!(s, 201);
     let owner = owner["data"]["uid"].as_str().unwrap().to_string();
+    // A new team and player that reference each other: the team's identity (leadId null) is created
+    // first. Then, at the interleaving point, the team's file is edited (case 1) or deleted (case 2).
     for (case, delete) in [("edit", false), ("delete", true)] {
         let (team, player) = if delete {
             ("zr_dededededededede0001", "zr_dededededededede0002")
@@ -1362,6 +1434,9 @@ fn a_file_edited_during_the_push_itself_is_not_overwritten() {
     .unwrap();
     assert_eq!(sync(&project, &site, &["--only", "notes"]).status.code(), Some(0));
     let file = project.join("content/notes/n.md");
+    // The file clears its slug, which the site derives again from the title, so the push answers
+    // `normalized` and the CLI would rewrite the file with the stored record. An edit lands while that
+    // very push is in flight.
     let t = std::fs::read_to_string(&file).unwrap();
     std::fs::write(
         &file,
@@ -1400,6 +1475,9 @@ fn a_file_edited_during_the_push_itself_is_not_overwritten() {
         Some(1),
         "and the run reports the file it left alone: {report}"
     );
+    // The push itself landed but the base didn't move, so the next run compares the edited file with
+    // the old base: the body edit goes up, and the slug the site derived is a field both sides changed,
+    // reported as a conflict for the user rather than decided for them. Nothing is lost.
     let next = sync(&project, &site, &["--only", "notes"]);
     let report = data_or_error(&next);
     assert_eq!(report["conflicts"].as_array().map(Vec::len), Some(1), "{report}");
@@ -1430,6 +1508,7 @@ fn hidden_content_round_trips_through_conflicts_resolve_and_trash() {
         std::fs::read_to_string(&file).unwrap().ends_with("---\n"),
         "the editor's file has no body"
     );
+    // A same-field conflict, resolved by the editor: the hidden body is untouched.
     std::fs::write(
         &file,
         std::fs::read_to_string(&file)
@@ -1486,6 +1565,7 @@ fn hidden_content_round_trips_through_conflicts_resolve_and_trash() {
         (Some("Agreed"), Some(true)),
         "{row}"
     );
+    // Trashed on the site: the unchanged bodyless file is deleted, not conflicted.
     let (s, _) = admin_site.call("DELETE", &format!("/dossiers/{id}"), None);
     assert_eq!(s, 200);
     let out = sync(&project, &site, &["--only", "dossiers"]);
@@ -1519,6 +1599,7 @@ fn an_unreadable_file_never_trashes_its_provisional_identity() {
         format!(r#"{{"uid": "{player}", "name": "P", "teamId": "{team}"}}"#),
     )
     .unwrap();
+    // While the team's identity waits, its file becomes malformed: unreadable, not deleted.
     let edited = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let path = team_file.clone();
     let proxy = proxy_acting_on_first(
@@ -1551,6 +1632,7 @@ fn an_unreadable_file_never_trashes_its_provisional_identity() {
 #[test]
 fn files_edited_mid_run_survive_plain_pushes_and_resolve() {
     let (project, site) = setup();
+    // A plain (not normalized) push: the edit made while it is in flight is kept and reported.
     std::fs::write(
         project.join("content/notes/n.md"),
         "---\ntitle: Note\nslug: n\nlevel: null\nauthorId: null\n---\nFirst.\n",
@@ -1589,6 +1671,73 @@ fn files_edited_mid_run_survive_plain_pushes_and_resolve() {
         std::fs::read_to_string(&file)
             .unwrap()
             .contains("Typed during a plain push.")
+    );
+
+    // resolve: the conflict draft is edited while resolve's push is in flight. resolve applies the
+    // version it read, but keeps the newer draft instead of deleting it.
+    let t = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, t.replace("title: Note", "title: Local")).unwrap();
+    let id = site.rows("notes")[0]["id"].as_i64().unwrap();
+    let (s, _) = site.call(
+        "PATCH",
+        &format!("/notes/{id}"),
+        Some(serde_json::json!({"title": "Remote"})),
+    );
+    assert_eq!(s, 200);
+    let conflicted = sync(&project, &site, &["--only", "notes"]);
+    let uid = site.rows("notes")[0]["uid"].as_str().unwrap().to_string();
+    let draft = project.join(format!(".sp/conflicts/{uid}.md"));
+    assert!(draft.exists(), "{}", String::from_utf8_lossy(&conflicted.stdout));
+    let conflict = std::fs::read_to_string(&draft).unwrap();
+    let header: String = conflict
+        .lines()
+        .take_while(|l| l.starts_with('#'))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let theirs = conflict
+        .split("=======\n")
+        .nth(1)
+        .unwrap()
+        .split(">>>>>>>")
+        .next()
+        .unwrap();
+    std::fs::write(
+        &draft,
+        format!("{header}{}", theirs.replace("title: Remote", "title: Agreed")),
+    )
+    .unwrap();
+    let edited = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let path = draft.clone();
+    let proxy = proxy_acting_on_first(
+        &site,
+        "/wp-json/spacepress/v1/sync/notes",
+        move || {
+            let t = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, t.replace("title: Agreed", "title: Agreed, then reconsidered")).unwrap();
+        },
+        edited.clone(),
+    );
+    let out = first()
+        .arg("sync")
+        .args(["resolve", &uid])
+        .arg(&project)
+        .env("SP_APP_PASSWORD", &site.token)
+        .args(["--site", &proxy, "--json"])
+        .output()
+        .unwrap();
+    assert!(edited.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        std::fs::read_to_string(&draft)
+            .unwrap()
+            .contains("Agreed, then reconsidered"),
+        "the newer draft is kept"
     );
     let _ = std::fs::remove_dir_all(&project);
 }
@@ -1633,6 +1782,7 @@ fn a_conflict_draft_is_never_rewritten_and_a_kept_draft_resolves_again() {
         .split(">>>>>>>")
         .next()
         .unwrap();
+    // The user starts resolving; another plain sync must not throw that work away.
     let resolution = format!("{header}{}", theirs.replace("title: Remote", "title: Agreed"));
     std::fs::write(&draft, &resolution).unwrap();
     sync(&project, &site, &["--only", "notes"]);
@@ -1642,6 +1792,8 @@ fn a_conflict_draft_is_never_rewritten_and_a_kept_draft_resolves_again() {
         "a rerun keeps the draft as the user left it"
     );
 
+    // resolve runs while the user edits the draft again: the earlier version applies, the newer draft
+    // is kept, and it resolves in turn.
     let edited = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let path = draft.clone();
     let proxy = proxy_acting_on_first(
@@ -1717,10 +1869,18 @@ fn a_draft_that_lost_its_header_gets_it_back_and_resolves() {
         .split(">>>>>>>")
         .next()
         .unwrap();
+    // The whole draft replaced with the merged record: no header left.
     let merged = theirs.replace("title: Remote", "title: Agreed");
     std::fs::write(&draft, &merged).unwrap();
     let refused = sync(&project, &site, &["resolve", &uid]);
     assert_eq!(refused.status.code(), Some(1));
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&refused.stdout),
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(said.contains("run spacepress sync to put it back"), "{said}");
+    // A rerun keeps the user's text and puts the header back above it.
     assert_eq!(sync(&project, &site, &["--only", "notes"]).status.code(), Some(5));
     let restored = std::fs::read_to_string(&draft).unwrap();
     assert!(restored.starts_with(&format!("# Conflict: {uid}\n")), "{restored}");
@@ -1750,6 +1910,7 @@ fn a_file_restored_while_the_site_is_read_is_not_trashed() {
     let file = project.join("content/notes/n.md");
     let kept = std::fs::read_to_string(&file).unwrap();
     std::fs::remove_file(&file).unwrap();
+    // The run reads the directory (file missing), then pulls the site; the file comes back meanwhile.
     let restored = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let path = file.clone();
     let proxy = proxy_acting_on_first(
@@ -1819,6 +1980,48 @@ fn a_slug_changed_alike_on_both_sides_moves_the_file_in_the_same_run() {
 }
 
 #[test]
+fn a_file_restored_during_the_trash_request_comes_back_on_the_next_run() {
+    let (project, site) = setup();
+    std::fs::write(
+        project.join("content/notes/n.md"),
+        "---\ntitle: Note\nslug: n\nlevel: null\nauthorId: null\n---\nFirst.\n",
+    )
+    .unwrap();
+    assert_eq!(sync(&project, &site, &["--only", "notes"]).status.code(), Some(0));
+    let file = project.join("content/notes/n.md");
+    let kept = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    // The file comes back while its trash request is in flight.
+    let restored = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let path = file.clone();
+    let proxy = proxy_acting_on_first(
+        &site,
+        "/wp-json/spacepress/v1/sync/notes/trash",
+        move || std::fs::write(&path, &kept).unwrap(),
+        restored.clone(),
+    );
+    let out = first()
+        .arg("sync")
+        .arg(&project)
+        .env("SP_APP_PASSWORD", &site.token)
+        .args(["--only", "notes", "--site", &proxy, "--json", "--no-commit"])
+        .output()
+        .unwrap();
+    assert!(restored.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "the run reports the file that came back: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    // The next run keeps the file and puts the record back.
+    assert_eq!(sync(&project, &site, &["--only", "notes"]).status.code(), Some(0));
+    assert!(file.exists(), "the restored file is not deleted");
+    assert_eq!(site.rows("notes").len(), 1, "its record is back on the site");
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
 fn an_unreadable_file_restored_mid_run_blocks_the_trash() {
     let (project, site) = setup();
     std::fs::write(
@@ -1829,6 +2032,7 @@ fn an_unreadable_file_restored_mid_run_blocks_the_trash() {
     assert_eq!(sync(&project, &site, &["--only", "notes"]).status.code(), Some(0));
     let file = project.join("content/notes/n.md");
     std::fs::remove_file(&file).unwrap();
+    // While the site is read, a file appears that can't be parsed: it might be the same record.
     let restored = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let path = file.clone();
     let proxy = proxy_acting_on_first(
@@ -1864,6 +2068,7 @@ fn a_record_whose_uid_another_file_mentions_can_still_be_deleted() {
     .unwrap();
     assert_eq!(sync(&project, &site, &["--only", "notes"]).status.code(), Some(0));
     let a_uid = site.rows("notes")[0]["uid"].as_str().unwrap().to_string();
+    // Another note's body names A's uid; that is not A coming back.
     std::fs::write(
         project.join("content/notes/b.md"),
         format!("---\ntitle: B\nslug: b\nlevel: null\nauthorId: null\n---\nSee {a_uid}.\n"),
@@ -1896,6 +2101,8 @@ fn a_failure_later_in_the_run_keeps_the_bases_already_moved() {
     let file = project.join("content/notes/n.md");
     let kept = std::fs::read_to_string(&file).unwrap();
     std::fs::remove_file(&file).unwrap();
+    // The file comes back during its trash request, and then the next collection's pull fails, which
+    // stops the run. The trashed record's base must still be gone afterwards.
     let restored = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let path = file.clone();
     let proxy = proxy_with_outage(
@@ -2005,6 +2212,7 @@ fn a_file_edited_while_resolve_deletes_it_is_kept() {
     let file = project.join("content/notes/n.md");
     let id = site.rows("notes")[0]["id"].as_i64().unwrap();
     let uid = site.rows("notes")[0]["uid"].as_str().unwrap().to_string();
+    // An edit/edit conflict, resolved as a deletion; the file is edited while the trash request runs.
     std::fs::write(
         &file,
         std::fs::read_to_string(&file)
@@ -2055,6 +2263,7 @@ fn a_file_edited_while_resolve_deletes_it_is_kept() {
         "the newer file is kept"
     );
     assert!(draft.exists(), "and the draft too");
+    // The next run treats the surviving file as new and pushes it back.
     std::fs::remove_file(&draft).unwrap();
     assert_eq!(sync(&project, &site, &["--only", "notes"]).status.code(), Some(0));
     assert!(site.rows("notes").iter().any(|r| {
@@ -2065,6 +2274,9 @@ fn a_file_edited_while_resolve_deletes_it_is_kept() {
     let _ = std::fs::remove_dir_all(&project);
 }
 
+/// A folder tree of Markdown syncs with a hierarchical kind: a file's folders are its parent chain
+/// and its name its slug, so neither is written in front matter; a page moved on the site moves
+/// its file, and a page that gains children becomes its folder's index file.
 #[test]
 fn a_folder_tree_keeps_drafts_empty_folders_and_moved_folders() {
     let (project, site) = setup();
@@ -2102,7 +2314,9 @@ fn a_folder_tree_keeps_drafts_empty_folders_and_moved_folders() {
         "---\ntitle: Deploy\n---\nShip it.\n",
     )
     .unwrap();
+    // Named to sort before `index.md`, so it is pushed before its folder's page.
     std::fs::write(dir.join("guides/deploy/aws.md"), "---\ntitle: AWS\n---\nOn AWS.\n").unwrap();
+    // A folder the author made before writing its pages: it stays a folder.
     std::fs::write(dir.join("faq/index.md"), "---\ntitle: FAQ\n---\nAsked.\n").unwrap();
     ok(&sync(&project, &site, &["--only", "docs"]));
     assert_eq!(
@@ -2116,6 +2330,7 @@ fn a_folder_tree_keeps_drafts_empty_folders_and_moved_folders() {
         "a push leaves the author's files where they are"
     );
 
+    // An editor starts a draft under Guides in wp-admin: WordPress gives it no slug yet.
     let guides = site.rows("docs").into_iter().find(|r| r["slug"] == "guides").unwrap();
     let (s, draft) = site.call(
         "POST",
@@ -2123,6 +2338,7 @@ fn a_folder_tree_keeps_drafts_empty_folders_and_moved_folders() {
         Some(serde_json::json!({ "title": "Not yet", "status": "draft", "parent": guides["id"] })),
     );
     assert_eq!(s, 201, "{draft}");
+    // As the block editor saves a new draft: no post_name until it is published.
     site.sql(&format!(
         "UPDATE {{prefix}}posts SET post_name = '' WHERE ID = {}",
         draft["data"]["id"]
@@ -2143,6 +2359,7 @@ fn a_folder_tree_keeps_drafts_empty_folders_and_moved_folders() {
         "and the draft stays a draft, not trashed"
     );
 
+    // The author moves the deploy folder to the top; its pages follow it.
     std::fs::rename(dir.join("guides/deploy"), dir.join("deploy")).unwrap();
     ok(&sync(&project, &site, &["--only", "docs"]));
     let files = tree(&dir);
@@ -2155,6 +2372,7 @@ fn a_folder_tree_keeps_drafts_empty_folders_and_moved_folders() {
     let aws = rows.iter().find(|r| r["slug"] == "aws").unwrap();
     assert_eq!(deploy["parent"], serde_json::Value::Null, "{rows:?}");
     assert_eq!(aws["parent"], deploy["id"], "{rows:?}");
+    // And the tree is settled: nothing left to do.
     let again = data(&sync(&project, &site, &["--only", "docs", "--check"]));
     assert_eq!(again["pending"], serde_json::json!([]), "{again}");
     let _ = std::fs::remove_dir_all(&project);
@@ -2186,6 +2404,7 @@ fn a_folder_tree_syncs_with_a_hierarchical_kind_both_ways() {
     assert_eq!(intro["order"], 1);
     assert_eq!(guides["order"], 2);
     assert_eq!(install["parent"], guides["id"], "a file's folder is its parent");
+    // The files carry their uid, and never their slug or parent: the path says those.
     let install_file = read(&project, "content/docs/guides/install.md");
     assert!(install_file.starts_with("---\nuid: zr_"), "{install_file}");
     assert!(
@@ -2193,6 +2412,7 @@ fn a_folder_tree_syncs_with_a_hierarchical_kind_both_ways() {
         "{install_file}"
     );
 
+    // On the site: Intro moves under Guides, and Install gets a child of its own.
     let (s, moved) = site.call(
         "PATCH",
         &format!("/docs/{}", intro["id"]),
@@ -2238,11 +2458,14 @@ fn a_folder_tree_syncs_with_a_hierarchical_kind_both_ways() {
         "the files follow the tree: {pulled}"
     );
     assert!(read(&project, "content/docs/guides/install/linux.md").contains("Use the package."));
+    // A second run changes nothing: the tree and the files agree.
     let again = data(&sync(&project, &site, &["--only", "docs", "--check"]));
     assert_eq!(again["pending"], serde_json::json!([]), "{again}");
     let _ = std::fs::remove_dir_all(&project);
 }
 
+/// A component block in a synced Markdown file round-trips through `spacepress sync`: pushed as the
+/// app's block with its Markdown as inner blocks, edited on the site, and pulled back as the tag.
 #[test]
 fn a_component_block_in_markdown_syncs_both_ways() {
     let (project, site) = setup();
@@ -2263,6 +2486,7 @@ fn a_component_block_in_markdown_syncs_both_ways() {
     let body = row["body"].as_str().unwrap();
     assert!(body.contains("<!-- wp:notes/note {\"kind\":\"tip\"} -->"), "{body}");
     assert!(body.contains("<p>Use <b>sync</b>.</p>"), "{body}");
+    // On the site the block's prop changes; the pull writes the same tag with the new value.
     let edited = body.replace("{\"kind\":\"tip\"}", "{\"kind\":\"warning\"}");
     let (s, answer) = site.call(
         "PATCH",
@@ -2282,14 +2506,20 @@ fn a_component_block_in_markdown_syncs_both_ways() {
     let _ = std::fs::remove_dir_all(&project);
 }
 
+/// A fake of the GitHub REST API's pull request calls, for `spacepress sync --pr`: it keeps pull requests
+/// and comments in memory and records every call. Never a real GitHub.
 #[derive(Default)]
 struct FakeGitHub {
     pulls: Vec<serde_json::Value>,
+    /// The `repository_dispatch` bodies the site sent.
     dispatches: Vec<serde_json::Value>,
     comments: Vec<(u64, String)>,
     calls: Vec<String>,
+    /// Refuse new pull requests (as GitHub does when Actions may not create them).
     refuse_pulls: bool,
+    /// Fail every description update and comment (a rate limit after the push).
     refuse_writes: bool,
+    /// Branches deleted through the API.
     deleted: Vec<String>,
 }
 
@@ -2413,6 +2643,7 @@ fn fake_github(repo: &'static str) -> (String, std::sync::Arc<std::sync::Mutex<F
     (format!("http://127.0.0.1:{port}"), state)
 }
 
+/// `git` with a test identity (the commits a person makes on the repository's main branch).
 fn git_as_person(dir: &Path, args: &[&str]) -> String {
     let mut all = vec!["-c", "user.name=t", "-c", "user.email=t@example.test"];
     all.extend_from_slice(args);
@@ -2422,6 +2653,7 @@ fn git_as_person(dir: &Path, args: &[&str]) -> String {
 #[test]
 fn sync_pr_opens_one_pull_request_with_the_sites_changes_and_keeps_it_up_to_date() {
     let (project, site) = setup();
+    // The repository: `origin` is a bare repository beside the project; main holds the project.
     let origin = project.with_extension("origin.git");
     let _ = std::fs::remove_dir_all(&origin);
     let out = Command::new("git")
@@ -2477,6 +2709,8 @@ fn sync_pr_opens_one_pull_request_with_the_sites_changes_and_keeps_it_up_to_date
     let show = |rev: &str| git(&origin, &["show", rev]);
     let branch_of = |run: &serde_json::Value| run["pr"]["branch"].as_str().unwrap().to_string();
 
+    // A record made on the site: the first run pushes the file in git to the site and opens a pull
+    // request whose branch holds the site's record as a file. The checkout it ran from is untouched.
     let (s, made) = site.call("POST", "/notes", Some(serde_json::json!({"title": "From the site", "body": "<!-- wp:paragraph -->\n<p>Written in wp-admin.</p>\n<!-- /wp:paragraph -->"})));
     assert_eq!(s, 201, "{made}");
     let opened = pr(0);
@@ -2507,6 +2741,7 @@ fn sync_pr_opens_one_pull_request_with_the_sites_changes_and_keeps_it_up_to_date
         );
     }
 
+    // Nothing new on the site: no push, no new pull request, no edit.
     let first_head = git(&origin, &["rev-parse", &branch]).trim().to_string();
     let calls = github.lock().unwrap().calls.len();
     let unchanged = pr(0);
@@ -2516,6 +2751,7 @@ fn sync_pr_opens_one_pull_request_with_the_sites_changes_and_keeps_it_up_to_date
     assert!(gh_calls.iter().all(|c| c.starts_with("GET ")), "{gh_calls:?}");
     assert_eq!(github.lock().unwrap().pulls.len(), 1);
 
+    // Another edit on the site: the same pull request, its branch moved forward (never rewritten).
     let id = made["data"]["id"].clone();
     let (s, _) = site.call(
         "PATCH",
@@ -2537,6 +2773,7 @@ fn sync_pr_opens_one_pull_request_with_the_sites_changes_and_keeps_it_up_to_date
     assert!(show(&format!("{branch}:content/notes/{file}")).contains("title: Renamed on the site"));
     assert_eq!(github.lock().unwrap().pulls.len(), 1);
 
+    // The pull request is merged: main has what the site has, so the next run has nothing to do.
     let clone = project.with_extension("clone");
     let _ = std::fs::remove_dir_all(&clone);
     let out = Command::new("git")
@@ -2563,6 +2800,8 @@ fn sync_pr_opens_one_pull_request_with_the_sites_changes_and_keeps_it_up_to_date
     assert_eq!(none["pr"]["action"], "none", "{none}");
     assert_eq!(github.lock().unwrap().pulls.len(), 1);
 
+    // GitHub refuses the new pull request (Actions may not create them): the branch pushed for it is
+    // deleted again, so no run leaves one behind. The site's edit waits for the next run.
     let (s, refused_edit) = site.call(
         "POST",
         "/notes",
@@ -2581,6 +2820,7 @@ fn sync_pr_opens_one_pull_request_with_the_sites_changes_and_keeps_it_up_to_date
     assert_eq!(s, 200);
     assert_eq!(pr(0)["pr"]["action"], "none");
 
+    // A file change merged in git goes to the site; only the sync base changes, and it goes to main.
     let hello = std::fs::read_to_string(clone.join("content/notes/hello.md")).unwrap();
     std::fs::write(
         clone.join("content/notes/hello.md"),
@@ -2605,6 +2845,8 @@ fn sync_pr_opens_one_pull_request_with_the_sites_changes_and_keeps_it_up_to_date
     git(&clone, &["pull", "-q", "--ff-only"]);
     assert_eq!(pr(0)["pr"]["action"], "none");
 
+    // The same field edited in git and on the site: a pull request with the conflict file and a
+    // comment naming it; neither side is overwritten.
     let hello = std::fs::read_to_string(clone.join("content/notes/hello.md")).unwrap();
     std::fs::write(
         clone.join("content/notes/hello.md"),
@@ -2644,9 +2886,11 @@ fn sync_pr_opens_one_pull_request_with_the_sites_changes_and_keeps_it_up_to_date
         assert_eq!(*n, 2);
         assert!(comment.contains(&format!(".sp/conflicts/{uid}.md")), "{comment}");
     }
+    // Run again: the same conflict, no second comment, nothing pushed.
     let comments = github.lock().unwrap().comments.len();
     assert_eq!(pr(0)["pr"]["action"], "unchanged");
     assert_eq!(github.lock().unwrap().comments.len(), comments);
+    // Another site edit updates the pull request; the conflicts are the same, so still one comment.
     let (s, _) = site.call(
         "PATCH",
         &format!("/notes/{id}"),
@@ -2656,6 +2900,8 @@ fn sync_pr_opens_one_pull_request_with_the_sites_changes_and_keeps_it_up_to_date
     assert_eq!(pr(0)["pr"]["action"], "updated");
     assert_eq!(github.lock().unwrap().comments.len(), comments);
 
+    // A description or comment that failed after the push is written by the next run, which pushes
+    // nothing new.
     let (s, _) = site.call(
         "PATCH",
         &format!("/notes/{id}"),
@@ -2672,9 +2918,13 @@ fn sync_pr_opens_one_pull_request_with_the_sites_changes_and_keeps_it_up_to_date
         "the push went through"
     );
     github.lock().unwrap().refuse_writes = false;
+    // The failed run's description was never stored: plant a stale one, as GitHub would still show.
     github.lock().unwrap().pulls[1]["body"] = "stale".into();
+    let calls = github.lock().unwrap().calls.len();
     let retried = pr(0);
     assert_eq!(retried["pr"]["action"], "unchanged", "{retried}");
+    let made: Vec<String> = github.lock().unwrap().calls[calls..].to_vec();
+    assert!(made.iter().any(|c| c == "PATCH /repos/acme/site/pulls/2"), "{made:?}");
     assert_ne!(github.lock().unwrap().pulls[1]["body"], "stale");
     let n = github.lock().unwrap().comments.len();
     assert_eq!(pr(0)["pr"]["action"], "unchanged");
@@ -2684,8 +2934,10 @@ fn sync_pr_opens_one_pull_request_with_the_sites_changes_and_keeps_it_up_to_date
         "a comment already there is not posted again"
     );
 
+    // --only would rebuild the pull request without the other kinds: refused.
     let out = pr_out(&["--only", "notes"]);
     assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
+    // A setup refusal (no GITHUB_TOKEN) is a JSON error with --json.
     let out = first()
         .args(["sync", "--pr", "--repo", "acme/site", "--json"])
         .arg(&project)
@@ -2704,6 +2956,8 @@ fn sync_pr_opens_one_pull_request_with_the_sites_changes_and_keeps_it_up_to_date
         String::from_utf8_lossy(&out.stdout)
     );
 
+    // Resolving the conflict as the comment says: the site made to say what git says. The next run
+    // drops the conflict file from the pull request and says so.
     let (s, _) = site.call(
         "PATCH",
         &format!("/notes/{}", hello_row["id"]),
@@ -2733,6 +2987,7 @@ fn sync_pr_opens_one_pull_request_with_the_sites_changes_and_keeps_it_up_to_date
             .contains("No conflicts left")
     );
 
+    // A commit someone else put on the sync branch stops the run before anything is rebuilt.
     let other = project.with_extension("other");
     let _ = std::fs::remove_dir_all(&other);
     let out = Command::new("git")
@@ -2767,6 +3022,10 @@ fn sync_pr_opens_one_pull_request_with_the_sites_changes_and_keeps_it_up_to_date
     }
 }
 
+/// An Astro project's `src/content.config.ts` (docs/decisions/2026-11-14-astro-content-config.md): its `glob()` collections are kinds
+/// whose files sync like any synced kind's. Built, synced to a real site and back: the fields keep
+/// their types, a file's path is its slug and its folder its parent, an edit on the site comes back
+/// to the same file, and a collection with another loader stays Astro's.
 #[test]
 fn astro_content_collections_are_synced_kinds() {
     let project = std::env::temp_dir().join(format!("spacepress-astro-content-{}", std::process::id()));
@@ -2861,12 +3120,15 @@ fn astro_content_collections_are_synced_kinds() {
         ),
         "{first_post}"
     );
+    // A folder is the parent of the files in it, as Astro names them (`2024/nested`).
     assert_eq!(rows[1]["parent"], rows[2]["id"], "{posts}");
+    // A flat `*.md` collection: its slug follows the title, and a file in a folder below isn't read.
     let (_, authors) = http_call(port, &token, "GET", "/authors", None);
     assert_eq!(authors["data"].as_array().unwrap().len(), 1, "{authors}");
     assert_eq!(authors["data"][0]["slug"], "ada", "{authors}");
     assert_eq!(authors["data"][0]["email"], "ada@example.test", "{authors}");
 
+    // Edited on the site, it comes back to the same file with the same front matter keys.
     let id = first_post["id"].as_i64().unwrap();
     let (status, _) = http_call(
         port,
@@ -2893,6 +3155,7 @@ fn astro_content_collections_are_synced_kinds() {
     let _ = std::fs::remove_dir_all(&project);
 }
 
+/// A schema SpacePress can't make a field of is a build error at the field, with what to do instead.
 #[test]
 fn astro_content_fields_first_cant_map_are_build_errors_naming_the_field() {
     let base = std::fs::read_to_string(root().join("tests/fixtures/astro-content/src/content.config.ts")).unwrap();
@@ -2945,6 +3208,12 @@ fn astro_content_fields_first_cant_map_are_build_errors_naming_the_field() {
             "pattern: \"**/*.{md,mdx}\" }",
             "the loader of `blog` can't be read as a SpacePress kind's files",
             ".mdx",
+        ),
+        (
+            "pattern: \"**/*.md\" }",
+            "pattern: \"[^_]*.md\" }",
+            "the loader of `blog` can't be read as a SpacePress kind's files",
+            "leave files out",
         ),
         (
             "  blog,",
@@ -3004,6 +3273,7 @@ fn astro_content_fields_first_cant_map_are_build_errors_naming_the_field() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{to}: {stderr}");
         assert!(stderr.contains(message) && stderr.contains(help), "{to}: {stderr}");
+        // At the line that holds the change; a missing title, at the schema that lacks it.
         let at = if message.contains("without a title") {
             "z.object("
         } else {
@@ -3030,6 +3300,10 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
+/// The loop end to end, with nothing real but WordPress: an edit saved in wp-admin (core's REST
+/// route, as the block editor saves) sends the site's debounced `repository_dispatch`; the run the
+/// workflow starts for it (`spacepress sync --pr`) puts the edit on the sync pull request's branch; a
+/// file change merged into the default branch reaches the site on the next run (a push).
 #[test]
 fn an_edit_in_wp_admin_reaches_a_pull_request_and_a_merged_file_reaches_the_site() {
     let (api, github) = fake_github("acme/docs");
@@ -3039,6 +3313,12 @@ fn an_edit_in_wp_admin_reaches_a_pull_request_and_a_merged_file_reaches_the_site
         ("SP_GITHUB_API_URL", api.as_str()),
         ("SP_GITHUB_DISPATCH_WINDOW", "0"),
     ]);
+    // Let only the fake GitHub server receive the background job's dispatch.
+    std::fs::copy(
+        root().join("tests/wp/mu-plugins/webhook-receiver.php"),
+        site.dir.join("content/mu-plugins/webhook-receiver.php"),
+    )
+    .unwrap();
     let origin = project.with_extension("origin.git");
     let _ = std::fs::remove_dir_all(&origin);
     assert!(
@@ -3063,6 +3343,7 @@ fn an_edit_in_wp_admin_reaches_a_pull_request_and_a_merged_file_reaches_the_site
     git_as_person(&project, &["commit", "-q", "-m", "docs"]);
     git(&project, &["remote", "add", "origin", origin.to_str().unwrap()]);
     git(&project, &["push", "-q", "origin", "main"]);
+    // What the workflow runs, in a fresh clone each time, as Actions does.
     let workflow_run = || -> serde_json::Value {
         let clone = tempfile::tempdir().unwrap();
         assert!(
@@ -3083,6 +3364,7 @@ fn an_edit_in_wp_admin_reaches_a_pull_request_and_a_merged_file_reaches_the_site
             .env("GITHUB_API_URL", &api)
             .env("GITHUB_REPOSITORY", "acme/docs")
             .env("GITHUB_ACTIONS", "true")
+            // A runner has no git identity of its own.
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
@@ -3096,6 +3378,7 @@ fn an_edit_in_wp_admin_reaches_a_pull_request_and_a_merged_file_reaches_the_site
         );
         data(&out)
     };
+    // The site's background work, as WordPress cron or the host's tick runs it.
     let tick = || {
         let out = Command::new("php")
             .args(["-d", "memory_limit=512M", "-r"])
@@ -3106,6 +3389,7 @@ fn an_edit_in_wp_admin_reaches_a_pull_request_and_a_merged_file_reaches_the_site
                 ("SP_GITHUB_REPOSITORY", "acme/docs"),
                 ("SP_GITHUB_DISPATCH_TOKEN", "dispatch-token"),
                 ("SP_GITHUB_API_URL", api.as_str()),
+                ("SP_TEST_RECEIVER_URL", api.as_str()),
             ])
             .output()
             .unwrap();
@@ -3117,6 +3401,7 @@ fn an_edit_in_wp_admin_reaches_a_pull_request_and_a_merged_file_reaches_the_site
         );
     };
 
+    // Merge a pull request's branch into main, as its reviewer does.
     let merge = |branch: &str| {
         let clone = tempfile::tempdir().unwrap();
         assert!(
@@ -3147,6 +3432,8 @@ fn an_edit_in_wp_admin_reaches_a_pull_request_and_a_merged_file_reaches_the_site
         }
     };
 
+    // The spacepress run pushes git's docs to the site; the file gains its uid, which comes back as a
+    // pull request. Merged, the next run finds nothing to do.
     let first_run = workflow_run();
     assert_eq!(first_run["pr"]["action"], "opened", "{first_run}");
     merge(first_run["pr"]["branch"].as_str().unwrap());
@@ -3162,6 +3449,7 @@ fn an_edit_in_wp_admin_reaches_a_pull_request_and_a_merged_file_reaches_the_site
         .find(|r| r["title"] == "Intro")
         .expect("the file reached the site");
 
+    // An editor saves the page in wp-admin: one dispatch, of the type the workflow listens for.
     let (s, saved) = core_call(
         &site,
         "POST",
@@ -3174,6 +3462,7 @@ fn an_edit_in_wp_admin_reaches_a_pull_request_and_a_merged_file_reaches_the_site
     assert_eq!(dispatches.len(), 1, "{dispatches:?}");
     assert_eq!(dispatches[0]["event_type"], "spacepress-content-changed");
 
+    // The run that dispatch starts: a pull request whose branch has the edit.
     let run = workflow_run();
     assert_eq!(run["pr"]["action"], "opened", "{run}");
     let branch = run["pr"]["branch"].as_str().unwrap();
@@ -3185,6 +3474,8 @@ fn an_edit_in_wp_admin_reaches_a_pull_request_and_a_merged_file_reaches_the_site
         "the Actions bot commits in Actions: {commit}"
     );
 
+    // The pull request is merged, then someone edits the file in git and pushes to main: the push
+    // run sends it to the site.
     merge(branch);
     let clone = tempfile::tempdir().unwrap();
     assert!(
@@ -3223,6 +3514,7 @@ fn an_edit_in_wp_admin_reaches_a_pull_request_and_a_merged_file_reaches_the_site
     let _ = std::fs::remove_dir_all(&origin);
 }
 
+/// A call to one of WordPress core's REST routes (`/wp-json<path>`) as the editor.
 fn core_call(site: &Site, method: &str, path: &str, body: serde_json::Value) -> (u16, serde_json::Value) {
     let mut s = TcpStream::connect(("127.0.0.1", site.port)).unwrap();
     let body = body.to_string();
@@ -3246,6 +3538,7 @@ fn adopt_records_only_agreed_bases_so_a_first_edit_syncs_instead_of_conflicting(
     std::fs::write(project.join("content/notes/a.md"), "---\ntitle: A\nslug: a\n---\n").unwrap();
     std::fs::write(project.join("content/notes/b.md"), "---\ntitle: B\nslug: b\n---\n").unwrap();
     assert_eq!(sync(&project, &site, &[]).status.code(), Some(0));
+    // What `spacepress dev` leaves: records seeded from the files on the site, and no base for them.
     std::fs::remove_file(project.join(".sp/sync-base.json")).unwrap();
     let b = read(&project, "content/notes/b.md").replace("title: B", "title: B here");
     std::fs::write(project.join("content/notes/b.md"), &b).unwrap();
@@ -3277,6 +3570,7 @@ fn adopt_records_only_agreed_bases_so_a_first_edit_syncs_instead_of_conflicting(
     assert_eq!(git(&project, &["rev-parse", "HEAD"]), head, "--adopt commits nothing");
     assert_eq!(sync(&project, &site, &["--adopt", "--check"]).status.code(), Some(3));
 
+    // The first edit to the adopted record syncs while the unadopted record still conflicts.
     let a = read(&project, "content/notes/a.md").replace("title: A", "title: A edited");
     std::fs::write(project.join("content/notes/a.md"), a).unwrap();
     let out = sync(&project, &site, &["--only", "notes"]);
@@ -3292,6 +3586,7 @@ fn adopt_records_only_agreed_bases_so_a_first_edit_syncs_instead_of_conflicting(
     let _ = std::fs::remove_dir_all(&project);
 }
 
+/// A plain GET of a public URL on the served site, as a signed-out visitor: (status, headers, body).
 fn public_get(port: u16, path: &str) -> (u16, String, Vec<u8>) {
     public_get_with_headers(port, path, "")
 }
@@ -3331,6 +3626,7 @@ export default defineConfig({ agentSkills: skills });
 #[test]
 fn root_files_and_skill_folders_sync_both_ways_and_publish_public_skills() {
     let (project, site) = setup_config(KNOWLEDGE, &[]);
+    // A plain root file with no front matter, and a skill folder with a companion file.
     std::fs::write(project.join("AGENTS.md"), "# Agents\n\nRun the tests.\n").unwrap();
     std::fs::create_dir_all(project.join("skills/deploy-app/scripts")).unwrap();
     std::fs::write(
@@ -3343,9 +3639,11 @@ fn root_files_and_skill_folders_sync_both_ways_and_publish_public_skills() {
         "#!/bin/sh\necho deploy\n",
     )
     .unwrap();
+    // Hidden files and key files never leave the machine.
     std::fs::write(project.join("skills/deploy-app/.env"), "TOKEN=secret\n").unwrap();
     let out = sync(&project, &site, &[]);
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stdout));
+    // Nothing was written into the files: their place names them.
     assert_eq!(read(&project, "AGENTS.md"), "# Agents\n\nRun the tests.\n");
     let skill_md = read(&project, "skills/deploy-app/SKILL.md");
     assert!(
@@ -3366,8 +3664,10 @@ fn root_files_and_skill_folders_sync_both_ways_and_publish_public_skills() {
     assert_eq!(files.keys().collect::<Vec<_>>(), ["scripts/deploy.sh"]);
     assert_eq!(files["scripts/deploy.sh"]["text"], "#!/bin/sh\necho deploy\n");
     assert!(!skills[0]["files"].to_string().contains("secret"));
+    // A second run has nothing to do.
     assert_eq!(data(&sync(&project, &site, &[]))["applied"], 0);
 
+    // Edits on the site come back into the same files: the body, and a companion file.
     let id = skills[0]["id"].as_i64().unwrap();
     let mut files = skills[0]["files"].clone();
     let readme = "Read me.\n";
@@ -3396,6 +3696,7 @@ fn root_files_and_skill_folders_sync_both_ways_and_publish_public_skills() {
         "a hidden file is left alone"
     );
 
+    // A companion file deleted locally is removed from the record.
     std::fs::remove_file(project.join("skills/deploy-app/scripts/deploy.sh")).unwrap();
     let out = sync(&project, &site, &[]);
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stdout));
@@ -3403,6 +3704,7 @@ fn root_files_and_skill_folders_sync_both_ways_and_publish_public_skills() {
     let names: Vec<&String> = skills[0]["files"].as_object().unwrap().keys().collect();
     assert_eq!(names, ["README.md"]);
 
+    // Both sides change the same skill body differently: a conflict, exit 5, nothing overwritten.
     std::fs::write(
         project.join("skills/deploy-app/SKILL.md"),
         "---\ntitle: Deploy app\ndescription: Ship the app safely.\n---\nRun `deploy.sh` twice.\n",
@@ -3418,6 +3720,7 @@ fn root_files_and_skill_folders_sync_both_ways_and_publish_public_skills() {
     assert_eq!(out.status.code(), Some(5), "{}", String::from_utf8_lossy(&out.stdout));
     assert!(read(&project, "skills/deploy-app/SKILL.md").contains("twice"));
 
+    // The public discovery index lists only the published skill, with digests of the exact bytes served.
     let (s, body) = site.call(
         "POST",
         "/skills",
@@ -3446,6 +3749,7 @@ fn root_files_and_skill_folders_sync_both_ways_and_publish_public_skills() {
     );
     assert_eq!(s, 200);
     assert_eq!(entries[0]["digest"], format!("sha256:{}", sha256_hex(&zip)));
+    // The archive is the skill folder itself: `SKILL.md` and its companions at the root.
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&zip)).unwrap();
     let names: Vec<String> = (0..archive.len())
         .map(|i| archive.by_index(i).unwrap().name().unwrap().to_string())
@@ -3472,6 +3776,7 @@ fn root_files_and_skill_folders_sync_both_ways_and_publish_public_skills() {
         .read_to_string(&mut skill_entry)
         .unwrap();
     assert_eq!(skill_entry, md);
+    // The 0.1 prefix answers in its own format: each folder's files, each one served under it.
     let (s, _, legacy) = public_get(site.port, "/.well-known/skills/index.json");
     assert_eq!(s, 200);
     let legacy: serde_json::Value = serde_json::from_slice(&legacy).unwrap();
@@ -3501,6 +3806,7 @@ fn root_files_and_skill_folders_sync_both_ways_and_publish_public_skills() {
     ] {
         assert_eq!(public_get(site.port, hidden).0, 404, "{hidden}");
     }
+    // Only the named kind is ever listed: AGENTS.md and a public note are not skills.
     assert!(
         !String::from_utf8_lossy(&public_get(site.port, "/.well-known/agent-skills/index.json").2).contains("Agents")
     );
@@ -3634,6 +3940,7 @@ fn a_bundle_pull_checks_the_entry_and_finishes_an_interrupted_deletion() {
     assert_eq!(data(&sync(&project, &site, &[]))["applied"], 0);
     let (status, response) = site.call("DELETE", &path, None);
     assert!((200..300).contains(&status), "{response}");
+    // Resume after the entry has been removed. Someone has since edited one companion.
     std::fs::remove_file(folder.join("SKILL.md")).unwrap();
     std::fs::write(folder.join("b.txt"), "edited").unwrap();
     let out = sync(&project, &site, &[]);
@@ -3839,6 +4146,139 @@ fn a_markdown_export_lists_only_public_pages_with_digests() {
         assert_eq!(page["sha256"], sha256_hex(markdown.as_bytes()));
     }
     let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
+fn seeded_slug_references_and_iri_urls_land_on_wordpress() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path();
+    let config = r#"import { collection, defineConfig, f, taxonomy } from "spacepress";
+
+export const authors = collection({
+  name: f.text(),
+  slug: f.slug({ source: "name" }),
+  bio: f.richText().optional(),
+}, { title: "name", content: "bio", sync: "content/authors/*.md", access: { read: "anyone" } });
+
+export const tags = taxonomy({}, { sync: "content/tags/*.json", access: { read: "anyone" } });
+
+export const articles = collection({
+  title: f.text(),
+  slug: f.slug({ source: "title" }),
+  author: f.ref(authors),
+  reviewer: f.ref(authors).optional(),
+  tags: f.terms(tags),
+  website: f.url().optional(),
+  body: f.richText().optional(),
+}, { title: "title", content: "body", sync: "content/articles/*.md", access: { read: "anyone" } });
+
+export default defineConfig({ name: "slugrefs", seed: true });
+"#;
+    std::fs::write(project.join("spacepress.config.ts"), config).unwrap();
+    std::fs::create_dir_all(project.join("content/authors")).unwrap();
+    std::fs::create_dir_all(project.join("content/tags")).unwrap();
+    std::fs::create_dir_all(project.join("content/articles")).unwrap();
+
+    std::fs::write(
+        project.join("content/authors/ada.md"),
+        "---\nname: Ada Lovelace\nslug: ada\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("content/authors/grace.md"),
+        "---\nname: Grace Hopper\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("content/tags/rust.json"),
+        r#"{"name": "Rust", "slug": "rust"}"#,
+    )
+    .unwrap();
+
+    let article = project.join("content/articles/hello.md");
+
+    // Raw space in URL is refused by `spacepress check` with percent-encoding help.
+    std::fs::write(
+        &article,
+        "---\ntitle: Hello\nslug: hello\nauthor: ada\nwebsite: https://example.com/has space\n---\n",
+    )
+    .unwrap();
+    let bad_url = first().arg("check").arg(project).output().unwrap();
+    assert!(!bad_url.status.success());
+    let err = String::from_utf8_lossy(&bad_url.stderr);
+    assert!(err.contains("website must be an absolute http(s) URL"), "{err}");
+    assert!(err.contains("percent-encode spaces as %20"), "{err}");
+
+    // Typo slug in ref is refused with a suggestion.
+    std::fs::write(&article, "---\ntitle: Hello\nslug: hello\nauthor: adaa\n---\n").unwrap();
+    let bad_ref = first().arg("check").arg(project).output().unwrap();
+    assert!(!bad_ref.status.success());
+    let err = String::from_utf8_lossy(&bad_ref.stderr);
+    assert!(err.contains("no authors record has slug `adaa`"), "{err}");
+    assert!(err.contains("did you mean `ada`?"), "{err}");
+
+    // Valid slug refs (explicit + derived + taxonomy terms) and IRI URL with en-dash.
+    std::fs::write(
+        &article,
+        "---\ntitle: Hello\nslug: hello\nauthor: ada\nreviewer: grace-hopper\ntags:\n  - rust\nwebsite: https://example.com/2025–2026/café\n---\n",
+    )
+    .unwrap();
+
+    let built = first().arg("build").arg(project).output().unwrap();
+    assert!(
+        built.status.success(),
+        "build: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+
+    // Boot WordPress on SQLite and verify the compiled seed lands cleanly on the site.
+    let mut child = Command::new("php")
+        .args(["-d", "memory_limit=512M"])
+        .arg(root().join("tests/php/wp.php"))
+        .arg("serve")
+        .arg(project.join("sp/dist/wp-content"))
+        .args(["ed=editor"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("php");
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .expect("served site");
+    let served: serde_json::Value = serde_json::from_str(&line).unwrap_or_else(|_| panic!("serve: {line}"));
+    let port: u16 = served["url"]
+        .as_str()
+        .unwrap()
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let site = Site {
+        child,
+        port,
+        dir: PathBuf::from(served["dir"].as_str().unwrap()),
+        token: served["users"]["ed"]["appPassword"].as_str().unwrap().to_string(),
+        author: String::new(),
+        admin: String::new(),
+    };
+
+    let authors = site.rows("authors");
+    let ada_id = authors.iter().find(|r| r["slug"] == "ada").expect("ada")["id"].clone();
+    let grace_id = authors.iter().find(|r| r["slug"] == "grace-hopper").expect("grace")["id"].clone();
+    let tags = site.rows("tags");
+    let rust_id = tags.iter().find(|r| r["slug"] == "rust").expect("rust")["id"].clone();
+
+    let articles = site.rows("articles");
+    assert_eq!(articles.len(), 1, "{articles:?}");
+    assert_eq!(articles[0]["author"], ada_id, "{articles:?}");
+    assert_eq!(articles[0]["reviewer"], grace_id, "{articles:?}");
+    assert_eq!(articles[0]["tags"], serde_json::json!([rust_id]), "{articles:?}");
+    assert_eq!(
+        articles[0]["website"], "https://example.com/2025–2026/café",
+        "{articles:?}"
+    );
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {

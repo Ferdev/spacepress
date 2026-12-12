@@ -2,6 +2,13 @@
 
 declare(strict_types=1);
 
+/*
+ * Content sync runtime (design §5.3) on WordPress, in-process through App::handle (tests/php/wp.php):
+ * canonical JSON golden, uid minting, /sync reads/writes/trash, reference uids, body conversion
+ * fixtures and the server-side merge. Notes are posts (Markdown sync needs a content designation),
+ * people a custom table; sync over HTTP against WordPress is proven by tests/wp/sync.test.ts.
+ */
+
 use SpacePress\Sync\Canon;
 
 require __DIR__ . '/wp.php';
@@ -42,6 +49,7 @@ $schema = array(
 					'type'    => 'text',
 					'notNull' => true,
 				),
+				// A unique key only editors read: a reference to it (0.3.0 captures only) must not disclose it.
 				'badge' => array(
 					'type'   => 'integer',
 					'unique' => true,
@@ -60,6 +68,7 @@ $schema = array(
 				),
 			),
 		),
+		// A synced table whose reference targets a non-id key (0.3.0 captures only).
 		'badges' => array(
 			'primaryKey' => 'id',
 			'editor'     => false,
@@ -180,6 +189,47 @@ $schema = array(
 	),
 	'globals'     => array(),
 	'actions'     => array(),
+	'blocks'      => array(
+		'notes/card-group' => array(
+			'tag'        => 'CardGroup',
+			'component'  => 'sp/components/cards.tsx#CardGroup',
+			'attributes' => array(
+				'cols' => array( 'type' => 'number' ),
+			),
+			'fields'     => array(
+				'cols' => array(
+					'kind'  => 'number',
+					'label' => 'Cols',
+				),
+			),
+			'required'   => array(),
+			'children'   => true,
+		),
+		'notes/card'       => array(
+			'tag'        => 'Card',
+			'component'  => 'sp/components/cards.tsx#Card',
+			'attributes' => array(
+				'title' => array( 'type' => 'string' ),
+				'href'  => array( 'type' => 'string' ),
+			),
+			'fields'     => array(
+				'title' => array(
+					'kind'  => 'text',
+					'label' => 'Title',
+				),
+				'href'  => array(
+					'kind'  => 'url',
+					'label' => 'Href',
+				),
+			),
+			'required'   => array(),
+			'children'   => true,
+		),
+	),
+	'components'  => array(
+		'sp/components/cards.tsx#CardGroup' => 'sp_test_card_group',
+		'sp/components/cards.tsx#Card'      => 'sp_test_card',
+	),
 );
 $functions = <<<'PHP'
 <?php
@@ -223,6 +273,19 @@ function notes__beforeUpdate($ctx) {
     return match ($patch->p['title'] ?? null) { 'steal uid' => new \SpacePress\JsObject($patch->p + ['uid' => 'zr_99999999999999999999']), 'drop it' => new \SpacePress\JsObject(), default => $patch }; }
 function guestReferences__read($ctx) {
     return $ctx->p['user'] === null ? new \SpacePress\JsObject(['visible' => true]) : true;
+}
+function sp_test_card_group($props) {
+    return \SpacePress\Html::element('div', ['className' => 'sd-grid'], $props->p['children'] ?? null);
+}
+function sp_test_card($props) {
+    return \SpacePress\Html::element(
+        'a',
+        ['className' => 'sd-card', 'href' => $props->p['href'] ?? ''],
+        new \SpacePress\JsArray([
+            \SpacePress\Html::element('span', ['className' => 'sd-card-title'], $props->p['title'] ?? ''),
+            \SpacePress\Html::element('span', ['className' => 'sd-card-body'], $props->p['children'] ?? null),
+        ])
+    );
 }
 PHP;
 
@@ -321,6 +384,7 @@ $wp  = wpSite(
 $app = $wp->app();
 $db  = \SpacePress\db();
 
+/** @return array{int, mixed} [status, data or problem] */
 function req( string $method, string $path, mixed $body = null, ?string $as = 'ed', array $query = array() ): array {
 	global $wp;
 	[$status, $data] = $wp->call( $method, $path, $body, $as, $query );
@@ -333,6 +397,7 @@ function isProblem( string $label, array $r, int $status, string $code, ?string 
 	check( "$label → $status $code" . ( null === $pointer ? '' : " $pointer" ), $s === $status && ( $p['code'] ?? null ) === $code && ( $p['pointer'] ?? null ) === $pointer, $p );
 }
 
+/** @return array<string, array> live and trashed records by uid, across every page */
 function pull( string $collection, int $first = 100 ): array {
 	$out   = array();
 	$after = 0;
@@ -354,12 +419,16 @@ function pull( string $collection, int $first = 100 ): array {
 	return $out;
 }
 
+// ================================================================ canonical JSON (golden shared with src/sync/canon.rs)
+
 foreach ( glob( dirname( __DIR__ ) . '/fixtures/canon/*.json' ) as $file ) {
 	$base  = substr( $file, 0, -5 );
 	$canon = Canon::json( json_decode( file_get_contents( $file ), false, 512, JSON_THROW_ON_ERROR ) );
 	eq( 'canonical JSON ' . basename( $base ), $canon, file_get_contents( "$base.canon" ) );
 	eq( 'digest ' . basename( $base ), Canon::digest( json_decode( file_get_contents( $file ), false ) ), trim( file_get_contents( "$base.sha256" ) ) );
 }
+
+// ================================================================ uid
 
 foreach ( json_decode( file_get_contents( __DIR__ . '/../fixtures/sync-file-uid.json' ), true, 512, JSON_THROW_ON_ERROR ) as $case ) {
 	eq( 'file uid ' . $case['collection'] . '/' . $case['basename'], \SpacePress\Sync\Uid::forFile( $case['collection'], $case['basename'] ), $case['uid'] );
@@ -370,7 +439,21 @@ check( 'uid minted on insert', preg_match( '/^zr_[0-9a-f]{20}$/D', $ada['uid'] )
 isProblem( 'uid is immutable', req( 'PATCH', "/people/{$ada['id']}", array( 'uid' => 'zr_00000000000000000000' ) ), 422, 'invalid_input', '/uid' );
 $hooked = $db->insert( 'notes', array( 'title' => 'Hooked' ), true )[0];
 problem( 'a hook cannot change a uid either', fn () => $db->update( 'notes', array( 'title' => 'steal uid' ), array( 'id' => $hooked['id'] ) ), 422, 'invalid_input', '/uid' );
+$before = $db->findFirst( 'notes', array( 'where' => array( 'id' => $hooked['id'] ) ) )['title'];
 $db->update( 'notes', array( 'title' => 'drop it' ), array( 'id' => $hooked['id'] ) );
+eq( 'a beforeUpdate returning {} replaces the patch with nothing', $db->findFirst( 'notes', array( 'where' => array( 'id' => $hooked['id'] ) ) )['title'], $before );
+// What sync authorizes (Wire::decode's data) is plain outside json(): a select sent as `{}` is [].
+eq(
+	'sync hands rules plain arrays outside json() values, and keeps {} inside them',
+	\SpacePress\Js::jsonStringify(
+		\SpacePress\Sync\Wire::decode(
+			'notes',
+			\SpacePress\Js::decodeJson( '{"uid":"zr_0f0f0f0f0f0f0f0f0f0f","fields":{"title":"T","meta":{"a":{}}},"body":null}' ),
+			true
+		)
+	),
+	'{"title":"T","meta":{"a":{}},"body":null}'
+);
 eq( 'and the row keeps its uid and title', array( $db->findFirst( 'notes', array( 'where' => array( 'id' => $hooked['id'] ) ) )['uid'], $db->findFirst( 'notes', array( 'where' => array( 'id' => $hooked['id'] ) ) )['title'] ), array( $hooked['uid'], 'Hooked' ) );
 $given = $db->insert(
 	'people',
@@ -410,9 +493,13 @@ isProblem(
 	'/uid'
 );
 
+// ================================================================ site id
+
 [, $described] = req( 'GET', '/_schema' );
 check( 'site id is a uuid in /_schema', preg_match( '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D', $described['site']['id'] ?? '' ) === 1, $described['site'] ?? null );
 eq( 'site id is stable', req( 'GET', '/_schema' )[1]['site']['id'], $described['site']['id'] );
+
+// ================================================================ push: create, unchanged, stale, normalized
 
 $nativeUid    = 'zr_cccccccccccccccccccc';
 $nativeRecord = array(
@@ -466,6 +553,20 @@ eq(
 $pulled = pull( 'notes' );
 eq( 'pull returns the record as pushed, digest matching the push', array( $pulled[ $noteUid ]['record'], $pulled[ $noteUid ]['digest'] ), array( $record, $created['digest'] ) );
 eq( 'digest is sha256 of the canonical record', $created['digest'], Canon::digest( $record ) );
+check( 'pull includes drafts', 'draft' === $pulled[ $noteUid ]['record']['fields']['status'] );
+
+eq(
+	'same record again is unchanged',
+	req(
+		'POST',
+		'/sync/notes',
+		array(
+			'record' => $record,
+			'expect' => $created['digest'],
+		)
+	)[1]['status'],
+	'unchanged'
+);
 isProblem(
 	'expect absent on an existing uid is stale',
 	req(
@@ -479,6 +580,7 @@ isProblem(
 	409,
 	'sync_stale'
 );
+// `fields: {}` is an empty field set, not a type error.
 [$s, $empty] = req(
 	'POST',
 	'/sync/notes',
@@ -528,6 +630,8 @@ eq(
 eq( 'normalized digest is the stored record', $normalized['digest'], Canon::digest( $normalized['record'] ) );
 
 
+// `{}` and `[]` are different JSON, and a json() value keeps the difference through storage, so the
+// write is applied as sent and the digest a client holds is one a pull reproduces.
 $shapes     = array(
 	'uid'    => 'zr_ffffffffffffffffffff',
 	'fields' => array(
@@ -568,6 +672,7 @@ eq(
 	array( 'applied', true )
 );
 eq( 'an answer digest is the digest a pull returns', $shaped['digest'], pull( 'notes' )['zr_ffffffffffffffffffff']['digest'] );
+// Re-push the pulled record as the wire carried it (decoding it to PHP arrays would turn {} into []).
 $pulled    = array_values( array_filter( json_decode( $raw, false )->data->records, static fn ( $r ) => ( $r->uid ?? $r->record->uid ) === 'zr_ffffffffffffffffffff' ) )[0];
 [, , $out] = $wp->handle(
 	'POST',
@@ -582,6 +687,8 @@ $pulled    = array_values( array_filter( json_decode( $raw, false )->data->recor
 );
 eq( 'and pushing the pulled record is a no-op', json_decode( $out, true )['data']['status'] ?? $out, 'unchanged' );
 
+// A read transform (lane B's field access) hides `meta` from the viewer: the answer to a write is what
+// that viewer pulls, never the trusted row.
 \SpacePress\Extensions::onRead(
 	static fn ( array $rows, string $c, ?\SpacePress\Viewer $v ) => 'notes' === $c && null !== $v && ( $v->user['name'] ?? null ) === 'ed'
 	? array_map( static fn ( array $r ) => ( $r['title'] ?? null ) === 'Hidden' ? array_diff_key( $r, array( 'meta' => true ) ) : $r, $rows ) : $rows,
@@ -607,6 +714,9 @@ $hidden     = array(
 check( 'a normalized answer carries only what the viewer reads', ! array_key_exists( 'meta', $answer['record']['fields'] ), $answer['record'] );
 eq( 'and the digest a pull by that viewer returns', $answer['digest'], pull( 'notes' )['zr_eeeeeeeeeeeeeeeeeeee']['digest'] );
 
+// ================================================================ references and validation
+
+// A reference to a non-id key the viewer can't read refuses the same way whether its row exists or not.
 $badged = $db->insert(
 	'people',
 	array(
@@ -737,6 +847,8 @@ $db->update( 'notes', array( 'authorId' => $unsynced['id'] ), array( 'uid' => $n
 $legacyUid = pull( 'notes' )[ $noteUid ]['record']['fields']['authorId'];
 eq( 'a referenced row without a uid gets one on pull', $legacyUid, $db->findFirst( 'people', array( 'where' => array( 'id' => $unsynced['id'] ) ) )['uid'] );
 
+// ================================================================ access
+
 isProblem( 'anonymous cannot pull', req( 'GET', '/sync/notes', as: null ), 401, 'unauthenticated' );
 isProblem( 'a filtered update rule is not enough to pull', req( 'GET', '/sync/notes', as: 'au' ), 403, 'forbidden' );
 isProblem(
@@ -755,7 +867,12 @@ isProblem(
 );
 isProblem( 'collections without sync have no sync route', req( 'GET', '/sync/people' ), 404, 'not_found' );
 
+// Writes are authorized row by row through the pipeline: an editor may create and authors update rows
+// their filter matches, but a stale write discloses nothing to a caller who can't pull.
 $au = $db->insert( 'people', array( 'name' => 'au' ), true )[0];
+// A create rule reading defaulted values sees them on sync as on an ordinary create, and reads the
+// write's one instant: the clock moves a millisecond on every read (SP_NOW_STEP), so sync's preview
+// and the rule evaluation must not read it separately.
 $GLOBALS['firstCreateNeedsPublished'] = true;
 putenv( 'SP_NOW=2026-01-01T00:00:00.000Z' );
 putenv( 'SP_NOW_STEP=1' );
@@ -939,6 +1056,7 @@ $nul                     = pull( 'notes' )[ $nulRow['uid'] ];
 );
 eq( 'a NUL-key JSON record keeps its sent digest when echoed', array( $nulStatus, $nulResult['status'] ?? null ), array( 200, 'unchanged' ) );
 
+// Sync authorizes post-backed trash through the same schema-aware JSON filter as Db.
 $object                           = $db->insert(
 	'notes',
 	array(
@@ -980,6 +1098,8 @@ try {
 	wp_delete_post( $object['id'], true );
 	wp_delete_post( $list['id'], true );
 }
+
+// ================================================================ paging and trash
 
 $guest         = $db->insert( 'guestPosts', array( 'title' => 'Guest post with a hidden reference' ), true )[0];
 $public        = $db->insert( 'guestPosts', array( 'title' => 'Guest post with a readable reference' ), true )[0];
@@ -1098,6 +1218,7 @@ eq(
 	)[1]['status'],
 	'unchanged'
 );
+// A push of the trashed uid with `expect: absent` restores the post in place (same id), under the delete-and-update rules.
 [$s, $restored] = req(
 	'POST',
 	'/sync/notes',
@@ -1107,6 +1228,8 @@ eq(
 	)
 );
 eq( 'pushing a trashed uid restores the post', array( $s, $restored['status'] ?? null, $db->findFirst( 'notes', array( 'where' => array( 'uid' => $noteUid ) ) )['id'] ?? null ), array( 200, 'applied', $trashedId ) );
+
+// ================================================================ convert (fixtures) and merge
 
 $fixtures = dirname( __DIR__ ) . '/fixtures/sync';
 $convert  = static fn ( string $direction, string $text ) => req(
@@ -1120,6 +1243,7 @@ $convert  = static fn ( string $direction, string $text ) => req(
 $markdown = file_get_contents( "$fixtures/document.md" );
 $blocks   = $convert( 'toBlocks', $markdown )[1]['text'];
 eq( 'Markdown is a fixed point through blocks', $convert( 'toMarkdown', $blocks )[1]['text'], $markdown );
+// The fence language becomes a className attribute; core escapes its backslash as \.
 $fenced = $convert( 'toBlocks', "```a\\b\nx\n```\n" )[1]['text'];
 eq(
 	'block attributes are spelled as WordPress serializes them',
@@ -1265,7 +1389,20 @@ eq( 'already-existing targets resolve when seed schemas form a cycle', array( ar
 $seedAuthor  = $db->findFirst( 'seedAuthors', array( 'where' => array( 'uid' => $authorUid ) ) );
 $seedArticle = $db->findFirst( 'seedArticles', array( 'where' => array( 'uid' => $articleUid ) ) );
 eq( 'cyclic references are stored as their actual target identities', array( $seedAuthor['peer'], $seedArticle['peer'] ), array( $seedArticle['id'], $seedAuthor['id'] ) );
+$writeSeed(
+	'seedAuthors',
+	array(
+		array(
+			'uid'    => \SpacePress\Sync\Uid::mint(),
+			'fields' => array(
+				'name' => 'Missing target',
+				'peer' => \SpacePress\Sync\Uid::mint(),
+			),
+		),
+	)
+);
 $writeSeed( 'seedArticles', array() );
+problem( 'an actual missing seed reference is still refused', fn () => \SpacePress\Sync\Seed::run( $wp->plugin(), $seedDir ), 422, 'sync_missing_reference', '/fields/peer' );
 $itemUid      = \SpacePress\Sync\Uid::mint();
 $newAuthorUid = \SpacePress\Sync\Uid::mint();
 $item         = $db->insert(
@@ -1338,6 +1475,9 @@ $parentCycle = \SpacePress\Sync\Seed::run( $wp->plugin(), $seedDir );
 eq( 'ordinary parent reference cycles resolve existing targets', $parentCycle['seedNodes']['updated'], 2 );
 eq( 'ordinary parent reference cycles store both target identities', array( $db->findFirst( 'seedNodes', array( 'where' => array( 'id' => $nodes[0]['id'] ) ) )['parent'], $db->findFirst( 'seedNodes', array( 'where' => array( 'id' => $nodes[1]['id'] ) ) )['parent'] ), array( $nodes[1]['id'], $nodes[0]['id'] ) );
 eq( 'repeating an ordinary parent cycle seed is unchanged', \SpacePress\Sync\Seed::run( $wp->plugin(), $seedDir )['seedNodes']['unchanged'], 2 );
+// ---------------------------------------------------------------- per-collection seed receipts
+// A build's seed (remember: true) skips a collection whose file, schema, referenced seed files and
+// runtime match what this database last seeded, without reading the file or looking up a record.
 $receiptDir    = sys_get_temp_dir() . '/sp-seed-receipts-' . bin2hex( random_bytes( 4 ) );
 $receiptOption = 'sp_notes_seed_collections';
 mkdir( $receiptDir );
@@ -1378,6 +1518,7 @@ $writeReceiptSeed(
 		),
 	)
 );
+// A compiled PHP seed file that counts how often it is read.
 file_put_contents(
 	$receiptDir . '/seedNodes.php',
 	'<?php $GLOBALS[\'spSeedNodeReads\'] = ( $GLOBALS[\'spSeedNodeReads\'] ?? 0 ) + 1; return ' . var_export(
@@ -1417,6 +1558,8 @@ remove_action( 'added_option', $probeLock );
 eq( 'a remembered seed saves its receipt under the seed lock', $lockChecks, array( true ) );
 eq( 'a remembered seed creates every collection', array( $counts( $firstRun, 'seedAuthors' ), $counts( $firstRun, 'seedArticles' ), $counts( $firstRun, 'seedNodes' ) ), array( array( 'created' => 1 ), array( 'created' => 1 ), array( 'created' => 1 ) ) );
 eq( 'and keeps one receipt per committed collection', array_keys( get_option( $receiptOption )['collections'] ?? array() ), array( 'seedArticles', 'seedAuthors', 'seedNodes' ) );
+// A row edited on the site would be put back by a record-by-record run of these non-editor
+// collections; an unchanged collection is skipped instead, so the edit stays.
 $tamper( 'seedAuthors', $rAuthor );
 $tamper( 'seedNodes', $rNode );
 $readsBefore = $nodeReads();
@@ -1434,14 +1577,18 @@ eq(
 );
 eq( 'without reading the unchanged seed file', $nodeReads(), $readsBefore );
 eq( 'or looking up a single record', array( $names( 'seedAuthors', $rAuthor ), $names( 'seedNodes', $rNode ) ), array( 'Edited on the site', 'Edited on the site' ) );
+// An explicit `wp spacepress seed --records` run keeps comparing every record.
 $explicit = \SpacePress\Sync\Seed::run( $wp->plugin(), $receiptDir );
 eq( 'a seed run without receipts still compares every record', array( $counts( $explicit, 'seedAuthors' ), $counts( $explicit, 'seedNodes' ) ), array( array( 'updated' => 1 ), array( 'updated' => 1 ) ) );
 eq( 'and restores the seeded values', array( $names( 'seedAuthors', $rAuthor ), $names( 'seedNodes', $rNode ) ), array( 'Receipt author', 'Receipt node' ) );
+// A changed managed runtime reprocesses byte-identical seed files.
 $tamper( 'seedNodes', $rNode );
 $readsBefore = $nodeReads();
 $newRuntime  = \SpacePress\Sync\Seed::run( $wp->plugin(), $receiptDir, remember: true, runtime: 'next-runtime' );
 eq( 'a different runtime reapplies the same seed', array( $counts( $newRuntime, 'seedNodes' ), $nodeReads(), $names( 'seedNodes', $rNode ) ), array( array( 'updated' => 1 ), $readsBefore + 1, 'Receipt node' ) );
 $remembered();
+// A changed collection runs record by record again, and so does every collection that references
+// it (their references resolve to its records); an unrelated collection stays skipped.
 $tamper( 'seedAuthors', $rAuthor );
 $tamper( 'seedNodes', $rNode );
 $writeReceiptSeed(
@@ -1457,19 +1604,23 @@ $changed = $remembered();
 eq( 'a changed collection keeps the per-record comparison', $counts( $changed, 'seedArticles' ), array( 'updated' => 1 ) );
 eq( 'a collection referencing it runs again', array( $counts( $changed, 'seedAuthors' ), $names( 'seedAuthors', $rAuthor ) ), array( array( 'updated' => 1 ), 'Receipt author' ) );
 eq( 'an unrelated unchanged collection is still skipped', array( $counts( $changed, 'seedNodes' ), $names( 'seedNodes', $rNode ) ), array( array( 'unchanged' => 1 ), 'Edited on the site' ) );
+// A copied options table can retain the database name and table prefix while moving to a new file.
 $keptReceipt     = get_option( $receiptOption );
 $copied          = $keptReceipt;
 $prefix          = $wp->plugin()->connection()->prefix();
 $copied['scope'] = hash( 'sha256', implode( "\0", array( 'sqlite', DB_PATH . '.copy', DB_NAME, $prefix ) ) );
+eq( 'the receipt scope includes this SQLite database file', $keptReceipt['scope'], hash( 'sha256', implode( "\0", array( 'sqlite', DB_PATH, DB_NAME, $prefix ) ) ) );
 update_option( $receiptOption, $copied, false );
 $otherScope = $remembered();
 eq( 'a receipt from another database scope is not reused', array( $counts( $otherScope, 'seedNodes' ), $names( 'seedNodes', $rNode ) ), array( array( 'updated' => 1 ), 'Receipt node' ) );
 eq( 'and this database writes its own scope', get_option( $receiptOption )['scope'] ?? null, $keptReceipt['scope'] );
+// A dry run neither skips nor remembers.
 delete_option( $receiptOption );
 $dryRun = \SpacePress\Sync\Seed::run( $wp->plugin(), $receiptDir, true, remember: true );
 eq( 'a dry run compares every record', $counts( $dryRun, 'seedNodes' ), array( 'unchanged' => 1 ) );
 eq( 'a dry run records no receipt', get_option( $receiptOption ), false );
 $remembered();
+// A collection that fails rolls back and keeps the receipt it had.
 $before = get_option( $receiptOption )['collections'];
 $writeReceiptSeed(
 	'seedArticles',
@@ -1486,6 +1637,7 @@ $writeReceiptSeed(
 problem( 'a remembered seed still refuses a missing reference', $remembered, 422, 'sync_missing_reference', '/fields/peer' );
 eq( 'a failed collection records no receipt for itself', get_option( $receiptOption )['collections'], $before );
 eq( 'and writes nothing', $names( 'seedArticles', $rArticle ), 'Receipt article, renamed' );
+// A second file for a remembered collection is refused when read, never replayed.
 $writeReceiptSeed(
 	'seedArticles',
 	array(
@@ -1497,11 +1649,14 @@ $writeReceiptSeed(
 );
 $remembered();
 $writeReceiptSeed( 'seedNodes', array() );
+$readsBefore = $nodeReads();
 problem( 'two files for one remembered collection are refused', $remembered, 422, 'invalid_input', '/collection' );
+eq( 'after reading them rather than replaying a receipt', $nodeReads(), $readsBefore + 1 );
 unlink( $receiptDir . '/seedNodes.json' );
+// Records imported by hand may differ from the build's seed: the next build compares them all.
 $remembered();
 if ( ! class_exists( 'WP_CLI' ) ) {
-	$wp->wpCli( array( 'help' ) );
+	$wp->wpCli( array( 'help' ) ); // Defines the recording WP_CLI stand-in.
 }
 add_action( 'deleted_option', $probeLock );
 $cliExit = \SpacePress\Sync\Seed::wpCli( $wp->plugin(), array( 'seed' ), array( 'records' => $receiptDir ) );
@@ -1509,18 +1664,36 @@ remove_action( 'deleted_option', $probeLock );
 eq( 'a manual import clears receipts under the same seed lock', $lockChecks, array( true, true ) );
 eq( 'an explicit seed import forgets the receipts', array( $cliExit, get_option( $receiptOption ) ), array( 0, false ) );
 $remembered();
-$articleFile = $receiptDir . '/seedArticles.json';
-$nodeFile    = $receiptDir . '/seedNodes.php';
-$articleSeed = file_get_contents( $articleFile );
-$nodeSeed    = file_get_contents( $nodeFile );
+$receiptBefore = get_option( $receiptOption );
+$articleFile   = $receiptDir . '/seedArticles.json';
+$nodeFile      = $receiptDir . '/seedNodes.php';
+$articleSeed   = file_get_contents( $articleFile );
+$nodeSeed      = file_get_contents( $nodeFile );
 $writeReceiptSeed( 'seedArticles', array( array( 'uid' => $rArticle, 'fields' => array( 'name' => 'Manual import' ) ) ) );
 file_put_contents( $nodeFile, '<?php return array();' );
-$cliExit = \SpacePress\Sync\Seed::wpCli( $wp->plugin(), array( 'seed' ), array( 'records' => $receiptDir ) );
-eq( 'a later failure leaves the earlier manual import committed without a stale receipt', array( $cliExit, $names( 'seedArticles', $rArticle ), get_option( $receiptOption ) ), array( 1, 'Manual import', false ) );
+\WP_CLI::$lines = array();
+$cliExit        = \SpacePress\Sync\Seed::wpCli( $wp->plugin(), array( 'seed' ), array( 'records' => $receiptDir ) );
+$cliError       = json_decode( implode( "\n", \WP_CLI::$lines ), true );
+eq(
+	'a later failure rolls back earlier collections in a manual import and keeps the existing receipt',
+	array( $cliExit, $names( 'seedArticles', $rArticle ), get_option( $receiptOption ) ),
+	array( 1, 'Receipt article, renamed', $receiptBefore )
+);
+eq(
+	'a failed wpCli seed prints a structured problem with code, pointer and collection',
+	array(
+		$cliError['error']['status'] ?? null,
+		$cliError['error']['code'] ?? null,
+		$cliError['error']['pointer'] ?? null,
+		$cliError['error']['collection'] ?? null,
+	),
+	array( 422, 'invalid_input', '/collection', 'seedNodes' )
+);
 file_put_contents( $articleFile, $articleSeed );
 file_put_contents( $nodeFile, $nodeSeed );
 $remembered();
-eq( 'the unchanged compiled seed restores a record changed by a partial manual import', $names( 'seedArticles', $rArticle ), 'Receipt article, renamed' );
+eq( 'a subsequent remembered seed stays consistent after a rolled-back manual import', $names( 'seedArticles', $rArticle ), 'Receipt article, renamed' );
+// Activating the plugin again forgets the receipts with the refusal.
 \SpacePress\Sync\Seed::retry( $wp->plugin() );
 eq( 'activation forgets the seed receipts', get_option( $receiptOption ), false );
 unlink( $receiptDir . '/seedAuthors.json' );
@@ -1530,6 +1703,7 @@ rmdir( $receiptDir );
 chmod( $seedDir, 0000 );
 clearstatcache( true, $seedDir );
 try {
+	// A root test runner can still read mode-000 directories; exercise real permission errors elsewhere.
 	if ( ! is_readable( $seedDir ) ) {
 		$listingFailed = false;
 		try {
@@ -1539,6 +1713,9 @@ try {
 	}
 } finally {
 	chmod( $seedDir, 0700 ); }
+// ---------------------------------------------------------------- the plugin's own seed (`seed: true`)
+// A record the seed refuses names the file it was compiled from, and the refusal is kept for the
+// build: later requests report it without the lock and without running the records again.
 $own        = $wp->plugin();
 $ownDir     = $own->dir . '/sp/app/seed';
 $ownVersion = $own->dir . '/sp/app/seed-version.php';
@@ -1577,6 +1754,7 @@ $refusal = (string) $first->unavailable();
 check( 'a refused seed record names the file it came from', str_starts_with( $refusal, 'Seed refused: content/notes/embed.md:' ), $refusal );
 eq( 'a refused seed leaves no receipt', get_option( 'sp_notes_seed' ), false );
 eq( 'a refused seed is kept with its message', get_option( 'sp_notes_seed_refused' )['problem'] ?? null, $refusal );
+// While this process holds the seed lock, a request that ran the seed again would wait for it.
 $started = microtime( true );
 $again   = $seedLock(
 	static function () use ( $own ): string {
@@ -1588,6 +1766,7 @@ $again   = $seedLock(
 );
 eq( 'the next request reports the kept refusal', $again, $refusal );
 check( 'and reports it without waiting for the seed lock', microtime( true ) - $started < 5, microtime( true ) - $started );
+// A seed another request is still importing says so, in its own words.
 $kept = get_option( 'sp_notes_seed_refused' );
 delete_option( 'sp_notes_seed_refused' );
 $busy = $seedLock(
@@ -1604,6 +1783,7 @@ $busy = $seedLock(
 eq( 'a held seed lock is reported as a seed, not as migrations', $busy, 'another request is still importing the seed content; try again shortly' );
 eq( 'a busy seed lock is not kept as a refusal', get_option( 'sp_notes_seed_refused' ), false );
 update_option( 'sp_notes_seed_refused', $kept, false );
+// A new build (another seed version) runs the seed again, and its receipt clears the refusal.
 $fixedVersion = $writeOwn( "Hello\n\nNo embed here.\n" );
 $fixed        = clone $own;
 $fixed->installSeed();
@@ -1627,6 +1807,7 @@ $readsBefore = $GLOBALS['spOwnSeedReads'];
 \SpacePress\Sync\Seed::retry( $own );
 $fixed->installSeed();
 eq( 'activation processes the seed again on the same compiled version', array( $GLOBALS['spOwnSeedReads'], get_option( 'sp_notes_seed' ) ), array( $readsBefore + 1, $installed ) );
+// An error the app's own hook throws for a record is a refusal too, with the record's file.
 $writeOwn( "Hello\n" );
 $hookSeed               = require $ownDir . '/notes.php';
 $hookSeed['records'][0] = array(
@@ -1648,6 +1829,7 @@ check(
 	&& ( get_option( 'sp_notes_seed_refused' )['problem'] ?? null ) === $hooked->unavailable(),
 	$hooked->unavailable()
 );
+// Activating the plugin again retries a kept refusal.
 update_option( 'sp_notes_seed_refused', $kept, false );
 \SpacePress\Sync\Seed::retry( $own );
 eq( 'activation forgets a kept seed refusal', get_option( 'sp_notes_seed_refused' ), false );
@@ -1655,9 +1837,528 @@ unlink( $ownDir . '/notes.php' );
 rmdir( $ownDir );
 unlink( $ownVersion );
 delete_option( 'sp_notes_seed' );
+// ---------------------------------------------------------------- atomic multi-collection rollback & SeedRefused
+// Collection 1 (seedArticles) is valid; collection 2 (seedAuthors) fails with a missing ref.
+// The entire multi-collection seed rolls back: 0 rows committed in collection 1, no remembered
+// digest written, and SeedRefused carries filePath, collection, pointer, errorCode, and previous.
+$atomicDir = sys_get_temp_dir() . '/sp-seed-atomic-' . bin2hex( random_bytes( 4 ) );
+mkdir( $atomicDir );
+delete_option( $receiptOption );
+$atomicArticleUid = \SpacePress\Sync\Uid::mint();
+$atomicAuthorUid  = \SpacePress\Sync\Uid::mint();
+$missingPeerUid   = \SpacePress\Sync\Uid::mint();
+file_put_contents(
+	$atomicDir . '/seedArticles.json',
+	wp_json_encode(
+		array(
+			'collection' => 'seedArticles',
+			'format'     => 'json',
+			'records'    => array(
+				array(
+					'uid'    => $atomicArticleUid,
+					'fields' => array( 'name' => 'Atomic article' ),
+					'path'   => 'content/seedArticles/atomic.json',
+				),
+			),
+		)
+	)
+);
+file_put_contents(
+	$atomicDir . '/seedAuthors.json',
+	wp_json_encode(
+		array(
+			'collection' => 'seedAuthors',
+			'format'     => 'json',
+			'records'    => array(
+				array(
+					'uid'    => $atomicAuthorUid,
+					'fields' => array(
+						'name' => 'Broken author',
+						'peer' => $missingPeerUid,
+					),
+					'path'   => 'content/seedAuthors/broken.json',
+				),
+			),
+		)
+	)
+);
+$atomicRefusal = null;
+try {
+	\SpacePress\Sync\Seed::run( $wp->plugin(), $atomicDir, remember: true );
+} catch ( \SpacePress\Sync\SeedRefused $e ) {
+	$atomicRefusal = $e;
+}
+check( 'a multi-collection refusal throws SeedRefused', $atomicRefusal instanceof \SpacePress\Sync\SeedRefused && $atomicRefusal instanceof \SpacePress\HttpError );
+eq(
+	'SeedRefused carries status 422, errorCode, pointer, filePath and collection',
+	array(
+		$atomicRefusal?->status,
+		$atomicRefusal?->errorCode,
+		$atomicRefusal?->pointer,
+		$atomicRefusal?->filePath,
+		$atomicRefusal?->collection,
+		$atomicRefusal?->getPrevious() instanceof \SpacePress\HttpError,
+	),
+	array( 422, 'sync_missing_reference', '/fields/peer', 'content/seedAuthors/broken.json', 'seedAuthors', true )
+);
+check( 'SeedRefused message names the source file', str_starts_with( (string) $atomicRefusal?->getMessage(), 'content/seedAuthors/broken.json: ' ), $atomicRefusal?->getMessage() );
+eq(
+	'App::problem exposes SeedRefused fields for CLI/API callers',
+	\SpacePress\App::problem( $atomicRefusal )['filePath'] ?? null,
+	'content/seedAuthors/broken.json'
+);
+eq( 'a refusal in collection 2 rolls back collection 1 completely', $db->findFirst( 'seedArticles', array( 'where' => array( 'uid' => $atomicArticleUid ) ) ), null );
+eq( 'a refused multi-collection seed remembers no collection digests', get_option( $receiptOption ), false );
+// A JsError thrown by a hook in collection 2 also wraps as SeedRefused and rolls back collection 1.
+unlink( $atomicDir . '/seedAuthors.json' );
+file_put_contents(
+	$atomicDir . '/notes.json',
+	wp_json_encode(
+		array(
+			'collection' => 'notes',
+			'format'     => 'md',
+			'records'    => array(
+				array(
+					'uid'    => \SpacePress\Sync\Uid::mint(),
+					'fields' => array( 'title' => 'forbidden title' ),
+					'body'   => "Hello\n",
+					'path'   => 'content/notes/hook-refusal.md',
+				),
+			),
+		)
+	)
+);
+$hookRefusal = null;
+try {
+	\SpacePress\Sync\Seed::run( $wp->plugin(), $atomicDir, remember: true );
+} catch ( \SpacePress\Sync\SeedRefused $e ) {
+	$hookRefusal = $e;
+}
+check( 'a hook JsError in collection 2 throws SeedRefused', $hookRefusal instanceof \SpacePress\Sync\SeedRefused );
+eq(
+	'hook SeedRefused preserves errorCode, filePath, collection and JsError previous',
+	array(
+		$hookRefusal?->status,
+		$hookRefusal?->errorCode,
+		$hookRefusal?->pointer,
+		$hookRefusal?->filePath,
+		$hookRefusal?->collection,
+		$hookRefusal?->getPrevious() instanceof \SpacePress\JsError,
+	),
+	array( 422, 'rejected', null, 'content/notes/hook-refusal.md', 'notes', true )
+);
+eq( 'a hook JsError in collection 2 rolls back collection 1 completely', $db->findFirst( 'seedArticles', array( 'where' => array( 'uid' => $atomicArticleUid ) ) ), null );
+eq( 'a hook refusal remembers no collection digests', get_option( $receiptOption ), false );
+unlink( $atomicDir . '/notes.json' );
+unlink( $atomicDir . '/seedArticles.json' );
+rmdir( $atomicDir );
+
+// ---------------------------------------------------------------- Loader::initialize() SeedRefused & recovery
+// Boot a clean WordPress site without site-wide SpacePress plugins so Loader::load() +
+// Loader::initialize() run Phase 1-4 against a real store:
+// 1. Build 1 has a valid collection 1 and an invalid collection 2 -> propagates SeedRefused,
+//    rolls back collection 1 (0 rows committed, no remembered digests), and writes NO ready/<build>.json.
+// 2. Build 2 fixes collection 2 -> initializes cleanly, commits both collections, and writes ready/<build>.json.
+$loaderTmp   = sys_get_temp_dir() . '/sp-loader-seed-' . bin2hex( random_bytes( 4 ) );
+$loaderSite  = "$loaderTmp/site";
+$loaderStore = "$loaderTmp/store";
+register_shutdown_function( static fn () => exec( 'rm -rf ' . escapeshellarg( $loaderTmp ) ) );
+foreach ( array( 'content/plugins', 'content/mu-plugins', 'content/themes', 'content/database', 'content/uploads' ) as $d ) {
+	mkdir( "$loaderSite/$d", 0777, true );
+}
+copy( "$wp->content/db.php", "$loaderSite/content/db.php" );
+$origSiteMeta = json_decode( (string) file_get_contents( "$wp->dir/site.json" ), true, 512, JSON_THROW_ON_ERROR );
+$loaderActive = array( 'sqlite-database-integration' );
+wpCopy( "$wp->content/plugins/sqlite-database-integration", "$loaderSite/content/plugins/sqlite-database-integration" );
+foreach ( $origSiteMeta['activate'] as $slug ) {
+	if ( ! str_starts_with( $slug, 'spacepress-' ) && is_dir( "$wp->content/plugins/$slug" ) ) {
+		wpCopy( "$wp->content/plugins/$slug", "$loaderSite/content/plugins/$slug" );
+		$loaderActive[] = $slug;
+	}
+}
+file_put_contents(
+	"$loaderSite/site.json",
+	json_encode(
+		array(
+			'core'     => $origSiteMeta['core'],
+			'activate' => $loaderActive,
+			'users'    => array(),
+			'url'      => $origSiteMeta['url'],
+			'base'     => '',
+		),
+		JSON_THROW_ON_ERROR
+	)
+);
+$installOut = array();
+exec( escapeshellarg( PHP_BINARY ) . ' -d memory_limit=512M ' . escapeshellarg( __DIR__ . '/wp.php' ) . ' install ' . escapeshellarg( $loaderSite ) . ' 2>&1', $installOut, $installCode );
+eq( 'loader test site installs cleanly', $installCode, 0 );
+$rtHash      = hash( 'sha256', 'loader-test-runtime' );
+$appBadHash  = hash( 'sha256', 'loader-test-app-bad' );
+$appGoodHash = hash( 'sha256', 'loader-test-app-good' );
+wpCopy( "$wp->content/plugins/spacepress-runtime", "$loaderStore/runtime/$rtHash/spacepress-runtime" );
+copy( dirname( __DIR__, 2 ) . '/runtime/wp-plugin/spacepress-loader.php', "$loaderStore/runtime/$rtHash/spacepress-loader.php" );
+mkdir( "$loaderStore/build", 0777, true );
+mkdir( "$loaderStore/ready", 0777, true );
+$loaderArticleUid = \SpacePress\Sync\Uid::mint();
+$loaderAuthorUid  = \SpacePress\Sync\Uid::mint();
+$loaderMissingUid = \SpacePress\Sync\Uid::mint();
+$writeLoaderBuild = static function ( string $appHash, array $authorFields, string $authorPath ) use ( $wp, $loaderStore, $rtHash, $loaderArticleUid, $loaderAuthorUid ): string {
+	wpCopy( "$wp->content/plugins/spacepress-app-notes", "$loaderStore/app/$appHash/plugins/spacepress-app-notes" );
+	mkdir( "$loaderStore/app/$appHash/seed", 0777, true );
+	file_put_contents(
+		"$loaderStore/app/$appHash/seed/seedArticles.json",
+		wp_json_encode(
+			array(
+				'collection' => 'seedArticles',
+				'format'     => 'json',
+				'records'    => array(
+					array(
+						'uid'    => $loaderArticleUid,
+						'fields' => array( 'name' => 'Loader article' ),
+						'path'   => 'content/seedArticles/loader.json',
+					),
+				),
+			)
+		)
+	);
+	file_put_contents(
+		"$loaderStore/app/$appHash/seed/seedAuthors.json",
+		wp_json_encode(
+			array(
+				'collection' => 'seedAuthors',
+				'format'     => 'json',
+				'records'    => array(
+					array(
+						'uid'    => $loaderAuthorUid,
+						'fields' => $authorFields,
+						'path'   => $authorPath,
+					),
+				),
+			)
+		)
+	);
+	$manifestBytes = (string) json_encode(
+		array(
+			'format'   => 'spacepress.build.v1',
+			'name'     => 'notes',
+			'runtime'  => $rtHash,
+			'app'      => $appHash,
+			'identity' => false,
+			'admin'    => false,
+		),
+		JSON_THROW_ON_ERROR
+	);
+	$buildId       = hash( 'sha256', $manifestBytes );
+	file_put_contents( "$loaderStore/build/$buildId.json", $manifestBytes );
+	return $buildId;
+};
+$badBuildId  = $writeLoaderBuild(
+	$appBadHash,
+	array(
+		'name' => 'Bad loader author',
+		'peer' => $loaderMissingUid,
+	),
+	'content/seedAuthors/bad-loader.json'
+);
+$goodBuildId = $writeLoaderBuild(
+	$appGoodHash,
+	array(
+		'name' => 'Good loader author',
+		'peer' => $loaderArticleUid,
+	),
+	'content/seedAuthors/good-loader.json'
+);
+file_put_contents(
+	"$loaderSite/content/mu-plugins/load-build.php",
+	"<?php\nrequire_once (string) getenv( 'SP_TEST_LOADER' );\n\\SpacePress\\Loader\\Loader::load( (string) getenv( 'SP_TEST_STORE' ), (string) getenv( 'SP_TEST_BUILD' ) );\n"
+);
+$loaderRunner = "$loaderTmp/run.php";
+file_put_contents(
+	$loaderRunner,
+	<<<'PHP'
+<?php
+declare(strict_types=1);
+require_once $argv[1];
+$siteDir = $argv[2];
+$store   = $argv[3];
+$build   = $argv[4];
+$meta    = json_decode( (string) file_get_contents( "$siteDir/site.json" ), true, 512, JSON_THROW_ON_ERROR );
+wpDefine( $siteDir, $meta['url'] );
+require_once ABSPATH . 'wp-settings.php';
+try {
+	$receipt = \SpacePress\Loader\Loader::initialize( $store, $build );
+	echo json_encode(
+		array(
+			'ok'         => true,
+			'receipt'    => $receipt,
+			'articles'   => \SpacePress\db()->findMany( 'seedArticles' ),
+			'authors'    => \SpacePress\db()->findMany( 'seedAuthors' ),
+			'remembered' => get_option( 'sp_notes_seed_collections' ),
+		)
+	), "\n";
+} catch ( \SpacePress\Sync\SeedRefused $e ) {
+	echo json_encode(
+		array(
+			'ok'         => false,
+			'class'      => $e::class,
+			'status'     => $e->status,
+			'errorCode'  => $e->errorCode,
+			'pointer'    => $e->pointer,
+			'filePath'   => $e->filePath,
+			'collection' => $e->collection,
+			'message'    => $e->getMessage(),
+			'articles'   => \SpacePress\db()->findMany( 'seedArticles' ),
+			'authors'    => \SpacePress\db()->findMany( 'seedAuthors' ),
+			'remembered' => get_option( 'sp_notes_seed_collections' ),
+		)
+	), "\n";
+}
+PHP
+);
+$runLoader = static function ( string $buildId ) use ( $loaderSite, $loaderStore, $rtHash, $loaderRunner ): array {
+	$env = 'SP_TEST_LOADER=' . escapeshellarg( "$loaderStore/runtime/$rtHash/spacepress-loader.php" )
+		. ' SP_TEST_STORE=' . escapeshellarg( $loaderStore )
+		. ' SP_TEST_BUILD=' . escapeshellarg( $buildId );
+	$cmd = $env . ' ' . escapeshellarg( PHP_BINARY ) . ' -d memory_limit=512M ' . escapeshellarg( $loaderRunner )
+		. ' ' . escapeshellarg( __DIR__ . '/wp.php' )
+		. ' ' . escapeshellarg( $loaderSite )
+		. ' ' . escapeshellarg( $loaderStore )
+		. ' ' . escapeshellarg( $buildId ) . ' 2>&1';
+	$out = array();
+	exec( $cmd, $out, $code );
+	if ( 0 !== $code ) {
+		$debug = is_file( "$loaderSite/content/debug.log" ) ? "\n--- debug.log\n" . file_get_contents( "$loaderSite/content/debug.log" ) : '';
+		throw new RuntimeException( "Loader child exited $code:\n" . implode( "\n", $out ) . $debug );
+	}
+	$decoded = json_decode( (string) end( $out ), true );
+	if ( ! is_array( $decoded ) ) {
+		throw new RuntimeException( "Loader child printed non-JSON:\n" . implode( "\n", $out ) );
+	}
+	return $decoded;
+};
+$badInit = $runLoader( $badBuildId );
+eq(
+	'Loader::initialize() propagates SeedRefused with filePath, collection, pointer and errorCode',
+	array(
+		$badInit['ok'],
+		$badInit['class'] ?? null,
+		$badInit['status'] ?? null,
+		$badInit['errorCode'] ?? null,
+		$badInit['pointer'] ?? null,
+		$badInit['filePath'] ?? null,
+		$badInit['collection'] ?? null,
+	),
+	array( false, \SpacePress\Sync\SeedRefused::class, 422, 'sync_missing_reference', '/fields/peer', 'content/seedAuthors/bad-loader.json', 'seedAuthors' )
+);
+eq( 'Loader::initialize() leaves ready/<build>.json unwritten on SeedRefused', is_file( "$loaderStore/ready/$badBuildId.json" ), false );
+eq( 'Loader::initialize() rolls back collection 1 and writes no remembered digests on SeedRefused', array( $badInit['articles'], $badInit['authors'], $badInit['remembered'] ), array( array(), array(), false ) );
+
+// Deferred deploy seed refusal: clears PENDING_SEED_OPTION and records seed.refused in ready/<build>.json
+// so ensureDeferredSeed() never enters an infinite re-enqueue loop on a deterministically invalid build.
+$deferredRunner = "$loaderTmp/run-deferred.php";
+file_put_contents(
+	$deferredRunner,
+	<<<'PHP'
+<?php
+declare(strict_types=1);
+require_once $argv[1];
+$siteDir = $argv[2];
+$store   = $argv[3];
+$build   = $argv[4];
+$rtHash  = $argv[5];
+$meta    = json_decode( (string) file_get_contents( "$siteDir/site.json" ), true, 512, JSON_THROW_ON_ERROR );
+wpDefine( $siteDir, $meta['url'] );
+require_once ABSPATH . 'wp-settings.php';
+update_option( 'sp_live_build', $build, false );
+\SpacePress\Loader\Store::writeJson(
+	$store,
+	'ready/' . $build . '.json',
+	array(
+		'build'         => $build,
+		'initializedAt' => gmdate( 'c' ),
+		'migrations'    => array(),
+		'seed'          => array( 'deferred' => true, 'actionId' => 99 ),
+	)
+);
+$pendingKey = $build . ':' . hash( 'sha256', rtrim( $store, '/' ) );
+update_option(
+	\SpacePress\Loader\Loader::PENDING_SEED_OPTION,
+	array(
+		$pendingKey => array(
+			'root'    => $store,
+			'build'   => $build,
+			'runtime' => $rtHash,
+		),
+	),
+	true
+);
+try {
+	\SpacePress\Loader\Loader::runDeferredSeed( $store, $build, $rtHash );
+	echo json_encode( array( 'ok' => true ) ), "\n";
+} catch ( \SpacePress\Sync\SeedRefused $e ) {
+	echo json_encode(
+		array(
+			'ok'         => false,
+			'class'      => $e::class,
+			'errorCode'  => $e->errorCode,
+			'filePath'   => $e->filePath,
+			'pending'    => get_option( \SpacePress\Loader\Loader::PENDING_SEED_OPTION ),
+			'receipt'    => \SpacePress\Loader\Store::receipt( $store, $build ),
+			'articles'   => \SpacePress\db()->findMany( 'seedArticles' ),
+			'authors'    => \SpacePress\db()->findMany( 'seedAuthors' ),
+		)
+	), "\n";
+}
+PHP
+);
+$deferredCmd = 'SP_TEST_LOADER=' . escapeshellarg( "$loaderStore/runtime/$rtHash/spacepress-loader.php" )
+	. ' SP_TEST_STORE=' . escapeshellarg( $loaderStore )
+	. ' SP_TEST_BUILD=' . escapeshellarg( $badBuildId )
+	. ' ' . escapeshellarg( PHP_BINARY ) . ' -d memory_limit=512M ' . escapeshellarg( $deferredRunner )
+	. ' ' . escapeshellarg( __DIR__ . '/wp.php' )
+	. ' ' . escapeshellarg( $loaderSite )
+	. ' ' . escapeshellarg( $loaderStore )
+	. ' ' . escapeshellarg( $badBuildId )
+	. ' ' . escapeshellarg( $rtHash ) . ' 2>&1';
+$deferredOut = array();
+exec( $deferredCmd, $deferredOut, $deferredCode );
+eq( 'Loader::runDeferredSeed() child exited cleanly', $deferredCode, 0 );
+$deferredRes = json_decode( (string) end( $deferredOut ), true );
+eq(
+	'Loader::runDeferredSeed() rethrows SeedRefused, clears pending seed, rolls back collection 1, and records refusal in ready/<build>.json',
+	array(
+		$deferredRes['ok'] ?? null,
+		$deferredRes['class'] ?? null,
+		$deferredRes['errorCode'] ?? null,
+		$deferredRes['filePath'] ?? null,
+		$deferredRes['pending'] ?? null,
+		$deferredRes['receipt']['seed']['deferred'] ?? null,
+		$deferredRes['receipt']['seed']['refused']['code'] ?? null,
+		$deferredRes['receipt']['seed']['refused']['filePath'] ?? null,
+		$deferredRes['articles'] ?? null,
+		$deferredRes['authors'] ?? null,
+	),
+	array(
+		false,
+		\SpacePress\Sync\SeedRefused::class,
+		'sync_missing_reference',
+		'content/seedAuthors/bad-loader.json',
+		false,
+		null,
+		'sync_missing_reference',
+		'content/seedAuthors/bad-loader.json',
+		array(),
+		array(),
+	)
+);
+// Remove the synthetic deferred receipt before verifying the subsequent good build's ready marker assertion.
+@unlink( "$loaderStore/ready/$badBuildId.json" );
+
+// Non-refusal classification: transient/server errors (5xx, 429, sync_stale, 5xx JsError) pass through unwrapped.
+$refuseMethod = new ReflectionMethod( \SpacePress\Sync\Seed::class, 'refuse' );
+$e500         = new \SpacePress\HttpError( 500, 'internal_error', 'db down' );
+$e429         = new \SpacePress\HttpError( 429, 'rate_limited', 'slow down' );
+$eStale       = new \SpacePress\HttpError( 409, 'sync_stale', 'edited mid-seed' );
+$eJs502       = \SpacePress\JsError::host( 502, 'upstream_failed', 'bad gateway' );
+$e422         = new \SpacePress\HttpError( 422, 'invalid_input', 'bad url', '/fields/link' );
+eq(
+	'Seed::refuse() passes transient and 5xx errors through without wrapping as SeedRefused',
+	array(
+		$refuseMethod->invoke( null, $e500, 'posts', 'a.md' ) === $e500,
+		$refuseMethod->invoke( null, $e429, 'posts', 'a.md' ) === $e429,
+		$refuseMethod->invoke( null, $eStale, 'posts', 'a.md' ) === $eStale,
+		$refuseMethod->invoke( null, $eJs502, 'posts', 'a.md' ) === $eJs502,
+		$refuseMethod->invoke( null, $e422, 'posts', 'a.md' ) instanceof \SpacePress\Sync\SeedRefused,
+	),
+	array( true, true, true, true, true )
+);
+
+$goodInit = $runLoader( $goodBuildId );
+eq( 'a subsequent fixed build initializes cleanly through Loader::initialize()', $goodInit['ok'], true );
+eq( 'the fixed build writes ready/<build>.json and leaves the refused build unready', array( is_file( "$loaderStore/ready/$goodBuildId.json" ), is_file( "$loaderStore/ready/$badBuildId.json" ) ), array( true, false ) );
+eq(
+	'the fixed build commits both collections and links the resolved reference',
+	array(
+		count( $goodInit['articles'] ),
+		count( $goodInit['authors'] ),
+		$goodInit['authors'][0]['peer'] ?? null,
+		array_keys( $goodInit['remembered']['collections'] ?? array() ),
+	),
+	array( 1, 1, $goodInit['articles'][0]['id'] ?? -1, array( 'seedArticles', 'seedAuthors' ) )
+);
 foreach ( array( 'seedAuthors', 'seedArticles', 'aSeedItems', 'seedNodes' ) as $name ) {
 	unlink( $seedDir . '/' . $name . '.json' ); }
 unlink( $seedDir . '/.ignored.json' );
 unlink( $seedDir . '/README.txt' );
+
+// Component block attributes survive KSES (e.g. first-request anonymous seeding or saves without
+// `unfiltered_html`) without turning `&` into `&amp;`, while WordPress KSES still sanitizes HTML.
+$prevUser = get_current_user_id();
+wp_set_current_user( 0 );
+kses_init();
+try {
+	$ksesUid = \SpacePress\Sync\Uid::mint();
+	$ksesMd  = "<CardGroup cols={2}>\n<Card title=\"Two-Way Markdown & Git Sync\" href=\"/docs/integrations/markdown-sync?a=1&b=2\">\nKeep `content/**/*.md` & WordPress in step.\n</Card>\n</CardGroup>\n";
+	file_put_contents(
+		"$seedDir/notes.json",
+		json_encode(
+			array(
+				'collection' => 'notes',
+				'format'     => 'md',
+				'records'    => array(
+					array(
+						'uid'    => $ksesUid,
+						'fields' => array(
+							'title'  => 'Integrations & Ecosystem',
+							'status' => 'published',
+						),
+						'body'   => $ksesMd,
+					),
+				),
+			)
+		)
+	);
+	$ksesSeed = \SpacePress\Sync\Seed::run( $wp->plugin(), $seedDir );
+	eq( 'anonymous seed creates a note with component block attributes', $ksesSeed['notes']['created'] ?? null, 1 );
+	$ksesRow = $db->findFirst( 'notes', array( 'where' => array( 'uid' => $ksesUid ) ) );
+	$stored  = (string) ( $ksesRow['body'] ?? '' );
+	check( 'stored block attribute keeps raw ampersand (not &amp;)', str_contains( $stored, '"title":"Two-Way Markdown \u0026 Git Sync"' ) && ! str_contains( $stored, '\u0026amp;' ), $stored );
+	check( 'stored block href keeps raw query ampersand', str_contains( $stored, '"href":"/docs/integrations/markdown-sync?a=1\u0026b=2"' ), $stored );
+	$rendered = do_blocks( $stored );
+	check( 'rendered card title single-escapes ampersand', str_contains( $rendered, '<span class="sd-card-title">Two-Way Markdown &amp; Git Sync</span>' ) && ! str_contains( $rendered, '&amp;amp;' ), $rendered );
+	check( 'rendered card href single-escapes query ampersand', str_contains( $rendered, 'href="/docs/integrations/markdown-sync?a=1&amp;b=2"' ), $rendered );
+	$roundTrip = \SpacePress\Sync\Markdown::fromBlocks( $stored );
+	check( 'fromBlocks does not double-escape ampersand on round trip', str_contains( $roundTrip, 'title="Two-Way Markdown &amp; Git Sync"' ) && ! str_contains( $roundTrip, '&amp;amp;' ), $roundTrip );
+
+	// KSES still strips disallowed HTML inside declared component block props, component inner
+	// blocks, surrounding paragraphs, undeclared attributes, and non-component block attributes,
+	// while preserving plain-text `&` and staying aligned with core's `--->` normalization.
+	$unsafe   = "<!-- wp:notes/card {\"title\":\"\\u003cscript\\u003epwn()\\u003c/script\\u003eA \\u0026 B\",\"href\":\"/x?a=1\\u0026b=2\",\"undeclared\":\"\\u003cscript\\u003eevil()\\u003c/script\\u003eok\"} -->\n<!-- wp:paragraph -->\n<p>Safe <script>alert(1)</script><img src=\"x\" onerror=\"alert(2)\">text</p>\n<!-- /wp:paragraph -->\n<!-- /wp:notes/card -->\n\n<!-- wp:paragraph {\"className\":\"\\u003cscript\\u003ex\\u003c/script\\u003eok\"} -->\n<p>After</p>\n<!-- /wp:paragraph -->";
+	$filtered = wp_kses_post( $unsafe );
+	check( 'KSES preserves component block ampersands while still stripping disallowed markup in declared props', str_contains( $filtered, '"title":"pwn()A \u0026 B"' ) && str_contains( $filtered, '"href":"/x?a=1\u0026b=2"' ), $filtered );
+	check( 'KSES still strips script tags and event handlers inside component inner blocks', ! str_contains( $filtered, '<script' ) && ! str_contains( $filtered, 'onerror' ), $filtered );
+	check( 'KSES still filters undeclared component block attributes and non-component block attributes', str_contains( $filtered, '"undeclared":"evil()ok"' ) && str_contains( $filtered, '"className":"xok"' ) && ! str_contains( $filtered, '\u003cscript\u003e' ), $filtered );
+	$malformed         = "<!-- wp:notes/card {\"title\":\"First \\u0026 One\"} /--->\n<!-- wp:notes/card {\"title\":\"Second \\u0026 Two\"} /-->";
+	$malformedFiltered = wp_kses_post( $malformed );
+	check( 'KSES keeps capture aligned when core normalizes malformed ---> comment terminators', str_contains( $malformedFiltered, '"title":"First \u0026 One"' ) && str_contains( $malformedFiltered, '"title":"Second \u0026 Two"' ), $malformedFiltered );
+	$rawLt         = "<!-- wp:notes/card {\"title\":\"Pricing\",\"href\":\"/pricing\",\"note\":\"a < b\"} /-->\n<!-- wp:notes/card {\"title\":\"Docs \\u0026 API\",\"href\":\"/docs\"} /-->\n<!-- wp:notes/card {\"title\":\"Blog\",\"href\":\"/blog\"} /-->";
+	$rawLtFiltered = wp_kses_post( $rawLt );
+	check( 'KSES never shifts attributes onto later cards when an earlier card comment has raw <', str_contains( $rawLtFiltered, '<!-- wp:notes/card {"title":"Docs \u0026 API","href":"/docs"} /-->' ) && str_contains( $rawLtFiltered, '<!-- wp:notes/card {"title":"Blog","href":"/blog"} /-->' ), $rawLtFiltered );
+	$namedProto         = '<!-- wp:notes/card {"title":"\u003ca href=\"javascript\u0026colon;alert(1)\"\u003eClick \u0026 Go\u003c/a\u003e"} /-->';
+	$namedProtoFiltered = wp_kses_post( $namedProto );
+	check( 'KSES still strips javascript&colon; protocols while preserving plain ampersands', ! str_contains( strtolower( $namedProtoFiltered ), 'javascript' ) && str_contains( $namedProtoFiltered, 'Click \u0026 Go' ), $namedProtoFiltered );
+	$bareNumProto         = '<!-- wp:notes/card {"title":"\u003ca href=\"javascript\u0026#58alert(1)\"\u003eA\u003c/a\u003e \u003ca href=\"javascript\u0026#x3A/**/alert(1)\"\u003eB\u003c/a\u003e"} /-->';
+	$bareNumProtoFiltered = wp_kses_post( $bareNumProto );
+	check( 'KSES still strips semicolon-less numeric entity protocols (&#58, &#x3A)', ! str_contains( strtolower( $bareNumProtoFiltered ), 'javascript' ), $bareNumProtoFiltered );
+	$rdTitle         = '<!--  wp:notes/card {"title":"Sales, R\u0026D; Marketing \u0026 Ops"} /-->';
+	$rdTitleFiltered = wp_kses_post( $rdTitle );
+	check( 'KSES preserves plain-text R&D; and extra whitespace after comment opener', str_contains( $rdTitleFiltered, '"title":"Sales, R\u0026D; Marketing \u0026 Ops"' ), $rdTitleFiltered );
+	eq( 'KSES pre_kses hooks pass non-string input through without throwing', \SpacePress\Content\Blocks::restore_kses_attrs( \SpacePress\Content\Blocks::capture_kses_attrs( array( 'k' => 'a & b' ) ) ), array( 'k' => 'a & b' ) );
+	unlink( "$seedDir/notes.json" );
+} finally {
+	wp_set_current_user( $prevUser );
+	kses_init();
+}
+
 rmdir( $seedDir );
 finish( 'sync' );

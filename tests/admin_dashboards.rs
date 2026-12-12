@@ -1,3 +1,6 @@
+//! `adminWidget()`, `adminDashboard()`, and kind/global `ui` options compile cleanly into
+//! `schema.php` and refuse mistakes with helpful diagnostics.
+
 #![cfg(feature = "cli")]
 
 use std::path::Path;

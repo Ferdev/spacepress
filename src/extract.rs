@@ -114,20 +114,27 @@ pub struct Extracted {
     pub permalink_spans: IndexMap<String, Span>,
     /// `defineConfig({ meta })` as written, and its span, for `pipeline::build` to resolve its images.
     pub meta: Option<(crate::meta::Config, Span)>,
+    /// `ref()` fields, for their relations once every kind is extracted.
     refs: Vec<RefField>,
 }
 
+/// One `ref()` field: its kind (storage name), name, target, nullability, the reverse name it asks
+/// for, and where it was written.
 struct RefField {
     table: String,
     field: String,
     target: String,
     optional: bool,
     reverse: Option<String>,
+    /// `.many()`: a list through the field's join table.
     many: bool,
+    /// `terms()`: the list is core's term relationships, not a join table.
     terms: bool,
     span: Span,
 }
 
+/// What `defineConfig` takes. None of these registers a named thing: kinds, globals, file buckets,
+/// actions and jobs register by their exports (ruling 36).
 const CONFIG_KEYS: &[&str] = &[
     "name",
     "dir",
@@ -155,6 +162,7 @@ const CONFIG_KEYS: &[&str] = &[
     "license",
     "agentSkills",
 ];
+/// `extend("posts" | "pages", options)`: what may change about WordPress's own posts and pages.
 const POST_OPTIONS: &[&str] = &[
     "comments",
     "access",
@@ -197,6 +205,7 @@ const COLLECTION_OPTIONS: &[&str] = &[
     "agents",
     "hierarchical",
 ];
+/// Registries populated by the app's named exports.
 const REGISTRIES: &[&str] = &[
     "stores",
     "products",
@@ -216,6 +225,7 @@ const REGISTRIES: &[&str] = &[
     "widgets",
     "dashboards",
 ];
+/// Collection names that would shadow a built-in route (§4.8).
 const RESERVED_COLLECTIONS: &[&str] = &[
     "media", "files", "globals", "actions", "me", "_schema", "auth", "services", "search", "cache",
 ];
@@ -223,6 +233,7 @@ const RESERVED_COLLECTIONS: &[&str] = &[
 const MAX_POST_TYPE_TABLE: usize = 20 - "sp_".len();
 /// WordPress limits taxonomy names to 32 characters; SpacePress prefixes `sp_`.
 const MAX_TAXONOMY_TABLE: usize = 32 - "sp_".len();
+/// `taxonomy()` options (docs/decisions/2026-11-11-authoring-surface.md, rulings 25-34).
 const TAXONOMY_OPTIONS: &[&str] = &[
     "storageName",
     "label",
@@ -233,6 +244,7 @@ const TAXONOMY_OPTIONS: &[&str] = &[
     "sync",
     "agents",
 ];
+/// A term row's own fields (ruling 27), and the names no authored term field may take.
 const TERM_FIELDS: &[&str] = &[
     "id",
     "name",
@@ -249,9 +261,12 @@ const TERM_FIELDS: &[&str] = &[
 const MAX_UNIQUE_TEXT: f64 = 191.0;
 const MAX_NESTING: usize = 3;
 
+/// Where a column is declared; decides which builders and modifiers it may use.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
+    /// A collection column.
     Top,
+    /// Inside group/repeater/blocks; depth counts the top column as 1.
     Sub(usize),
     Global,
     Input,
@@ -273,6 +288,124 @@ impl Place {
             Place::Input => "on an action input",
         }
     }
+}
+
+/// Validates declared unique `.index(fields, { unique: true })` calls against MySQL's indexability
+/// rules so a unique constraint is never silently omitted during migration planning.
+fn validate_unique_indexes(coll: &Collection, indexes: &[(Vec<String>, bool, Span)]) -> Result<()> {
+    let mut non_unique_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for (fields, unique, span) in indexes {
+        let physical_name = format!(
+            "idx_{}",
+            fields
+                .iter()
+                .map(|f| { coll.columns.get(f).map_or(f.as_str(), |col| col.physical_name()) })
+                .collect::<Vec<_>>()
+                .join("_")
+        );
+        if !*unique {
+            non_unique_names.insert(physical_name);
+            continue;
+        }
+        if non_unique_names.contains(&physical_name) {
+            return Err(Diag::new(
+                *span,
+                format!(
+                    "unique `.index()` conflicts with an earlier non-unique `.index()` on the same columns (`{physical_name}`)"
+                ),
+            )
+            .help("remove the non-unique `.index()` call; a unique index already indexes those columns"));
+        }
+        if coll.taxonomy.is_some() {
+            return Err(Diag::new(*span, "unique `.index()` on a taxonomy isn't supported")
+                .help("remove `{ unique: true }` or declare a `table()` for custom unique keys"));
+        }
+        if coll.commerce.is_some() {
+            return Err(Diag::new(*span, "unique `.index()` on a commerce kind isn't supported")
+                .help("remove `{ unique: true }` or declare a `table()` for custom unique keys"));
+        }
+        if coll.auth {
+            return Err(Diag::new(*span, "unique `.index()` on `users` isn't supported")
+                .help("remove `{ unique: true }` or store the unique key in a `table()`"));
+        }
+        let shadow_backed =
+            coll.editor && !coll.runtime_added && coll.taxonomy.is_none() && coll.commerce.is_none() && !coll.auth;
+        for field in fields {
+            let Some(col) = coll.columns.get(field) else {
+                continue;
+            };
+            if shadow_backed {
+                let phys = col.physical_name();
+                if coll.is_core_column(field)
+                    || col.derived
+                    || col.runtime_added
+                    || phys.eq_ignore_ascii_case("post_id")
+                    || phys.eq_ignore_ascii_case("_live")
+                {
+                    return Err(Diag::new(
+                        *span,
+                        format!(
+                            "unique `.index()` on a post-backed collection cannot include `{field}` (stored outside its shadow meta table)"
+                        ),
+                    )
+                    .help("use a `table()` for compound unique indexes over core fields, or index only custom meta fields"));
+                }
+            }
+            if col.derived {
+                return Err(Diag::new(
+                    *span,
+                    format!("unique index column `{field}` is a derived field and cannot be indexed"),
+                )
+                .help("index stored columns instead"));
+            }
+            match col.ty {
+                ColType::Integer
+                | ColType::Media
+                | ColType::File
+                | ColType::Real
+                | ColType::Boolean
+                | ColType::Timestamp
+                | ColType::Date
+                | ColType::Slug => {}
+                ColType::Text | ColType::Email | ColType::Url => {
+                    let bounded = col.unique
+                        || (col.ty == ColType::Text && col.enum_values.is_some())
+                        || col.rules.max.is_some_and(|m| m <= MAX_UNIQUE_TEXT);
+                    if !bounded {
+                        return match col.rules.max {
+                            Some(max) => Err(Diag::new(
+                                *span,
+                                format!(
+                                    "unique index text columns are limited to 191 characters on MySQL (`{field}` has `.max({max})`)"
+                                ),
+                            )
+                            .help(format!("change `{field}` to `.max(191)` (or a smaller limit)"))),
+                            None => Err(Diag::new(
+                                *span,
+                                format!(
+                                    "unique index text columns are limited to 191 characters on MySQL (`{field}`); add `.max(191)`"
+                                ),
+                            )
+                            .help(format!("add `.max(191)` (or a smaller limit) to `{field}`"))),
+                        };
+                    }
+                }
+                other => {
+                    return Err(Diag::new(
+                        *span,
+                        format!(
+                            "unique index column `{field}` has type `{}`, which MySQL cannot index",
+                            other.builder_name()
+                        ),
+                    )
+                    .help(
+                        "use an indexable column type (such as `f.text().max(191)`, `f.integer()`, `f.date()`, or `f.timestamp()`)",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn extract(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, default_name: &str) -> Result<Extracted> {
@@ -407,6 +540,7 @@ pub fn extract(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, defaul
             Some(config.resolve())
         }
     };
+    // Its images are read beside the config once the program's files are at hand (`pipeline::build`).
     out.meta = match cfg_map.get("meta") {
         None | Some(Value::Undef) => None,
         Some(value) => {
@@ -471,6 +605,7 @@ pub fn extract(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, defaul
             .map_err(|e| Diag::new(span, format!("plugins: {e}")))?;
         out.plugins = Some(plugins);
     }
+    // After `plugins`: a sealed site runs the plugins it declares, by their directory slug.
     if bool_option(&cfg_map, "sealed", false, span_of(ev, config, "sealed", config_span))? {
         let mut declared: Vec<String> = out
             .plugins
@@ -498,6 +633,8 @@ pub fn extract(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, defaul
         }
     }
 
+    // Bind every identity before evaluating columns or reference closures. The shared schema
+    // remains the runtime/migration model, so relations do not depend on storage kind.
     for kind in [
         StorageKind::Collection,
         StorageKind::Table,
@@ -594,6 +731,7 @@ pub fn extract(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, defaul
                     "use a name of at most {MAX_TAXONOMY_TABLE} characters, or give it a shorter `storageName`"
                 )));
             }
+            // WordPress's native posts and pages have fixed export names.
             if c.post == Some(PostKind::Native) && key != "posts" {
                 return Err(Diag::new(c.span, format!("WordPress's posts are exported as `posts`, not `{key}`"))
                     .help("write `export const posts = extend(\"posts\", { ... })`; for a custom collection, use `collection(...)`"));
@@ -725,10 +863,13 @@ pub fn extract(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, defaul
                 }
                 url_shapes.push((format!("`{}`", kind.key), shape, c.span));
             }
+            validate_unique_indexes(kind, &c.indexes.borrow())?;
             continue;
         }
         if c.kind == StorageKind::Taxonomy {
             taxonomy_kind(&c, ev, &mut out, &mut url_shapes)?;
+            let coll = &out.schema.collections[c.table()];
+            validate_unique_indexes(coll, &c.indexes.borrow())?;
             continue;
         }
         let owner = Owner::Collection(c.table().to_string());
@@ -792,6 +933,7 @@ pub fn extract(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, defaul
             }
             columns.insert(name.clone(), col);
         }
+        // A taxonomy's `on` adds a terms field named after it, unless the kind declares `terms()` for it.
         for (field, taxonomy, span) in attached.get(c.table()).into_iter().flatten() {
             let join = term_join(taxonomy);
             if columns
@@ -859,6 +1001,8 @@ pub fn extract(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, defaul
         coll.agents = opts.agents;
         let key = coll.key.clone();
         if let Some((pattern, shape, span)) = opts.url {
+            // A kind at the site root (`/:path`) takes only the URLs no other pattern matches, so it
+            // overlaps no other kind; two of them would.
             let root = |s: &[crate::kind_url::Segment]| matches!(s, [crate::kind_url::Segment::Path]);
             if let Some((other, ..)) = url_shapes
                 .iter()
@@ -874,6 +1018,7 @@ pub fn extract(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, defaul
         }
         coll.localized = coll.columns.values().any(has_localized);
         if coll.hierarchical {
+            // A row's parent is another row of the same kind (or none); its order sorts siblings.
             let mut parent = Column::new("parent", ColType::Integer);
             parent.references = Some(crate::schema::Reference {
                 collection: coll.table.clone(),
@@ -925,6 +1070,7 @@ pub fn extract(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, defaul
             coll.columns.insert("status".into(), status);
             coll.columns.insert("publishedAt".into(), published_at);
         }
+        // Automatic system fields on every collection() and table() (except adopted existingTable bindings).
         if !coll.auth && coll.existing_table.is_none() {
             if !coll.columns.contains_key("author") {
                 let mut author = Column::new("author", ColType::Integer);
@@ -974,6 +1120,12 @@ pub fn extract(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, defaul
                 coll.columns.insert("_live".into(), live);
             }
         }
+        // Validate declared unique indexes against MySQL indexability rules so a unique constraint
+        // is never silently omitted during migration planning.
+        validate_unique_indexes(coll, &c.indexes.borrow())?;
+        // Validate resolved physical column names (ASCII case-insensitively) after system fields
+        // are added so user `.column(...)` overrides and case-differing fields (`meta`/`META`)
+        // cannot silently overwrite system columns or emit duplicate SQL columns.
         let mut seen_phys: std::collections::HashMap<String, (String, bool)> = std::collections::HashMap::new();
         for (col_name, col) in &coll.columns {
             let phys = col.physical_name();
@@ -997,6 +1149,8 @@ pub fn extract(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, defaul
             seen_phys.insert(lower, (col_name.clone(), col.system));
         }
     }
+    // Validate resolved SQL physical table names: forbid reserved system table namespaces (`sp__*`)
+    // and case-insensitive collisions across collections.
     let mut seen_tables: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for coll in out.schema.collections.values() {
         if coll.editor || coll.taxonomy.is_some() || coll.auth || coll.existing_table.is_some() {
@@ -1026,6 +1180,7 @@ pub fn extract(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, defaul
         seen_tables.insert(lower_storage, coll.key.clone());
     }
     crate::commerce::relations(&mut out.schema);
+    // Each taxonomy registers for the union of its `on` and every kind with a `terms()` field for it.
     let attachments: Vec<(String, String)> = out
         .schema
         .collections
@@ -1054,6 +1209,7 @@ pub fn extract(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, defaul
     phase2_collections(ev, &mut out)?;
     postmeta_hints(&mut out);
 
+    // Each `ref()` field and its reverse list.
     ref_relations(&mut out)?;
     if cfg_map.contains_key("relations") {
         let span = span_of(ev, config, "relations", config_span);
@@ -1062,6 +1218,7 @@ pub fn extract(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, defaul
             ));
     }
 
+    // Globals
     if let Some(globals_val) = cfg_map.get("globals") {
         let gspan = span_of(ev, config, "globals", config_span);
         let Value::Object(globals) = globals_val else {
@@ -1079,6 +1236,7 @@ pub fn extract(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, defaul
         }
     }
 
+    // `.on({ ... })` on each registered kind, in call order (spec §2.8, ruling 18).
     for c in out.collections.clone() {
         let calls = c.hooks.borrow().clone();
         for (handlers, span) in calls {
@@ -1147,6 +1305,7 @@ pub fn screens(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, out: &
     Ok(())
 }
 
+/// `hooks.<collectionKey>.<hook>`, from the app or from a plugin (`plugin`: index and name).
 fn hooks(
     hooks_val: &Value,
     hspan: Span,
@@ -1188,6 +1347,8 @@ fn hooks(
     Ok(())
 }
 
+/// One kind's hooks, from `hooks.<kind>` or a `.on({ ... })` call: each handler becomes a hook root,
+/// and several for one event run in registration order (plugins first, then the app).
 fn kind_hooks(
     table: &str,
     per: &Value,
@@ -1230,6 +1391,7 @@ fn kind_hooks(
             }
             if kind == HookKind::BeforeCreate {
                 let coll = out.schema.collections.get_mut(&table).expect("collection");
+                // Plugin hooks run before the app's; any of them may fill a required column.
                 for k in assigned_keys(f) {
                     if !coll.before_create_fills.contains(&k)
                         && coll
@@ -1255,6 +1417,7 @@ fn kind_hooks(
     Ok(())
 }
 
+/// `actions.<name>`; a plugin's are registered as `<plugin>_<name>`.
 fn actions(
     actions_val: &Value,
     aspan: Span,
@@ -1382,6 +1545,8 @@ fn actions(
     Ok(())
 }
 
+/// `query(options, handler)` / `mutation(options, handler)`. The input is the handler's first
+/// parameter type, which the compiler reads before anything uses it (`Compiler::infer_inputs`).
 fn typed_action(
     name: &str,
     a: &Rc<ActionVal>,
@@ -1456,6 +1621,8 @@ fn typed_action(
         )?,
     };
     let rate_limit = match cfg.get("rateLimit") {
+        // A mutation anyone may call is limited unless it says otherwise (a signed one is not
+        // called by visitors).
         None | Some(Value::Undef) if !query && anyone && signature.is_none() => Some(DEFAULT_RATE_LIMIT),
         None | Some(Value::Undef) | Some(Value::Bool(false)) => None,
         Some(Value::Str(spec)) => Some(rate_limit(spec, at("rateLimit"))?),
@@ -1502,6 +1669,7 @@ fn typed_action(
 /// What a mutation open to `"anyone"` is limited to when it names no `rateLimit`.
 pub const DEFAULT_RATE_LIMIT: RateLimit = RateLimit { count: 30, window: 60 };
 
+/// `"10/min"`: a count per second, minute, hour or day.
 fn rate_limit(spec: &str, span: Span) -> Result<RateLimit> {
     let bad = || {
         Diag::new(span, format!("rateLimit \"{spec}\" isn't a count per period"))
@@ -1605,10 +1773,14 @@ fn cron_schedule(spec: &str, span: Span) -> Result<String> {
     Ok(fields.join(" "))
 }
 
+/// The registered name of a plugin's action, job or route.
 fn registered(plugin: Option<(usize, &str)>, name: &str) -> String {
     plugin.map_or_else(|| name.to_string(), |(_, p)| format!("{p}_{name}"))
 }
 
+/// `defineConfig({ use: [plugin(), ...] })`: each `definePlugin` value, its package, and everything
+/// it registers. Every root extracted for a plugin (access rules and input defaults included)
+/// belongs to it.
 fn uses(v: &Value, span: Span, ev: &mut Evaluator<'_>, out: &mut Extracted) -> Result<()> {
     let Value::Array(items) = v else {
         return Err(Diag::new(span, "`use` must be a list of plugins").help("write use: [seo(), forms()]"));
@@ -1729,6 +1901,7 @@ fn uses(v: &Value, span: Span, ev: &mut Evaluator<'_>, out: &mut Extracted) -> R
     crate::plugins::isolate(ev.program(), &mut out.uses)
 }
 
+/// Package pins cannot inherit JavaScript's last-property-wins behavior.
 fn plugin_declarations(
     value: &Value,
     ev: &Evaluator<'_>,
@@ -1831,12 +2004,16 @@ struct CollOpts {
     sync: Option<Json>,
     auth: bool,
     agents: bool,
+    /// The pattern, its segments (`kind_url::check`) and where it was written.
     url: Option<(String, Vec<crate::kind_url::Segment>, Span)>,
     hierarchical: bool,
 }
 
+/// The terms fields `on` gives each kind: kind storage name → (field name, taxonomy storage name,
+/// where `on` lists it).
 type Attached = IndexMap<String, Vec<(String, String, Span)>>;
 
+/// Each taxonomy's `on` (ruling 26). The field is named after the taxonomy's export.
 fn taxonomy_on(ev: &Evaluator<'_>, out: &Extracted) -> Result<Attached> {
     let mut attached: Attached = IndexMap::new();
     for t in out.collections.iter().filter(|c| c.kind == StorageKind::Taxonomy) {
@@ -1895,6 +2072,7 @@ fn taxonomy_on(ev: &Evaluator<'_>, out: &Extracted) -> Result<Attached> {
     Ok(attached)
 }
 
+/// The terms field `on` adds to a kind (ruling 26): the item's term ids, `[]` when none.
 fn terms_column(field: &str, taxonomy: &str) -> Column {
     let mut col = Column::new(field, ColType::RefList);
     col.not_null = true;
@@ -1909,6 +2087,8 @@ fn terms_column(field: &str, taxonomy: &str) -> Column {
     col
 }
 
+/// A `taxonomy()` kind (rulings 25-34): its options, the term row's own fields and the authored
+/// term meta fields.
 fn taxonomy_kind(
     c: &Rc<CollectionVal>,
     ev: &mut Evaluator<'_>,
@@ -2002,6 +2182,7 @@ fn taxonomy_kind(
         }
     };
 
+    // The term row's own fields (ruling 27).
     let owner = Owner::Collection(table.clone());
     let mut columns: IndexMap<String, Column> = IndexMap::new();
     let id = column("id", &c.columns["id"], &owner, &[], Place::Top, ev, out)?;
@@ -2009,6 +2190,8 @@ fn taxonomy_kind(
     let mut name = Column::new("name", ColType::Text);
     name.not_null = true;
     columns.insert("name".into(), name);
+    // Always set: core derives it from the name when a create leaves it out, unique within the
+    // taxonomy, as a collection's slug derives from its `source`.
     let mut slug = Column::new("slug", ColType::Slug);
     slug.not_null = true;
     slug.source = Some("name".into());
@@ -2083,6 +2266,7 @@ fn taxonomy_kind(
         columns.insert(field.clone(), col);
     }
 
+    // url (ruling 30): `:slug`, `:id` and, hierarchical, `:path`; one rewrite rule per pattern.
     let url = match o.get("url") {
         None | Some(Value::Undef) => None,
         Some(Value::Str(pattern)) => {
@@ -2106,6 +2290,8 @@ fn taxonomy_kind(
             };
             let shape =
                 crate::kind_url::check(pattern, &kind).map_err(|e| Diag::new(span("url"), e.message).help(e.help))?;
+            // A kind at the site root (`/:path`) takes only the URLs no other pattern matches, so a
+            // taxonomy's URL never overlaps it.
             let root = |s: &[crate::kind_url::Segment]| matches!(s, [crate::kind_url::Segment::Path]);
             if let Some((other, ..)) = url_shapes
                 .iter()
@@ -2131,6 +2317,7 @@ fn taxonomy_kind(
         }
     };
 
+    // access (ruling 29): the spec's defaults, the same keys as every kind.
     const TAXONOMY_ACCESS_OPS: [&str; 4] = ["read", "create", "update", "delete"];
     let mut access: IndexMap<String, Access> = TAXONOMY_ACCESS_OPS
         .iter()
@@ -2238,6 +2425,7 @@ fn collection_options(
             )),
         }
     };
+    // `extend("posts" | "pages")`: built-in fields and native WordPress storage.
     if let Some(post) = c.post {
         let call = post_call(post);
         let allowed = POST_OPTIONS;
@@ -2392,6 +2580,7 @@ fn collection_options(
         }
     }
     let retention = extract_retention(o.get("retention"), ev, span("retention"))?;
+    // Staged versions are WordPress revisions of a post: on for collections unless turned off.
     let staged = match flag("staged")? {
         Some(true) if !editor => {
             return Err(
@@ -2407,6 +2596,9 @@ fn collection_options(
         Some(on) => on,
         None => editor && revisions,
     };
+    // spec.md §2.3: `comments: true | { guests?, moderation?, threaded?, closeAfterDays?, types? }`;
+    // comments are off on every kind that doesn't turn them on.
+    // Posts take comments unless `comments: false` (WordPress's own posts do).
     let comment_policy = match o.get("comments") {
         None | Some(Value::Undef) if c.post == Some(PostKind::Native) => Some(crate::schema::CommentPolicy::default()),
         given => comment_policy(given, ev, span("comments"), editor)?,
@@ -2441,6 +2633,7 @@ fn collection_options(
     }
     let agents = flag("agents")?.unwrap_or(true);
 
+    // title
     let explicit_title = name_opt("title")?;
     let title = match &explicit_title {
         Some(t) => Some(t.clone()),
@@ -2476,6 +2669,7 @@ fn collection_options(
         );
     }
 
+    // content
     let explicit_content = name_opt("content")?;
     let content = match &explicit_content {
         Some(t) => Some(t.clone()),
@@ -2501,6 +2695,7 @@ fn collection_options(
         }
     }
 
+    // slug
     let slugs: Vec<&Column> = columns.values().filter(|c| c.ty == ColType::Slug).collect();
     if slugs.len() > 1 {
         return Err(Diag::new(
@@ -2529,6 +2724,7 @@ fn collection_options(
         }
     }
 
+    // drafts system columns
     if drafts {
         for reserved in ["status", "publishedAt"] {
             if let Some(b) = c.columns.get(reserved) {
@@ -2541,6 +2737,8 @@ fn collection_options(
         }
     }
 
+    // hierarchical (spec §2.6): a collection whose items nest, like WordPress Pages. The compiler
+    // adds `parent` and `order`; they are the post's own `post_parent` and `menu_order`.
     let hierarchical = c.post == Some(PostKind::NativePage) || flag("hierarchical")?.unwrap_or(false);
     if hierarchical {
         if !editor {
@@ -2559,6 +2757,8 @@ fn collection_options(
             }
         }
     }
+    // A folder tree of files: each folder is the item its `index` file holds, the parent of the
+    // files beside it. Only a hierarchical kind has parents, and only a slug names a folder.
     if sync.as_ref().is_some_and(|s| s["nested"] == true) {
         if !hierarchical {
             return Err(Diag::new(span("sync"), "a `**` sync pattern needs a hierarchical kind")
@@ -2570,6 +2770,7 @@ fn collection_options(
         }
     }
 
+    // URLs are owned by sp/app/ routes or defineConfig({ permalinks }).
     let url = None;
 
     // access. WordPress's own posts and pages default to what core already allows (authors write,
@@ -2614,6 +2815,7 @@ fn collection_options(
         }
     }
 
+    // api
     if let Some(v) = o.get("api").filter(|v| !matches!(v, Value::Undef)) {
         let Value::Object(flags) = v else {
             return Err(Diag::new(
@@ -2664,6 +2866,7 @@ fn collection_options(
     })
 }
 
+/// Parses a retention duration string: `"forever"` -> `None`, or `"<n><s|m|h|d|w|y>"` -> `Some(seconds)`.
 fn parse_retention_duration(spec: &str, span: Span) -> Result<Option<u64>> {
     if spec == "forever" {
         return Ok(None);
@@ -2689,6 +2892,7 @@ fn parse_retention_duration(spec: &str, span: Span) -> Result<Option<u64>> {
     Ok(Some(seconds))
 }
 
+/// Parses `retention: "forever" | { deleted?: ..., revisions?: ... }`.
 fn extract_retention(v: Option<&Value>, ev: &Evaluator<'_>, span: Span) -> Result<Option<Retention>> {
     let Some(v) = v.filter(|v| !matches!(v, Value::Undef)) else {
         return Ok(None);
@@ -2811,6 +3015,7 @@ fn describe_col(c: &Column) -> String {
     s
 }
 
+/// One rule (§1.6): boolean, "anyone", "authenticated", a role, or a function.
 fn access_rule(v: &Value, span: Span, owner: &Owner, op: &str, fn_name: String, out: &mut Extracted) -> Result<Access> {
     Ok(match v {
         Value::Bool(b) => Access::Allow(*b),
@@ -3051,6 +3256,7 @@ fn extract_global_ui(v: Option<&Value>, span: Span, ev: &Evaluator<'_>) -> Resul
     Ok((!map.is_empty()).then_some(Json::Object(map)))
 }
 
+/// §3.5.1: a hint per post-backed column that only postmeta can filter.
 fn postmeta_hints(out: &mut Extracted) {
     let mut hints = Vec::new();
     for c in out.schema.collections.values() {
@@ -3242,6 +3448,7 @@ fn column(
             .help("keep the file id on a collection row, or use media() for a public asset"));
     }
     let outer = place != Place::Top;
+    // Builders and modifiers that only make sense on a top-level collection column.
     let forbidden: Option<(&str, Span)> = if !outer {
         None
     } else if b.primary_key {
@@ -3324,6 +3531,8 @@ fn column(
     };
     let many_ref = b.ty == ColType::RefList;
     if many_ref {
+        // A many-ref is a set of links in SpacePress's join table, not a value: nothing to make unique,
+        // default, translate or regenerate (docs/decisions/2026-11-11-authoring-surface.md, ruling 3).
         let bad = [
             ("unique", b.unique),
             ("default", b.default.is_some()),
@@ -3339,6 +3548,7 @@ fn column(
         }
     }
     let default = if b.terms {
+        // An item with no terms holds `[]`.
         Some(DefaultKind::Value(Json::Array(Vec::new())))
     } else {
         default
@@ -3390,6 +3600,8 @@ fn column(
                 )
                 .help("\"cascade\" (the default) removes the link when a linked row is deleted; \"restrict\" refuses the delete while links exist"));
             }
+            // A `ref()` defaults to `restrict` when required and `setNull` when optional (spec §2.5);
+            // a many-ref's links go with either side.
             let on_delete = on_delete.or(Some(if many_ref {
                 RefAction::Cascade
             } else if b.optional {
@@ -3547,6 +3759,7 @@ fn column(
     })
 }
 
+/// `posts__validate__seo__metaTitle`, `global__settings__default__x`, `action__a__default__x`.
 fn fn_name(owner: &Owner, what: &str, path: &[String]) -> String {
     let base = match owner {
         Owner::Collection(t) => t.clone(),
@@ -3558,12 +3771,18 @@ fn fn_name(owner: &Owner, what: &str, path: &[String]) -> String {
     format!("{base}__{what}__{}", path.join("__"))
 }
 
+/// Validates a constant default against its column and returns it as JSON.
+/// True when a JSON object nested in `v` can't survive PHP: `json_decode(.., true)` turns an object
+/// into an array, and one whose keys are exactly `"0".."n-1"` (in any order; the store sorts integer
+/// A timestamp/date sub-field inside a group/repeater/blocks default that the runtime codec would
+/// reject when the default is applied. Returns the sub-field's name.
 fn bad_date_leaf(b: &ColBuilder, v: &Json) -> Option<String> {
     let fields = |fields: &IndexMap<String, Rc<ColBuilder>>, item: &Json| {
         fields.iter().find_map(|(name, f)| {
             let x = item.get(name)?;
             match (f.ty, x) {
                 (ColType::Timestamp, Json::String(s)) if is_iso_timestamp(s) => None,
+                // Epoch ms whose ISO form keeps a four-digit year (0000-01-01 .. 9999-12-31), as the runtime.
                 (ColType::Timestamp, Json::Number(n))
                     if n.as_f64().is_some_and(|n| {
                         n.fract() == 0.0 && (-62_167_219_200_000.0..=253_402_300_799_999.0).contains(&n)
@@ -3690,6 +3909,7 @@ fn check_value(name: &str, b: &ColBuilder, v: &Value) -> Result<Json> {
     })
 }
 
+/// `YYYY-MM-DD` naming a real calendar day (the runtime's date codec).
 fn is_date(s: &str) -> bool {
     let b = s.as_bytes();
     if !s.is_ascii() || b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
@@ -3709,6 +3929,8 @@ fn is_date(s: &str) -> bool {
     (1..=days).contains(&d)
 }
 
+/// The runtime's timestamp codec for strings: a date, or a date-time with `Z`/`±HH:MM`,
+/// every component in range (`YYYY-MM-DD[THH:mm[:ss[.fff]](Z|±HH:MM)]`).
 fn is_iso_timestamp(s: &str) -> bool {
     if !s.is_ascii() || s.len() < 10 {
         return false;
@@ -3733,6 +3955,7 @@ fn is_iso_timestamp(s: &str) -> bool {
     let (hms, frac) = clock.split_once('.').map_or((clock, None), |(a, b)| (a, Some(b)));
     let parts: Vec<&str> = hms.split(':').collect();
     let limits = [23, 59, 59];
+    // Like the runtime codec: the UTC-normalized value must keep a four-digit year.
     let shifts_out = zone_ok
         && match zone.as_bytes().first() {
             Some(b'+') => date.starts_with("0000-01-01") && clock < &zone[1..],
@@ -3749,6 +3972,7 @@ fn is_iso_timestamp(s: &str) -> bool {
             .all(|(p, max)| p.len() == 2 && digits(p).is_some_and(|n| n <= max))
 }
 
+/// The earliest local time on 9999-12-31 that a negative offset `HH:MM` pushes into year 10000.
 fn rev_offset(offset: &str) -> String {
     let (h, m) = (digits(&offset[0..2]).unwrap_or(0), digits(&offset[3..5]).unwrap_or(0));
     let minutes = 24 * 60 - (h * 60 + m);
@@ -3762,6 +3986,10 @@ fn digits(s: &str) -> Option<u32> {
     s.parse().ok()
 }
 
+/// Each `ref()` field is a one relation under its own name, and gives its target a many relation
+/// named after the referencing kind (or `.reverse("name")`) (docs/decisions/2026-11-11-authoring-surface.md,
+/// rulings 1 and 2). Two refs from one kind to the same target give no unnamed reverse: neither would
+/// say which field it follows.
 fn ref_relations(out: &mut Extracted) -> Result<()> {
     let refs = std::mem::take(&mut out.refs);
     let mut joins: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -3784,6 +4012,7 @@ fn ref_relations(out: &mut Extracted) -> Result<()> {
         coll.relations.insert(
             r.field.clone(),
             if r.many {
+                // `posts.tags` → the tags linked from this post, in position order.
                 Relation {
                     name: r.field.clone(),
                     kind: RelKind::Many,
@@ -3851,6 +4080,7 @@ fn ref_relations(out: &mut Extracted) -> Result<()> {
     Ok(())
 }
 
+/// Where a list field's links live: its join table, or its taxonomy's term relationships.
 fn link_key(r: &RefField) -> String {
     if r.terms {
         term_join(&r.target)
@@ -3940,6 +4170,8 @@ fn scan_stmts(stmts: &[Stmt], param: &str, via_ctx: bool, out: &mut Vec<String>)
     }
 }
 
+/// `data.slug = slugify(data.name)` fills `slug`; `data.name = data.name.trim()`
+/// only rewrites `name`, which the writer must still provide.
 fn scan_expr(e: &crate::ir::Expr, param: &str, via_ctx: bool, out: &mut Vec<String>) {
     if let ExprKind::Sequence(items) = &e.kind {
         for item in items {
@@ -4002,6 +4234,9 @@ fn reads_key(e: &crate::ir::Expr, param: &str, key: &str) -> bool {
     }
 }
 
+// Phase-2 config is normalized once here. Feature modules consume this metadata;
+// they do not reinterpret builders or apply policy during schema loading.
+/// A kind's `comments` option (spec §2.3): `true` is the defaults, an object overrides them.
 fn comment_policy(
     v: Option<&Value>,
     ev: &Evaluator<'_>,
@@ -4251,6 +4486,7 @@ fn phase2_config(cfg: &IndexMap<String, Value>, ev: &Evaluator<'_>, span: Span, 
         out.schema.uploads = Some(config.into());
     }
     if let Some(v) = cfg.get("locales").filter(|v| !matches!(v, Value::Undef)) {
+        // Locales are turned off until they come back; SPACEPRESS_LOCALES=1 keeps them for the test suite.
         if std::env::var("SPACEPRESS_LOCALES").as_deref() != Ok("1") {
             return Err(Diag::new(span, "locales are turned off for now").help("remove locales from defineConfig"));
         }
@@ -4400,6 +4636,8 @@ pub(crate) fn sync_config(pattern: &str, span: Span) -> Result<Json> {
         let d = dir.split('/').filter(|p| *p != ".").collect::<Vec<_>>().join("/");
         if d.is_empty() { ".".to_string() } else { d }
     };
+    // `skills/*/SKILL.md`: one record per folder, named by the folder; the other files in the folder
+    // travel with it as its `files` manifest.
     if let Some((dir, entry)) = pattern.split_once("/*/") {
         if !inside(dir) || entry.contains(['/', '*', '\\']) || !entry.ends_with(".md") || entry.starts_with('.') {
             return Err(Diag::new(span, "a bundle sync is <dir>/*/<FILE>.md")
@@ -4407,6 +4645,7 @@ pub(crate) fn sync_config(pattern: &str, span: Span) -> Result<Json> {
         }
         return Ok(serde_json::json!({"dir": normalized(dir), "format": "md", "bundle": entry}));
     }
+    // `AGENTS.md`, `docs/DESIGN.md`: exactly one record, kept in that file.
     if !pattern.contains('*') && (pattern.ends_with(".md") || pattern.ends_with(".json")) {
         let (dir, file) = pattern.rsplit_once('/').unwrap_or((".", pattern));
         if !inside(dir) || file.starts_with('.') || file.contains('\\') {
@@ -4415,6 +4654,8 @@ pub(crate) fn sync_config(pattern: &str, span: Span) -> Result<Json> {
         let format = if file.ends_with(".md") { "md" } else { "json" };
         return Ok(serde_json::json!({"dir": normalized(dir), "format": format, "file": file}));
     }
+    // `content/docs/**/*.md`: every file in the folder and the folders below it; a hierarchical kind
+    // takes each folder as the parent of the files in it.
     let (pattern, nested) = match pattern.rsplit_once("/**/") {
         Some((dir, file)) => (format!("{dir}/{file}"), true),
         None => (pattern.to_string(), false),
@@ -4552,6 +4793,10 @@ fn system_column(name: &str, ty: ColType) -> Column {
     c
 }
 
+/// Whether two syncs, each a resolved directory, a shape and a file format, can both claim one file.
+/// Root files (`AGENTS.md`, `DESIGN.md`) may share a folder with each other, never with a kind that
+/// reads every file of that format there. A bundle owns everything below each record folder, and a
+/// folder tree every file of its format in the folders below it.
 fn sync_overlap(
     (a_dir, a, a_format): (&std::path::Path, &crate::sync::files::Shape, &str),
     (b_dir, b, b_format): (&std::path::Path, &crate::sync::files::Shape, &str),
@@ -4739,6 +4984,7 @@ fn phase2_collections(ev: &Evaluator<'_>, out: &mut Extracted) -> Result<()> {
                 if out.schema.collections[&col.references.as_ref().unwrap().collection].uid {
                     continue;
                 }
+                // Declared with `terms()`, or added by the taxonomy's `on`.
                 let span = builder.columns.get(&col.name).map_or(builder.span, |b| b.span);
                 return Err(Diag::new(
                     span,
@@ -4778,6 +5024,7 @@ fn phase2_jobs(cfg: &IndexMap<String, Value>, ev: &mut Evaluator<'_>, span: Span
     }
 }
 
+/// Exported `wp.action(...)` and `wp.filter(...)` hooks.
 fn extract_wp_hooks(v: &Value, span: Span, ev: &Evaluator<'_>, out: &mut Extracted) -> Result<()> {
     let entries = object(v, span, "wpHooks")?;
     for (name, value) in entries {
@@ -4802,6 +5049,7 @@ fn extract_wp_hooks(v: &Value, span: Span, ev: &Evaluator<'_>, out: &mut Extract
                 "`wp.action()`/`wp.filter()` needs a handler function",
             ));
         };
+        // Handler receives `(ctx, ...wpArgs)`: number of WordPress arguments is params.len().saturating_sub(1).
         let wp_args = handler.func.params.len().saturating_sub(1).max(usize::from(h.filter));
         let index = out.schema.wp_hooks.len();
         out.schema.wp_hooks.push(WpHook {
@@ -4821,6 +5069,8 @@ fn extract_wp_hooks(v: &Value, span: Span, ev: &Evaluator<'_>, out: &mut Extract
     Ok(())
 }
 
+/// `defineConfig({ permalinks: { posts: "/blog/[slug]", docs: "/docs/[...path]" } })`:
+/// optional canonical URLs for headless sites (without `sp/app/` routes).
 fn extract_permalinks(v: &Value, span: Span, ev: &Evaluator<'_>, out: &mut Extracted) -> Result<()> {
     let entries = object(v, span, "permalinks")?;
     for (kind, value) in entries {
@@ -4862,6 +5112,7 @@ pub fn normalize_permalink(raw: &str) -> String {
         .join("/")
 }
 
+/// Each registered job; a plugin's are registered as `<plugin>_<name>`.
 fn jobs(
     v: &Value,
     ev: &mut Evaluator<'_>,
@@ -4937,6 +5188,8 @@ fn jobs(
     Ok(())
 }
 
+/// `job(options, handler)` and `cron(schedule, handler)`: the input is the handler's first
+/// parameter type, as for a query or mutation.
 fn typed_job(
     name: String,
     j: &Rc<ActionVal>,
@@ -5012,6 +5265,9 @@ fn typed_job(
 
 use crate::wordpress::abilities::kebab;
 
+/// `agentSkills: skills`: the published items of one collection() kind with a slug, a title and
+/// Markdown content become the site's public agent skills. Nothing else is ever listed: a kind is
+/// named explicitly, and only items anyone may read and that are published appear.
 fn agent_skills(v: &Value, span: Span, out: &mut Extracted) -> Result<()> {
     let help = "name one exported collection() kind: `agentSkills: skills`";
     let Value::Collection(kind) = v else {
@@ -5091,6 +5347,9 @@ fn validate_phase2(cfg: &IndexMap<String, Value>, ev: &Evaluator<'_>, span: Span
             out.schema.webhooks.push(hook);
         }
     }
+    // The store's own abilities are registered beside the app's, under the app's namespace. An app
+    // name that produced the same ability would replace the WooCommerce operation at runtime while
+    // `abilities.call` stayed typed as that operation.
     let mut commerce: Vec<(String, &str)> = crate::wordpress::abilities::commerce_operations(&out.schema)
         .into_iter()
         .map(|(name, _)| (name, "product({ inventory: true })"))
@@ -5116,6 +5375,7 @@ fn validate_phase2(cfg: &IndexMap<String, Value>, ev: &Evaluator<'_>, span: Span
         }
         Ok(())
     };
+    // Taxonomies too: `Register::build` registers the same operations for every kind.
     for c in out.schema.collections.values() {
         for op in ["list", "get", "create", "update", "delete", "revisions"] {
             add(format!("{}-{op}", kebab(&c.table)))?;
@@ -5172,6 +5432,7 @@ mod tests {
             assert_eq!(one, super::sync_overlap((at(b.0), b.1, b.2), (at(a.0), a.1, a.2)));
             one
         };
+        // `content/**/*.md` reads every Markdown file below it, a bundle's entry and companions too.
         assert!(overlap(
             ("/p/content", &tree, "md"),
             ("/p/content/skills", &bundle, "md")
@@ -5186,10 +5447,12 @@ mod tests {
             ("/p/content", &tree, "md"),
             ("/p/content/data", &flat, "json")
         ));
+        // A bundle owns everything below its folder; a flat folder only its own files.
         assert!(overlap(("/p/skills", &bundle, "md"), ("/p/skills/a", &flat, "json")));
         assert!(!overlap(("/p/content", &flat, "md"), ("/p/content/notes", &flat, "md")));
         assert!(!overlap(("/p/content", &tree, "md"), ("/p/docs", &bundle, "md")));
         assert!(!overlap(("/p/content", &tree, "md"), ("/p/content-old", &flat, "md")));
+        // Distinct named files share a folder; nothing else does.
         assert!(!overlap(("/p", &agents, "md"), ("/p", &design, "md")));
         assert!(overlap(("/p", &agents, "md"), ("/p", &agents, "md")));
         assert!(overlap(("/p", &agents, "md"), ("/p", &tree, "md")));

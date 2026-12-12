@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SpacePress\Wp;
 
+/** Keep each schema's opaque updates in its own upstream storage room. */
 final class CoeditingStorage implements \WP_Sync_Storage {
 
 	public function __construct( private readonly \WP_Sync_Storage $storage ) {

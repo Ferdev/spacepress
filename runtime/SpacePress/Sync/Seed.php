@@ -13,10 +13,26 @@ use SpacePress\Wp\LockBusy;
 use SpacePress\Wp\Migrator;
 use SpacePress\Wp\Plugin;
 
+/** SpacePress-sync content from compiled sources, in one transaction across all collections and with no deletes. */
 final class Seed {
 
 	private const COUNTS = array( 'created', 'unchanged', 'skipped_existing', 'updated', 'trashed_skipped' );
 
+	/**
+	 * Install once per compiled seed, schema and runtime, after the app's kinds and storage are ready. Returns
+	 * null once the seed is in, or the problem a previous request already found for this build.
+	 *
+	 * A record the seed refuses (a value the schema doesn't take, a body Markdown can't hold, a
+	 * reference to nothing, an error one of the app's hooks throws) is refused the same way on
+	 * every request, so the refusal is kept with the build that got it: the schema, the functions
+	 * and the seed version, as a schema refusal is kept with its build. Requests after it report
+	 * the problem without taking the lock or running the records again, until a build changes one
+	 * of those or the plugin is activated again. Nothing else is kept: seed files that are missing
+	 * or changed on disk (a plugin being copied in has them for a moment), a busy lock, a record
+	 * edited mid-seed and a database error may all pass on the next request.
+	 *
+	 * $wait is how long to wait for a request that holds the seed lock, in seconds.
+	 */
 	public static function install( Plugin $plugin, string $versionFile, int $wait = 30 ): ?string { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
 		$version = require $versionFile; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
 		if ( ! is_array( $version ) ) {
@@ -52,6 +68,7 @@ final class Seed {
 				$plugin->connection(),
 				'seed',
 				static function () use ( $plugin, $key, $version, $marker, $state ): void {
+					// A request waiting for the first seed must see its committed marker.
 					wp_cache_delete( $key, 'options' );
 					wp_cache_delete( 'alloptions', 'options' );
 					wp_cache_delete( 'notoptions', 'options' );
@@ -62,10 +79,7 @@ final class Seed {
 					if ( is_dir( $seed ) ) {
 						try {
 							self::apply( $plugin, $seed, false, $version, true, $marker['runtime'] );
-						} catch ( HttpError | JsError $error ) {
-							if ( $error instanceof HttpError && ( $error->status >= 500 || 'sync_stale' === $error->errorCode ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
-								throw $error;
-							}
+						} catch ( SeedRefused $error ) {
 							$problem = 'Seed refused: ' . $error->getMessage() . '. Fix it and build again: the seed runs on the new build, or when the plugin is activated again.';
 							update_option(
 								$key . '_refused',
@@ -87,12 +101,14 @@ final class Seed {
 				$wait
 			);
 		} catch ( LockBusy ) {
+			// The lock's own message is about migrations; this one is held by a seed.
 			throw new LockBusy( 'another request is still importing the seed content; try again shortly' );
 		}
 
 		return null;
 	}
 
+	/** Activating the plugin again compares every collection, including on the same build. */
 	public static function retry( Plugin $plugin ): void {
 		$key = self::option( $plugin );
 		delete_option( $key . '_refused' );
@@ -115,8 +131,10 @@ final class Seed {
 				$plugin->connection(),
 				'seed',
 				static function () use ( $plugin, $flags ): array {
+					$receipt = self::apply( $plugin, $flags['records'], false, null, false, null );
+					// Records imported by hand may differ from the build's seed: the next build compares them all.
 					delete_option( self::option( $plugin ) . '_collections' );
-					return self::apply( $plugin, $flags['records'], false, null, false, null );
+					return $receipt;
 				}
 			);
 			$out     = array( 'data' => $receipt );
@@ -138,6 +156,13 @@ final class Seed {
 		}
 	}
 
+	/**
+	 * Seed the records in $directory. With $remember (the compiled seed a build installs), a
+	 * collection whose seed file, schema, referenced seed files and runtime all match what this
+	 * database last seeded from is skipped. The counts reflect the saved result and report matching
+	 * seed inputs as unchanged. Site edits and removals are kept. Other collections run record by
+	 * record and are remembered after commit. A dry run neither skips nor remembers.
+	 */
 	public static function run( Plugin $plugin, string $directory, bool $dry = false, ?array $expectedHashes = null, bool $remember = false, ?string $runtime = null ): array { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
 		if ( $dry || ! $remember ) {
 			return self::apply( $plugin, $directory, $dry, $expectedHashes, $remember, $runtime ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
@@ -154,7 +179,7 @@ final class Seed {
 			throw new HttpError( 400, 'invalid_command', 'Seed records directory does not exist.', '/records' );
 		}
 		if ( $remember && ! $dry && $plugin->connection()->inTransaction() ) {
-			throw new \LogicException( 'Remembered seeds must commit each collection while holding the seed lock' );
+			throw new \LogicException( 'Remembered seeds must commit while holding the seed lock' );
 		}
 		$plugin->app();
 		$entries = @scandir( $directory );
@@ -162,6 +187,7 @@ final class Seed {
 			throw new \RuntimeException( 'Cannot list seed records' ); }
 		$files = array();
 		foreach ( $entries as $entry ) {
+			// Hidden files and other extensions are not seed input.
 			if ( '.' !== $entry[0] && ( str_ends_with( $entry, '.json' ) || str_ends_with( $entry, '.php' ) ) ) {
 				$files[] = rtrim( $directory, '/' ) . '/' . $entry;
 			}
@@ -184,10 +210,11 @@ final class Seed {
 				throw new \RuntimeException( 'Seed files do not match the compiled seed version: ' . implode( ', ', $mismatched ) );
 			}
 		}
-		$files   = self::ordered( $plugin, $files );
-		$digests = $remember && ! $dry ? self::digests( $plugin, $files, $actual, $runtime ) : array();
-		$seeded  = array() === $digests ? array() : self::seeded( $plugin );
-		$plan    = static function () use ( $plugin, $files, $dry, $digests, $seeded ): array {
+		$files       = self::ordered( $plugin, $files );
+		$digests     = $remember && ! $dry ? self::digests( $plugin, $files, $actual, $runtime ) : array();
+		$seeded      = array() === $digests ? array() : self::seeded( $plugin );
+		$to_remember = array();
+		$plan        = static function () use ( $plugin, $files, $dry, $digests, $seeded, &$to_remember ): array {
 			$receipt = array();
 			foreach ( $files as $file ) {
 				$name   = pathinfo( $file, PATHINFO_FILENAME );
@@ -197,88 +224,130 @@ final class Seed {
 					continue;
 				}
 				try {
-					$input = str_ends_with( $file, '.php' ) ? require $file : Seam::container( Js::decodeJson( (string) file_get_contents( $file ) ) );
-				} catch ( \JsonException $e ) {
-					throw new HttpError( 400, 'invalid_json', 'Invalid seed JSON: ' . $e->getMessage(), '/records/' . basename( $file ) );
-				}
-				$collection = $input['collection'] ?? null;
-				if ( ! is_string( $collection ) || pathinfo( $file, PATHINFO_FILENAME ) !== $collection || isset( $receipt[ $collection ] ) ) {
-					throw HttpError::invalidInput( 'Seed collection must match its filename.', '/collection' );
-				}
-				$spec = $plugin->schema->collection( $collection );
-				if ( ( $spec['sync'] ?? null ) === null || ( $input['format'] ?? null ) !== $spec['sync']['format'] ) {
-					throw HttpError::invalidInput( 'Seed format must match a synced collection.', '/format' );
-				}
-				$records = Seam::container( $input['records'] ?? null );
-				if ( ! is_array( $records ) || ! array_is_list( $records ) ) {
-					throw HttpError::invalidInput( 'Seed records must be a list.', '/records' );
-				}
-				if ( ( $spec['taxonomy'] ?? false ) && isset( $spec['columns']['parent']['references'] ) ) {
-					$pending = $records;
-					$records = array();
-					$done    = array();
-					while ( array() !== $pending ) {
-						$progress = false;
-						foreach ( $pending as $i => $record ) {
-							$row    = Seam::container( $record );
-							$fields = Seam::container( $row['fields'] ?? array() );
-							$parent = $fields['parent'] ?? null;
-							if ( null !== $parent && ! isset( $done[ $parent ] ) && array_filter( $pending, static fn ( $r ) => Seam::container( $r )['uid'] === $parent ) ) {
-								continue; }
-							$records[]           = $record;
-							$done[ $row['uid'] ] = true;
-							unset( $pending[ $i ] );
-							$progress = true;
-						}
-						if ( ! $progress ) {
-							throw HttpError::invalidInput( 'Cyclic parent terms', '/records' ); }
+					try {
+						$input = str_ends_with( $file, '.php' ) ? require $file : Seam::container( Js::decodeJson( (string) file_get_contents( $file ) ) );
+					} catch ( \JsonException $e ) {
+						throw new HttpError( 400, 'invalid_json', 'Invalid seed JSON: ' . $e->getMessage(), '/records/' . basename( $file ) );
 					}
-				}
-				$receipt[ $collection ] = $plugin->connection()->transaction(
-					static function () use ( $collection, $spec, $records ): array {
-						$counts = array_fill_keys( self::COUNTS, 0 );
-						$seen   = array();
-						foreach ( $records as $index => $record ) {
-							$row = Seam::container( $record );
-							$uid = $row['uid'] ?? null;
+					$collection = is_array( $input ) ? ( $input['collection'] ?? null ) : null;
+					if ( ! is_string( $collection ) || pathinfo( $file, PATHINFO_FILENAME ) !== $collection || isset( $receipt[ $collection ] ) ) {
+						throw HttpError::invalidInput( 'Seed collection must match its filename.', '/collection' );
+					}
+					$spec = $plugin->schema->collection( $collection );
+					if ( ( $spec['sync'] ?? null ) === null || ( $input['format'] ?? null ) !== $spec['sync']['format'] ) {
+						throw HttpError::invalidInput( 'Seed format must match a synced collection.', '/format' );
+					}
+					$records = Seam::container( $input['records'] ?? null );
+					if ( ! is_array( $records ) || ! array_is_list( $records ) ) {
+						throw HttpError::invalidInput( 'Seed records must be a list.', '/records' );
+					}
+					// Only taxonomy hierarchies need parent-first records; ordinary references may cycle.
+					if ( ( $spec['taxonomy'] ?? false ) && isset( $spec['columns']['parent']['references'] ) ) {
+						$pending = $records;
+						$records = array();
+						$done    = array();
+						while ( array() !== $pending ) {
+							$progress = false;
+							foreach ( $pending as $i => $record ) {
+								$row    = Seam::container( $record );
+								$fields = Seam::container( $row['fields'] ?? array() );
+								$parent = $fields['parent'] ?? null;
+								if ( null !== $parent && ! isset( $done[ $parent ] ) && array_filter( $pending, static fn ( $r ) => Seam::container( $r )['uid'] === $parent ) ) {
+									continue;
+								}
+								$records[]           = $record;
+								$done[ $row['uid'] ] = true;
+								unset( $pending[ $i ] );
+								$progress = true;
+							}
+							if ( ! $progress ) {
+								throw HttpError::invalidInput( 'Cyclic parent terms', '/records' );
+							}
+						}
+					}
+					$counts = array_fill_keys( self::COUNTS, 0 );
+					$seen   = array();
+					foreach ( $records as $index => $record ) {
+						$row  = Seam::container( $record );
+						$path = is_array( $row ) ? ( $row['path'] ?? null ) : null;
+						$path = is_string( $path ) && '' !== $path ? $path : null;
+						$uid  = is_array( $row ) ? ( $row['uid'] ?? null ) : null;
+						try {
 							if ( ! Uid::valid( $uid ) || isset( $seen[ $uid ] ) ) {
 								throw HttpError::invalidInput( 'Seed records need unique valid uids.', '/records/' . $index . '/uid' );
 							}
 							$seen[ $uid ] = true;
-							try {
-								$counts[ Routes::seedRecord( $collection, $spec, $record ) ]++;
-							} catch ( HttpError | JsError $e ) {
-								$path = $row['path'] ?? null;
-								if ( ! is_string( $path ) || '' === $path || ! in_array( $e::class, array( HttpError::class, JsError::class ), true ) ) {
-									throw $e;
-								}
-
-								throw $e instanceof HttpError
-								? new HttpError( $e->status, $e->errorCode, $path . ': ' . $e->getMessage(), $e->pointer ) // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
-								: new JsError( $path . ': ' . $e->getMessage(), $e->jsName ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
-							}
+							++$counts[ Routes::seedRecord( $collection, $spec, $record ) ];
+						} catch ( HttpError | JsError $e ) {
+							throw self::refuse( $e, $collection, $path );
 						}
-						return $counts;
 					}
-				);
-				if ( null !== $digest ) {
-					self::remember( $plugin, $collection, $digest, $receipt[ $collection ] );
+					$receipt[ $collection ] = $counts;
+					if ( null !== $digest ) {
+						$to_remember[ $collection ] = array(
+							'digest' => $digest,
+							'counts' => $counts,
+						);
+					}
+				} catch ( HttpError | JsError $e ) {
+					throw self::refuse( $e, $name );
 				}
 			}
 			if ( $dry ) {
-				throw new SeedDryRun( $receipt ); }
+				throw new SeedDryRun( $receipt );
+			}
 			return $receipt;
 		};
 		if ( ! $dry ) {
-			return \SpacePress\Preview::seeding( $plan ); }
+			$receipt = \SpacePress\Preview::seeding(
+				static fn (): array => $plugin->connection()->transaction( $plan )
+			);
+			if ( array() !== $to_remember ) {
+				self::remember( $plugin, $to_remember );
+			}
+			return $receipt;
+		}
 		try {
-			return $plugin->connection()->transaction( $plan ); } catch ( SeedDryRun $rollback ) {
-			return $rollback->counts; }
+			return \SpacePress\Preview::seeding(
+				static fn (): array => $plugin->connection()->transaction( $plan )
+			);
+		} catch ( SeedDryRun $rollback ) {
+			return $rollback->counts;
+		}
 	}
 
+	/** Wrap a deterministic seed refusal as SeedRefused; transient and server errors propagate unchanged. */
+	private static function refuse( HttpError|JsError $e, ?string $collection = null, ?string $file_path = null ): \Throwable {
+		if ( $e instanceof SeedRefused ) {
+			return $e;
+		}
+		if ( $e instanceof HttpError && ( $e->status < 400 || $e->status >= 500 || 429 === $e->status || 'sync_stale' === $e->errorCode ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
+			return $e;
+		}
+		if ( $e instanceof JsError && null !== $e->errorCode && ( $e->httpStatus ?? 502 ) >= 500 ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Match HttpError::$errorCode and JsError::$httpStatus.
+			return $e;
+		}
+		$path    = is_string( $file_path ) && '' !== $file_path ? $file_path : null;
+		$message = null !== $path ? $path . ': ' . $e->getMessage() : $e->getMessage();
+		if ( $e instanceof HttpError ) {
+			return new SeedRefused( $e->errorCode, $message, $e->pointer, $path, $collection, $e ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
+		}
+
+		return new SeedRefused( $e->errorCode ?? 'rejected', $message, null, $path, $collection, $e ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Match HttpError::$errorCode.
+	}
+
+	/**
+	 * What a collection's seed depends on, per collection: this database, the runtime, the seed
+	 * file's bytes, the collection's schema and the bytes of the seed files it references (their
+	 * records are what its references resolve to). Null for a collection that can't be digested.
+	 *
+	 * @param array<string, string|false> $hashes each file's SHA-256, by basename
+	 * @return array<string, ?string>
+	 */
 	private static function digests( Plugin $plugin, array $files, array $hashes, ?string $runtime ): array {
 		$bytes = array();
 		foreach ( $files as $file ) {
+			// Two files for one collection (`notes.json`, `notes.php`) are refused when read, never replayed.
 			$name           = pathinfo( $file, PATHINFO_FILENAME );
 			$hash           = $hashes[ basename( $file ) ] ?? false;
 			$bytes[ $name ] = false === $hash || array_key_exists( $name, $bytes ) ? null : basename( $file ) . ':' . $hash;
@@ -299,33 +368,45 @@ final class Seed {
 		return $digests;
 	}
 
+	/** @return array<string, list<string>> each collection's referenced collections among $names */
 	private static function dependencies( Plugin $plugin, array $names ): array {
 		$names        = array_fill_keys( $names, true );
 		$dependencies = array();
 		foreach ( $names as $name => $_ ) {
 			$dependencies[ $name ] = array();
-			foreach ( $plugin->schema->collection( $name )['columns'] as $column ) {
+			try {
+				$columns = $plugin->schema->collection( $name )['columns'];
+			} catch ( HttpError $e ) {
+				throw self::refuse( $e, $name );
+			}
+			foreach ( $columns as $column ) {
 				$target = $column['references']['collection'] ?? null;
 				if ( null !== $target && isset( $names[ $target ] ) ) {
-					$dependencies[ $name ][] = $target; }
+					$dependencies[ $name ][] = $target;
+				}
 			}
 		}
 
 		return $dependencies;
 	}
 
+	/**
+	 * The collections this database last seeded, by name: `{digest, counts}`. The option is kept with
+	 * the database and table prefix it was written for, so one copied into another database (a
+	 * preview cloned from production) is not taken for that database's own.
+	 */
 	private static function seeded( Plugin $plugin ): array {
 		$kept = get_option( self::option( $plugin ) . '_collections' );
 
 		return is_array( $kept ) && ( $kept['scope'] ?? null ) === self::scope( $plugin ) && is_array( $kept['collections'] ?? null ) ? $kept['collections'] : array();
 	}
 
-	private static function remember( Plugin $plugin, string $collection, string $digest, array $counts ): void {
-		$collections                = self::seeded( $plugin );
-		$collections[ $collection ] = array(
-			'digest' => $digest,
-			'counts' => $counts,
-		);
+	/** @param array<string, array{digest: string, counts: array<string, int>}> $entries */
+	private static function remember( Plugin $plugin, array $entries ): void {
+		$collections = self::seeded( $plugin );
+		foreach ( $entries as $collection => $entry ) {
+			$collections[ $collection ] = $entry;
+		}
 		update_option(
 			self::option( $plugin ) . '_collections',
 			array(
@@ -336,6 +417,10 @@ final class Seed {
 		);
 	}
 
+	/**
+	 * Replay the last run's counts for matching seed inputs. Report its creates and updates as
+	 * unchanged and carry over its counts for edited or trashed records that were kept.
+	 */
 	private static function replayed( array $last ): array {
 		$counts                     = array_fill_keys( self::COUNTS, 0 );
 		$counts['unchanged']        = (int) ( $last['created'] ?? 0 ) + (int) ( $last['updated'] ?? 0 ) + (int) ( $last['unchanged'] ?? 0 );
@@ -355,9 +440,12 @@ final class Seed {
 		return defined( 'SP_RUNTIME_HASH' ) ? (string) SP_RUNTIME_HASH : \SpacePress\Wp\Runtime::VERSION;
 	}
 
+	/** Dependencies first; schema cycles stay together, in deterministic source order. */
 	private static function ordered( Plugin $plugin, array $files ): array {
 		$names        = array_fill_keys( array_map( static fn ( $file ) => pathinfo( $file, PATHINFO_FILENAME ), $files ), true );
 		$dependencies = self::dependencies( $plugin, array_keys( $names ) );
+		// Tarjan's traversal emits each strongly connected component after its dependencies.
+		// Cyclic schemas can have null/omitted or already-stored references; Wire checks actual UIDs.
 		$indices = array();
 		$low     = array();
 		$stack   = array();

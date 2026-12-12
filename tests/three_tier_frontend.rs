@@ -1,3 +1,8 @@
+//! Integration tests for Phase 2A 3-tier frontend:
+//! - Tier 2A: `context.spShown` fix, `useEffect(fn, deps)` shallow equality, `"use interactive"` signal hooks
+//! - Tier 2B: `@spacepress/ui` / `spacepress/ui` dual-target primitives in Server TSX
+//! - Tier 3: React 19 `"use client"` islands (hooks, npm packages, RSC children slots, Gutenberg blocks, SSR keys)
+
 use spacepress::{diag, loader, pipeline};
 use std::fs;
 use std::path::Path;
@@ -28,6 +33,46 @@ fn compile_err(root: &Path) -> String {
             Ok(_) => panic!("expected build failure for {}", root.display()),
         },
     }
+}
+
+#[test]
+fn conditional_reactive_template_uses_context_sp_shown() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "spacepress.config.ts",
+        "import { defineConfig } from \"spacepress\";\nexport default defineConfig({ name: \"shown-fix\" });\n",
+    );
+    write(
+        root,
+        "sp/components/Toggle.tsx",
+        r#""use client";
+import { useState } from "react";
+
+export function Toggle() {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <button type="button" onClick={() => setOpen(!open)}>Toggle</button>
+      {open && <p className="panel">Visible</p>}
+    </div>
+  );
+}
+"#,
+    );
+
+    let built = compile_ok(root);
+    assert!(
+        built.functions_php.contains("'data-wp-each--sp-shown'") && built.functions_php.contains("'context.spShown'"),
+        "expected data-wp-each--sp-shown to key on context.spShown, got:\n{}",
+        built.functions_php
+    );
+    assert!(
+        !built.functions_php.contains("context.firstShown"),
+        "stale context.firstShown must not be emitted:\n{}",
+        built.functions_php
+    );
 }
 
 #[test]
@@ -80,6 +125,7 @@ export function Tracker() {
     let built = compile_ok(root);
     let island = built.schema.islands.get("effect-deps/Tracker").expect("Tracker island");
 
+    // Empty deps -> data-wp-init---effect1 (NOT data-wp-watch---effect1).
     assert!(
         built.functions_php.contains("'data-wp-init---effect1'") && built.functions_php.contains("'callbacks.effect1'"),
         "empty deps useEffect should compile to data-wp-init:\n{}",
@@ -90,6 +136,7 @@ export function Tracker() {
         "empty deps useEffect must not register a data-wp-watch:\n{}",
         built.functions_php
     );
+    // Non-empty deps -> data-wp-watch---effect2 + data-wp-init---sp-cleanup.
     assert!(
         built.functions_php.contains("'data-wp-watch---effect2'")
             && built.functions_php.contains("'callbacks.effect2'"),
@@ -103,6 +150,7 @@ export function Tracker() {
         built.functions_php
     );
 
+    // Store JS checks shallow Object.is equality against [context.count] and tracks cleanup.
     assert!(
         island.source.contains("Object.is(v, prev.deps[i])"),
         "store should compare deps with Object.is:\n{}",
@@ -221,6 +269,7 @@ export function SignalCounter({ initial }: { initial: number }) {
         built.functions_php
     );
 
+    // `"use interactive"` refuses `"react"` imports with clear guidance.
     let tmp2 = tempfile::tempdir().unwrap();
     write(
         tmp2.path(),
@@ -369,6 +418,7 @@ export default function Home() {
 "#,
     );
 
+    // Verify loader discovery finds the React island, its Gutenberg block, and its static-prop SSR call site.
     let discovered = loader::react_island_inputs(root).unwrap();
     assert_eq!(discovered.len(), 1);
     let info = &discovered[0];
@@ -382,6 +432,7 @@ export default function Home() {
     assert_eq!(info.ssr_cases[0].props["title"], "Menu");
     assert_eq!(info.ssr_cases[0].props["defaultOpen"], false);
 
+    // Simulate the manifest written by `@spacepress/frontend` before compilation.
     let ssr_key = info.ssr_cases[0].key.clone();
     write(
         root,
@@ -431,6 +482,7 @@ export default function Home() {
         built.functions_php
     );
 
+    // Gutenberg block spec carries `react_island` and typed attributes from `RichDrawerProps`.
     assert_eq!(built.schema.blocks.len(), 1);
     let block = &built.schema.blocks[0];
     assert_eq!(block.name, "tier3-demo/rich-drawer");
@@ -528,8 +580,13 @@ export default function Home() {
     let info = &discovered[0];
     assert_eq!(info.loading.as_deref(), Some("visible"));
     assert_eq!(info.ssr_cases.len(), 1);
+    // Must hash canonical integer JSON `0:{"meta":{},"offset":-5,"start":3}` (never `3.0` / `-5.0`).
     let expected = loader::react_ssr_key(&serde_json::json!({ "meta": {}, "offset": -5, "start": 3 }), false);
     assert_eq!(info.ssr_cases[0].key, expected);
+    assert_eq!(serde_json::to_string(&info.ssr_cases[0].props["start"]).unwrap(), "3");
+    assert_eq!(serde_json::to_string(&info.ssr_cases[0].props["offset"]).unwrap(), "-5");
+
+    // Invalid `islandLoading` on a Tier 3 React island is rejected with the same diagnostic.
     let bad = tempfile::tempdir().unwrap();
     write(
         bad.path(),
@@ -593,6 +650,7 @@ export function Poller() {
 
 #[test]
 fn tier3_validates_json_props_preserves_scalar_children_and_resolves_local_metadata_and_memo_refs() {
+    // 1. Rejects non-JSON prop types such as Date or functions (outside children/key).
     let bad = tempfile::tempdir().unwrap();
     write(
         bad.path(),
@@ -615,6 +673,8 @@ export function BadDate({ when }: { when: Date }) {
         "expected non-JSON prop rejection, got:\n{err}"
     );
 
+    // 2. Unnamed project uses directory-derived app name; supports local metadata constants,
+    // `memo(LocalImpl)`, `islandLoading = "interaction"`, and scalar string children.
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("My Shop");
     write(
@@ -666,6 +726,7 @@ export default function Home() {
     assert_eq!(info.ssr_cases[0].props["children"], "hello");
 
     let built = compile_ok(&project);
+    assert_eq!(built.schema.name, "my-shop");
     assert!(built.schema.react_islands.contains_key("my-shop/MemoCard"));
     assert_eq!(built.schema.blocks.len(), 1);
     assert_eq!(built.schema.blocks[0].name, "my-shop/memo-card");
@@ -747,6 +808,7 @@ export function Widget({ text }: { text: string }) {
     };
 
     let before = digest();
+    // Mutate the npm dependency bundled by the React island; browser approval digest must change.
     write(
         root,
         "node_modules/widget-dep/index.js",
@@ -756,5 +818,367 @@ export function Widget({ text }: { text: string }) {
     assert_ne!(
         before, after,
         "changing an npm dependency of a plugin React island must change the plugin browser approval digest"
+    );
+}
+
+#[test]
+fn reactive_list_template_handles_inline_filter_callbacks_without_null_item_crash() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "spacepress.config.ts",
+        "import { defineConfig } from \"spacepress\";\nexport default defineConfig({ name: \"checklist-repro\" });\n",
+    );
+    write(
+        root,
+        "sp/components/Checklist.tsx",
+        r#""use client";
+import { useState } from "react";
+
+type Item = { key: string; label: string };
+type Group = { key: string; title: string; items: Item[] };
+type DoneRow = { id: number; itemKey: string; stamp: string };
+
+export function Checklist({ groups, rows }: { groups: Group[]; rows: DoneRow[] }) {
+  const [doneKeys, setDoneKeys] = useState<string[]>(["a-1"]);
+  return (
+    <div className="cl">
+      {groups.map((g) => (
+        <section key={g.key} className="grp">
+          <h3>{g.title}</h3>
+          <span className="gc">
+            {g.items.filter((it) => doneKeys.includes(it.key)).length}/{g.items.length}
+          </span>
+          <ul>
+            {g.items.map((it) => (
+              <li key={it.key}>
+                <span>{it.label}</span>
+                {rows
+                  .filter((c) => c.itemKey === it.key && !!c.stamp)
+                  .map((c) => (
+                    <span key={c.id} className="st">
+                      Done {c.stamp}
+                    </span>
+                  ))}
+              </li>
+            ))}
+          </ul>
+          <button type="button" onClick={() => setDoneKeys([...doneKeys])}>
+            Refresh
+          </button>
+        </section>
+      ))}
+    </div>
+  );
+}
+"#,
+    );
+    write(
+        root,
+        "sp/app/page.tsx",
+        r#"import { Checklist } from "../components/Checklist";
+
+const GROUPS = [
+  {
+    key: "g1",
+    title: "Group 1",
+    items: [
+      { key: "a-1", label: "First" },
+      { key: "a-2", label: "Second" },
+    ],
+  },
+];
+
+const ROWS = [{ id: 1, itemKey: "a-1", stamp: "Dec 8, 2026" }];
+
+export default function Home() {
+  return <Checklist groups={GROUPS} rows={ROWS} />;
+}
+"#,
+    );
+
+    let built = compile_ok(root);
+
+    // Execute the compiled PHP directly against the SpacePress runtime to prove rendering `/`
+    // does not throw `SpacePress\JsError: Cannot read properties of null or undefined`.
+    let functions_path = root.join("functions.php");
+    fs::write(&functions_path, &built.functions_php).unwrap();
+    let runtime_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime");
+    let driver = r#"
+$runtime = $argv[1];
+$functions = $argv[2];
+spl_autoload_register(static function (string $class) use ($runtime): void {
+    if (!str_starts_with($class, 'SpacePress\\')) return;
+    $rel = str_replace('\\', '/', $class) . '.php';
+    $path = $runtime . '/' . $rel;
+    if (is_file($path)) require_once $path;
+});
+require_once $functions;
+$node = \SpacePressApp\app_page__default();
+echo $node->html();
+"#;
+    let out = std::process::Command::new("php")
+        .arg("-r")
+        .arg(driver)
+        .arg(&runtime_dir)
+        .arg(&functions_path)
+        .output()
+        .expect("php must be available to run render test");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "compiled PHP threw during render:\nstderr:\n{stderr}\nstdout:\n{stdout}\nfunctions.php:\n{}",
+        built.functions_php
+    );
+    assert!(
+        stdout.contains(">1</span>/<span") && stdout.contains(">2</span>"),
+        "expected rendered group count 1/2 in HTML:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("Done ") && stdout.contains("Dec 8, 2026"),
+        "expected rendered nested filtered stamp in HTML:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("data-wp-each--c="),
+        "expected nested filtered .map() to lower to a reactive data-wp-each--c list:\n{stdout}"
+    );
+
+    // Verify the generated JS store keeps the `.filter((it) => ...)` parameter shadowed rather
+    // than rewriting it to `context.it`.
+    let client_js = &built
+        .schema
+        .islands
+        .get("checklist-repro/Checklist")
+        .expect("expected compiled Checklist island")
+        .source;
+    assert!(
+        client_js.contains("context.g.items.filter(((it) => context.doneKeys.includes(it.key))).length"),
+        "expected reactive getter for group count with shadowed `it` param:\n{client_js}"
+    );
+    assert!(
+        client_js.contains("context.rows.filter(((c) => ((c.itemKey === context.it.key) && (!(!c.stamp)))))"),
+        "expected reactive getter for nested filtered rows:\n{client_js}"
+    );
+}
+
+#[test]
+fn server_only_expression_reading_reactive_list_item_is_refused_at_compile_time() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "spacepress.config.ts",
+        "import { defineConfig } from \"spacepress\";\nexport default defineConfig({ name: \"item-refuse\" });\n",
+    );
+    write(
+        root,
+        "sp/components/BadList.tsx",
+        r#""use client";
+
+type Group = { key: string; title: string };
+
+export function BadList({ groups }: { groups: Group[] }) {
+  return (
+    <div>
+      {groups.map((g) => (
+        <div key={g.key} title={String([g.title].map(async (t) => t).length)}>
+          {g.title}
+        </div>
+      ))}
+    </div>
+  );
+}
+"#,
+    );
+
+    let err = compile_err(root);
+    assert!(
+        err.contains("`g` is a reactive list item"),
+        "expected compile-time refusal when server-only expression reads list item `g`, got:\n{err}"
+    );
+}
+
+#[test]
+fn reactive_list_items_stay_scoped_and_optional_map_fragments_and_callbacks_compile() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "spacepress.config.ts",
+        "import { defineConfig } from \"spacepress\";\nexport default defineConfig({ name: \"template-safety\" });\n",
+    );
+    write(
+        root,
+        "sp/components/Board.tsx",
+        r#""use client";
+import { useState } from "react";
+
+const BRAND = "teal";
+const it = "footer-copy";
+
+type Group = { key: string; items?: { key: string; on: boolean }[] };
+
+export function Board({ groups }: { groups: Group[] }) {
+  const [count, setCount] = useState(0);
+  const check = () => {
+    console.log(history.length);
+  };
+  return (
+    <div style={{ color: BRAND, opacity: count > 0 ? 1 : 0.5 }}>
+      <button onClick={check}>check</button>
+      <button onClick={() => setCount(count + 1)}>inc</button>
+      <>{count}</>
+      <ul>
+        {groups.map((history) => (
+          <li key={history.key}>
+            <>
+              <span>
+                {(history.items ?? []).reduce((acc, item) => {
+                  if (item.on) return acc + 1;
+                  return acc;
+                }, 0)}
+              </span>
+              <em>
+                {history.items?.map((it) => (
+                  <b key={it.key}>{it.key}</b>
+                ))}
+              </em>
+            </>
+          </li>
+        ))}
+      </ul>
+      <footer>{it}</footer>
+    </div>
+  );
+}
+"#,
+    );
+
+    let built = compile_ok(root);
+    let island = built.schema.islands.get("template-safety/Board").expect("Board island");
+
+    // A list item named `history` must NOT shadow browser global `history` in component-level handlers.
+    assert!(
+        island.source.contains("console.log(history.length)"),
+        "list item `history` leaked into component handler:\n{}",
+        island.source
+    );
+    assert!(
+        !island.source.contains("console.log(context.history.length)"),
+        "list item `history` poisoned component handler:\n{}",
+        island.source
+    );
+    // Optional `.map()` generates a nullish-coalesced `?? []` array getter and `data-wp-each--it`.
+    assert!(
+        island.source.contains("(context.history.items ?? [])"),
+        "expected optional map to default to []:\n{}",
+        island.source
+    );
+    assert!(
+        built.functions_php.contains("'data-wp-each--it'"),
+        "expected nested optional map directive:\n{}",
+        built.functions_php
+    );
+    // Fragment `<>{count}</>` gets a `data-wp-text` span instead of being silently static.
+    assert!(
+        built.functions_php.contains("'data-wp-text' => 'context.count'"),
+        "expected fragment child to emit data-wp-text:\n{}",
+        built.functions_php
+    );
+    // Mixed static/reactive `style` emits `data-wp-style--opacity` without leaking `BRAND` to JS.
+    assert!(
+        built.functions_php.contains("'data-wp-style--opacity'"),
+        "expected reactive style property directive:\n{}",
+        built.functions_php
+    );
+    assert!(
+        !island.source.contains("BRAND"),
+        "static style property leaked into store:\n{}",
+        island.source
+    );
+    // Module const `it` rendered after the list is static (no `data-wp-text="context.it"`).
+    assert!(
+        !built.functions_php.contains("'data-wp-text' => 'context.it'"),
+        "list item `it` leaked into <footer>{{it}}</footer> after the list:\n{}",
+        built.functions_php
+    );
+}
+
+#[test]
+fn prop_derived_values_and_prop_spreads_stay_allowed_in_client_components_and_templates() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "spacepress.config.ts",
+        "import { defineConfig } from \"spacepress\";\nexport default defineConfig({ name: \"prop-derived\" });\n",
+    );
+    write(
+        root,
+        "sp/components/Card.tsx",
+        r#""use client";
+import { useState } from "react";
+import type { ReactNode } from "spacepress/app";
+
+function Badge({ label }: { label: string }) {
+  return <span>{label}</span>;
+}
+
+export function Card({
+  kind,
+  attrs,
+  boxStyle,
+  names,
+  slot,
+  children,
+}: {
+  kind: string;
+  attrs: { name: string };
+  boxStyle: { color: string };
+  names?: string[];
+  slot: ReactNode;
+  children: ReactNode;
+}) {
+  const [on, setOn] = useState(false);
+  const literalLabel = "Hi";
+  const propTitle = kind.toUpperCase();
+  return (
+    <div style={boxStyle}>
+      <input {...attrs} />
+      <button onClick={() => setOn(!on)}>toggle</button>
+      <span>{names?.map((n) => n.toUpperCase())}</span>
+      <>{slot}</>
+      <section>{children}</section>
+      {on && (
+        <p style={{ ...boxStyle, opacity: on ? 1 : 0.5 }}>
+          <Badge label={literalLabel} />
+          <Badge label={propTitle} />
+        </p>
+      )}
+    </div>
+  );
+}
+"#,
+    );
+
+    let built = compile_ok(root);
+    assert!(
+        !built.functions_php.contains("data-wp-bind--style"),
+        "immutable prop `style={{boxStyle}}` must render on server without bogus data-wp-bind--style:\n{}",
+        built.functions_php
+    );
+    assert!(
+        built.functions_php.contains("'data-wp-style--opacity'"),
+        "expected dynamic style property directive alongside prop style spread:\n{}",
+        built.functions_php
+    );
+    assert!(
+        !built.functions_php.contains("'data-wp-text' => 'context.slot'")
+            && !built.functions_php.contains("'data-wp-text' => 'context.children'")
+            && !built.functions_php.contains("'data-wp-text' => 'state.value"),
+        "ReactNode slots and text arrays must never be bound to data-wp-text (would overwrite DOM on hydration):\n{}",
+        built.functions_php
     );
 }

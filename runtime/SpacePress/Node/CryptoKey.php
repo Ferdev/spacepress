@@ -9,6 +9,7 @@ use SpacePress\JsObject;
 use SpacePress\JsUndefined;
 use SpacePress\JsTypedArray;
 
+/** An opaque Web Crypto handle. Metadata reads cannot change the key's permissions. */
 final class CryptoKey implements Dispatch {
 	public function __construct(
 		public readonly KeyObject $key,

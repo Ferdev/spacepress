@@ -37,6 +37,7 @@ pub fn render(schema: &Schema) -> Option<String> {
     let mut seen = std::collections::BTreeMap::new();
     for c in &collections {
         for col in c.columns.values().filter(|col| !c.is_core_column(&col.name)) {
+            // Generated per row (default now/fn, onUpdate) like createdAt/updatedAt: never copied.
             let generated = col.on_update.is_some()
                 || matches!(
                     col.default,
@@ -54,6 +55,7 @@ pub fn render(schema: &Schema) -> Option<String> {
                 .into_iter()
                 .chain(nested.then(|| format!("sp_{}_*", col.name)))
             {
+                // One action per meta key: two collections disagreeing on a shared key is untranslatable.
                 seen.entry(key).or_insert(action);
             }
         }

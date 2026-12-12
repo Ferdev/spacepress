@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__ . '/bootstrap.php';
-ob_start();
+ob_start(); // sign-in sets cookies as a browser response would
 use SpacePress\Identity\{Plugin, Security, Mfa};
 $db       = Plugin::$db;
 $email    = 'mfa-entry-' . bin2hex( random_bytes( 6 ) ) . '@example.test';
@@ -47,6 +47,7 @@ if ( ! is_wp_error( $user ) || $user->get_error_code() !== 'identity_mfa_require
 	throw new RuntimeException( 'Native WordPress password bypassed MFA' );}
 echo "PASS password, email and external-provider primary factors require MFA before session issuance; WordPress native password cannot bypass it\n";
 
+// A pending second factor doesn't outlive a password reset made before it completes.
 $pending = call(
 	'sign-in/password',
 	array(
@@ -58,7 +59,7 @@ check( ( $pending['data']['kind'] ?? null ) === 'mfa_required', 'a password sign
 $cid     = $pending['data']['challenge_id'];
 $binding = Security::token();
 $db->run( "UPDATE {$db->prefix}challenges SET secret_hash=%s WHERE id=%s", Security::hash( $binding ), $cid );
-wp_set_password( Security::token(), $uid );
+wp_set_password( Security::token(), $uid ); // reset in between
 $_COOKIE['zi_factor'] = $binding;
 $codes                = $mfa->recoveryCodes( $uid );
 $done                 = call(

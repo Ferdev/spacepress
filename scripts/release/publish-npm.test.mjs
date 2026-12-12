@@ -3,13 +3,28 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
-import { DEFAULT_REGISTRY, parseArgs, publishRelease, releasePackages, resolveTarballs, tarballFilename } from './publish-npm.mjs';
+import {
+  DEFAULT_REGISTRY,
+  defaultDistTag,
+  parseArgs,
+  publishRelease,
+  releasePackages,
+  resolveTarballs,
+  tarballFilename,
+} from './publish-npm.mjs';
 
 async function seedTarballs(dir, version, names = releasePackages()) {
   for (const name of names) {
     await writeFile(join(dir, tarballFilename(name, version)), `tarball:${name}@${version}`);
   }
 }
+
+test('defaultDistTag routes prereleases to next and stable versions to latest', () => {
+  assert.equal(defaultDistTag('1.0.0'), 'latest');
+  assert.equal(defaultDistTag('0.3.2'), 'latest');
+  assert.equal(defaultDistTag('1.0.0-rc.1'), 'next');
+  assert.equal(defaultDistTag('1.0.0-alpha.0'), 'next');
+});
 
 test('parseArgs validates options and positional arguments', () => {
   assert.deepEqual(parseArgs(['release', 'v1.0.0', '--tag', 'beta', '--dry-run']), {
@@ -70,6 +85,7 @@ test('publishRelease publishes in order, skips already-published packages, and v
         const file = args[1];
         const match = releasePackages().find((name) => basename(file) === tarballFilename(name, version));
         assert.ok(match, `unexpected tarball path: ${file}`);
+        // Simulate registry lag on spacepress so verification must poll once.
         if (match === 'spacepress') {
           pendingPolls.set(match, 2);
         } else {
@@ -94,9 +110,13 @@ test('publishRelease publishes in order, skips already-published packages, and v
     assert.equal(result.tag, 'latest');
 
     const publishCalls = calls.filter(([, sub]) => sub === 'publish');
-    assert.equal(publishCalls.length, releasePackages().length - 1);
-    assert.ok(publishCalls.at(-2)[2].endsWith('spacepress-1.0.0.tgz'));
-    assert.ok(publishCalls.at(-1)[2].endsWith('create-spacepress-1.0.0.tgz'));
+    const tarballs = publishCalls.map(([, , file]) => basename(file));
+    assert.deepEqual(tarballs, result.published.map((name) => tarballFilename(name, version)));
+    const packages = releasePackages();
+    assert.deepEqual(packages.slice(-2), ['spacepress', 'create-spacepress']);
+    for (const name of packages.slice(0, -2)) {
+      assert.match(name, /^@spacepress\/cli-/);
+    }
     assert.ok(publishCalls[0].includes('--access') && publishCalls[0].includes('public'));
     assert.ok(publishCalls[0].includes('--ignore-scripts'));
     assert.ok(logs.some((line) => line.includes('Waiting for npm registry to serve spacepress@1.0.0')));

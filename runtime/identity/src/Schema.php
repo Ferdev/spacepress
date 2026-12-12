@@ -35,6 +35,7 @@ final class Schema {
 			'sp_identity_schema_version',
 		);
 		if ( null !== $installed && self::VERSION !== (int) $installed['option_value'] ) {
+			// There is no upgrade between schema versions: the operator picks one of the two ways out.
 			$stored = (int) $installed['option_value'];
 			throw new Failure(
 				'storage_unavailable',

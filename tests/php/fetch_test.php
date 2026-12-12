@@ -237,6 +237,7 @@ eq(
 	)
 );
 
+// Headers, URLSearchParams and Response, as the WHATWG classes behave (Node prints the same).
 $h = new FetchHeaders( new JsArray( array( new JsArray( array( 'X-A', ' 1 ' ) ), new JsArray( array( 'x-a', '2' ) ) ) ) );
 $p = JsUrlSearchParams::construct( 'a=1&b=two+words&a=%C3%A9&c&%zz=%' );
 $r = new FetchResponse( 200, 'OK', 'https://a.example/', false, FetchHeaders::received( array( 'x' => 'y' ) ), '{"a":1}' );
@@ -268,6 +269,7 @@ eq(
 	)
 );
 
+// Location resolution, RFC 3986 §5.2: query-only and fragment-only references keep the base path.
 foreach ( array(
 	array( 'https://api.example/items/42', '?page=2', 'https://api.example/items/42?page=2' ),
 	array( 'https://api.example/items/42?x=1', '#frag', 'https://api.example/items/42?x=1' ),
@@ -280,11 +282,13 @@ foreach ( array(
 	eq( "Location $location against $base", Fetch::resolveUrl( $base, $location ), $expected );
 }
 
+// The pin fails closed before anything is sent.
 $server = stream_socket_server( 'tcp://127.0.0.1:0', $errno, $errstr );
 $port   = (int) substr( strrchr( stream_socket_get_name( $server, false ), ':' ), 1 );
 stream_set_blocking( $server, false );
-$attempt              = static function ( ?callable $setopt, string $host = 'localhost', ?bool $has_prereq = null ) use ( $port ): array {
-	$curl = curl_init( "https://$host:$port/secret?token=1" );
+$attempt              = static function ( ?callable $setopt, string $host = 'localhost', ?bool $has_prereq = null, string $address = '127.0.0.1', ?int $to = null ) use ( $port ): array {
+	$to ??= $port;
+	$curl = curl_init( 'https://' . ( str_contains( $host, ':' ) ? "[$host]" : $host ) . ":$to/secret?token=1" );
 	curl_setopt_array(
 		$curl,
 		array(
@@ -301,8 +305,8 @@ $attempt              = static function ( ?callable $setopt, string $host = 'loc
 	$pinned   = Fetch::pin(
 		$curl,
 		$host,
-		$port,
-		'127.0.0.1',
+		$to,
+		$address,
 		static function ( $handle, int $option, mixed $value ) use ( $setopt, &$options ): bool {
 			$options[ $option ] = $value;
 			return $setopt( $handle, $option, $value );
@@ -312,10 +316,11 @@ $attempt              = static function ( ?callable $setopt, string $host = 'loc
 	curl_exec( $curl );
 	return array( $pinned, (int) curl_getinfo( $curl, CURLINFO_REQUEST_SIZE ), $options );
 };
-$accepted             = static function () use ( $server ): int {
-	$n = 0;
+$accepted             = static function ( $listener = null ) use ( $server ): int {
+	$listener ??= $server;
+	$n          = 0;
 	// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- An empty nonblocking accept ends the drain loop.
-	while ( ( $peer = @stream_socket_accept( $server, 0 ) ) !== false ) {
+	while ( ( $peer = @stream_socket_accept( $listener, 0 ) ) !== false ) {
 		++$n;
 		fclose( $peer );
 	}
@@ -360,7 +365,22 @@ $failing         = static fn ( \CurlHandle $c, int $option, mixed $value ): bool
 [$pinned, $sent] = $attempt( $failing );
 eq( 'when the pin can\'t be set, the handle never reaches the target and sends no request', array( $pinned, $accepted(), $sent ), array( false, 0, 0 ) );
 fclose( $server );
+// An IP-literal host is the checked address: no name to pin, and libcurl can't parse an IPv6
+// literal as a CURLOPT_RESOLVE host, so the handle connects to it directly over HTTPS only.
+$server6 = stream_socket_server( 'tcp://[::1]:0', $errno, $errstr );
+$port6   = (int) substr( strrchr( stream_socket_get_name( $server6, false ), ':' ), 1 );
+stream_set_blocking( $server6, false );
+[$pinned, , $options] = $attempt( null, '::1', null, '::1', $port6 );
+eq(
+	'a pinned IPv6-literal handle connects to that address with no resolve entry',
+	array( $pinned, array_key_exists( CURLOPT_RESOLVE, $options ), $options[ CURLOPT_PROTOCOLS ], $accepted( $server6 ) ),
+	array( true, false, CURLPROTO_HTTPS, 1 )
+);
+fclose( $server6 );
 
+// ---------------------------------------------------------------------------
+// Live concurrent curl_multi + Fibers + AbortSignal + streaming + body tests
+// ---------------------------------------------------------------------------
 $server_script = <<<'PHP'
 <?php
 $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
@@ -529,6 +549,7 @@ $proc  = proc_open(
 	),
 	$pipes
 );
+check( 'local async HTTP test server starts', is_resource( $proc ) );
 $test_port = (int) trim( (string) fgets( $pipes[1] ) );
 check( 'local async HTTP test server bound a port', $test_port > 0, $test_port );
 $test_origin = "https://async-origin.example:{$test_port}";
@@ -548,6 +569,7 @@ Fetch::$configure_curl = static function ( \CurlHandle $curl, string $url ): voi
 };
 
 try {
+	// 1. Concurrent Promise.all([fetch(a), fetch(b), fetch(c)]) executes in parallel.
 	$started    = microtime( true );
 	$concurrent = JsJobs::run(
 		static fn () => JsJobs::async(
@@ -592,6 +614,7 @@ try {
 		round( $elapsed_ms, 1 ) . 'ms'
 	);
 
+	// 2. try { await fetch(badUrl); } catch (e) catches TypeError for scheme/SSRF/DNS/redirect/size failures.
 	$caught_errors = JsJobs::run(
 		static fn () => JsJobs::async(
 			static function () use ( $test_origin ): array {
@@ -631,17 +654,20 @@ try {
 		)
 	);
 
+	// 3. AbortSignal: pre-aborted, in-flight AbortController.abort(), and AbortSignal.timeout().
 	$abort_started = microtime( true );
 	$abort_results = JsJobs::run(
 		static fn () => JsJobs::async(
 			static function () use ( $test_origin ): array {
 				$out = array();
+				// Pre-aborted signal.
 				try {
 					JsJobs::await( Fetch::call( $test_origin . '/echo', array( 'signal' => JsAbortSignal::aborted() ) ) );
 					$out['pre'] = 'ok';
 				} catch ( JsError $e ) {
 					$out['pre'] = $e->jsName;
 				}
+				// In-flight AbortController triggered via timer.
 				$controller = new JsAbortController();
 				Timers::set(
 					static function () use ( $controller ): void {
@@ -658,6 +684,7 @@ try {
 				} catch ( JsError $e ) {
 					$out['controller'] = $e->jsName;
 				}
+				// In-flight AbortSignal.timeout().
 				try {
 					JsJobs::await( Fetch::call( $test_origin . '/slow', array( 'signal' => JsAbortSignal::timeout( 50 ) ) ) );
 					$out['timeout'] = 'ok';
@@ -685,6 +712,7 @@ try {
 		round( $abort_ms, 1 ) . 'ms'
 	);
 
+	// 4. Streaming res.body (ReadableStream fed by CURLOPT_WRITEFUNCTION).
 	$stream_chunks = JsJobs::run(
 		static fn () => JsJobs::async(
 			static function () use ( $test_origin ): array {
@@ -712,6 +740,9 @@ try {
 	);
 	eq( 'res.body streams the full body across multiple chunks', $stream_chunks['joined'], 'part1:part2:part3' );
 	check( 'res.body yields multiple streamed chunks progressively', count( $stream_chunks['chunks'] ) >= 2, $stream_chunks['chunks'] );
+	eq( 'res.bodyUsed is true after reading res.body', $stream_chunks['bodyUsed'], true );
+
+	// 5. FormData, Blob, and Uint8Array request bodies.
 	$body_results = JsJobs::run(
 		static fn () => JsJobs::async(
 			static function () use ( $test_origin ): array {
@@ -780,14 +811,17 @@ try {
 		)
 	);
 
+	// 6. FetchResponse body consumption state: no fresh stream after text(), locked != bodyUsed, null body reusable.
 	$response_state = JsJobs::run(
 		static fn () => JsJobs::async(
 			static function () use ( $test_origin ): array {
+				// String-backed response: reading text() prevents body() from exposing a fresh readable stream.
 				$r_str     = FetchResponse::from( 'hello' );
 				$first     = JsJobs::await( $r_str->text() );
 				$after_rd  = $r_str->body()->getReader();
 				$after_res = JsJobs::await( $after_rd->p['read']() );
 
+				// Locked but unread stream: bodyUsed is false, text() rejects while locked, succeeds after releaseLock().
 				$r_lock      = FetchResponse::from( 'locked-ok' );
 				$lock_rd     = $r_lock->body()->getReader();
 				$used_locked = $r_lock->bodyUsed();
@@ -800,6 +834,7 @@ try {
 				$lock_rd->p['releaseLock']();
 				$after_unlock = JsJobs::await( $r_lock->text() );
 
+				// Null body (204): reusable across text() calls; empty non-null string body: one-shot.
 				$r_204      = JsJobs::await( Fetch::call( $test_origin . '/no-content' ) );
 				$nc_1       = JsJobs::await( $r_204->text() );
 				$nc_used    = $r_204->bodyUsed();
@@ -841,6 +876,7 @@ try {
 		)
 	);
 
+	// 7. JsFormData live iteration and streaming byte-limit enforcement during encode().
 	$live_form = new JsFormData();
 	$live_form->append( 'a', '1' );
 	$live_form->append( 'b', '2' );
@@ -881,6 +917,7 @@ try {
 	}
 	eq( 'JsFormData::encode enforces upload byte limit before copying oversized parts', $huge_code, 'sp_fetch_payload_too_large' );
 
+	// 8. App::serveRoute keeps the fetch scheduler alive for streaming returns and preserves raw binary bytes + BOM.
 	$route_store = new class() implements Store {
 		public function transaction( callable $fn ): mixed {
 			return $fn();
@@ -977,8 +1014,10 @@ try {
 		null,
 		'https://site.example/proxy'
 	);
+	eq( 'App::serveRoute returns 200 for a route returning an in-flight streaming FetchResponse', $proxy_status, 200 );
 	eq( 'App::serveRoute preserves raw binary bytes and UTF-8 BOM without UTF-8 decoding', bin2hex( $proxy_b ), bin2hex( "\xEF\xBB\xBF\xFF\xFE\x00\x80\x81" ) );
 
+	// 8b. Routed gzip responses strip content-encoding and content-length while keeping JS response.headers intact.
 	$gzip_direct = JsJobs::run(
 		static fn () => JsJobs::async(
 			static function () use ( $test_origin ): array {
@@ -1051,6 +1090,7 @@ try {
 		)
 	);
 
+	// 9. Nested Html::component keeps the fetch scheduler alive until placed children finish reading streamed bodies.
 	$child_component  = static fn ( JsObject $props ): JsPromise => JsJobs::async(
 		static fn (): Html => Html::element( 'span', array(), JsJobs::await( $props->p['res']->text() ) )
 	);
@@ -1063,6 +1103,7 @@ try {
 	$rendered_nested  = Html::component( $parent_component, new JsObject() )->html();
 	eq( 'nested Html::component reads an in-flight streamed FetchResponse from its parent', $rendered_nested, '<div><span>part1:part2:part3</span></div>' );
 
+	// 10. Due timer chains do not starve pending fetches, and timer waits behind fetches respect SP_TIMER_BUDGET_MS.
 	$chain_result = JsJobs::run(
 		static fn () => JsJobs::async(
 			static function () use ( $test_origin ): array {
@@ -1094,6 +1135,7 @@ try {
 	$prev_budget = getenv( 'SP_TIMER_BUDGET_MS' );
 	putenv( 'SP_TIMER_BUDGET_MS=5' );
 	try {
+		// Pending timer waiting behind a slow fetch enforces the timer budget.
 		$budget_error = '';
 		try {
 			Timers::run(
@@ -1123,6 +1165,7 @@ try {
 		}
 		eq( 'timer wait behind a pending fetch is refused when SP_TIMER_BUDGET_MS is exceeded', $budget_error, 'RangeError' );
 
+		// A fetch with NO pending timer is NOT charged against SP_TIMER_BUDGET_MS.
 		$fetch_only = Timers::run(
 			static fn () => JsJobs::run(
 				static fn () => JsJobs::async(
@@ -1139,6 +1182,7 @@ try {
 		putenv( false === $prev_budget ? 'SP_TIMER_BUDGET_MS' : 'SP_TIMER_BUDGET_MS=' . $prev_budget );
 	}
 
+	// 11. CWE-863: Honor WordPress WP_HTTP_BLOCK_EXTERNAL / WP_ACCESSIBLE_HOSTS on initial requests and redirects.
 	if ( ! defined( 'WP_HTTP_BLOCK_EXTERNAL' ) ) {
 		define( 'WP_HTTP_BLOCK_EXTERNAL', true );
 	}
@@ -1146,6 +1190,7 @@ try {
 		define( 'WP_ACCESSIBLE_HOSTS', 'async-origin.example,*.allowed.example' );
 	}
 	if ( ! class_exists( 'WP_Http', false ) ) {
+		// Minimal WordPress WP_Http::block_request() equivalent for standalone PHP testing.
 		class WP_Http {
 			public function block_request( string $uri ): bool {
 				if ( ! defined( 'WP_HTTP_BLOCK_EXTERNAL' ) || ! WP_HTTP_BLOCK_EXTERNAL ) {
@@ -1176,6 +1221,7 @@ try {
 		default => array(),
 	};
 	try {
+		// First exercise the direct `class_exists( '\WP_Http', false )` path before `_wp_http_get_object` exists.
 		$wp_target_check = static function ( string $url ): array|string {
 			try {
 				return Fetch::target( $url );
@@ -1216,9 +1262,11 @@ try {
 		static fn () => JsJobs::async(
 			static function () use ( $test_origin ): array {
 				$out = array();
+				// Allowlisted host on initial request succeeds.
 				$ok             = JsJobs::await( Fetch::call( $test_origin . '/echo' ) );
 				$out['allowed'] = $ok->status;
 
+				// Non-allowlisted host on initial request is refused before connecting.
 				try {
 					JsJobs::await( Fetch::call( 'https://blocked.example/secret' ) );
 					$out['blockedInitial'] = 'ok';
@@ -1226,6 +1274,7 @@ try {
 					$out['blockedInitial'] = array( $e->jsName, $e->errorCode );
 				}
 
+				// Allowlisted host redirecting to a non-allowlisted host is refused on the redirect hop.
 				try {
 					JsJobs::await( Fetch::call( $test_origin . '/redirect?to=' . rawurlencode( 'https://blocked.example/secret' ) ) );
 					$out['blockedRedirect'] = 'ok';
@@ -1233,6 +1282,7 @@ try {
 					$out['blockedRedirect'] = array( $e->jsName, $e->errorCode );
 				}
 
+				// Allowlisted host redirecting to an allowlisted host succeeds.
 				$redir_ok               = JsJobs::await( Fetch::call( $test_origin . '/redirect?to=/echo' ) );
 				$out['allowedRedirect'] = array( $redir_ok->status, $redir_ok->redirected );
 

@@ -1,4 +1,8 @@
 <?php
+// Phase 4 identity hardening checks on real WordPress + MariaDB:
+//  - Bearer::resolve() never falls back to a WordPress login cookie on an invalid/expired/revoked/suspended Bearer
+//  - SP_IDENTITY_MASTER_KEY versioned key wrapping + legacy wp_salt fallback + lazy re-seal + salt rotation safety
+//  - SP_TRUSTED_PROXIES proxy-aware IP extraction + atomic Security::reserve()/release()
 declare(strict_types=1);
 require __DIR__ . '/bootstrap.php';
 use SpacePress\Identity\{Bearer, Keys, OAuth, Plugin, Security};
@@ -14,6 +18,7 @@ $uid = wp_insert_user(
 );
 check( is_int( $uid ), 'created test user' );
 
+// 1. Bearer::resolve() cookie-fallback leak
 $savedAuth = $_SERVER['HTTP_AUTHORIZATION'] ?? null;
 try {
 	$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer invalid.jwt.token';
@@ -60,6 +65,7 @@ try {
 	Bearer::resolve( 0 );
 }
 
+// 2. Versioned SP_IDENTITY_MASTER_KEY wrapping, legacy fallback, lazy re-seal & salt rotation
 $savedKeys  = get_option( 'sp_identity_signing_keys', array() );
 $masterKey  = '';
 $keyFilter  = static function () use ( &$masterKey ): string {
@@ -101,6 +107,7 @@ try {
 	update_option( 'sp_identity_signing_keys', $savedKeys, false );
 }
 
+// 3. SP_TRUSTED_PROXIES & atomic reserve/release on MariaDB
 $savedServer = array(
 	'REMOTE_ADDR'           => $_SERVER['REMOTE_ADDR'] ?? null,
 	'HTTP_X_FORWARDED_FOR'  => $_SERVER['HTTP_X_FORWARDED_FOR'] ?? null,
@@ -132,6 +139,7 @@ try {
 	}
 	check( 4 === $allowed, 'atomic reserve() enforces strict max=4' );
 
+	// Window-bound release does not decrement a newer window.
 	$clock          = 20000;
 	Security::$clock = static function () use ( &$clock ): int {
 		return $clock;

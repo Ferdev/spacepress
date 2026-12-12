@@ -23,6 +23,7 @@ pub const RESERVED_SP_SEGMENTS: &[&str] = &[
     "robots.txt",
     "favicon.ico",
     "sitemap.xml",
+    // Core rewrite bases: author, term, search, paging, comment and embed archives.
     "author",
     "category",
     "tag",
@@ -37,12 +38,36 @@ pub const RESERVED_SP_SEGMENTS: &[&str] = &[
     "wp-trackback.php",
     "wp-comments-post.php",
     "wp-mail.php",
+    // The host's and SpacePress's own entry points.
     ".well-known",
     "identity",
     "index.php",
     "wp-config.php",
     "auth",
 ];
+
+/// Segments reserved from `sp/app/` only when the app uses WordPress's native `posts` collection.
+pub const RESERVED_NATIVE_POST_SEGMENTS: &[&str] = &["feed"];
+
+/// Whether a first path segment is reserved from `sp/app/` routes.
+/// Genuine WordPress and SpacePress control boundaries are always reserved; `/feed` is reserved
+/// only when the app declares WordPress's native `posts` collection.
+pub fn is_app_reserved(segment: &str, has_native_posts: bool) -> bool {
+    RESERVED_SP_SEGMENTS.iter().any(|r| r.eq_ignore_ascii_case(segment))
+        && (has_native_posts
+            || !RESERVED_NATIVE_POST_SEGMENTS
+                .iter()
+                .any(|r| r.eq_ignore_ascii_case(segment)))
+}
+
+/// The first path segments reserved from `sp/app/` routes for an app.
+pub fn app_reserved_segments(has_native_posts: bool) -> Vec<&'static str> {
+    RESERVED_SP_SEGMENTS
+        .iter()
+        .copied()
+        .filter(|segment| has_native_posts || !RESERVED_NATIVE_POST_SEGMENTS.contains(segment))
+        .collect()
+}
 
 /// What the pattern may refer to on its kind.
 pub struct UrlKind<'a> {
@@ -81,6 +106,7 @@ pub fn overlaps(a: &[Segment], b: &[Segment]) -> bool {
     }
     match (tail(a), tail(b)) {
         (false, false) => a.len() == b.len(),
+        // `:path` needs at least one segment of its own.
         (true, false) => b.len() > fa,
         (false, true) => a.len() > fb,
         (true, true) => true,
@@ -135,6 +161,8 @@ pub fn check(pattern: &str, kind: &UrlKind<'_>) -> Result<Vec<Segment>, Invalid>
             "remove the extra `/`",
         ));
     }
+    // A hierarchical kind may own the site root, as WordPress's Pages do (`/about/team`): its items
+    // take the paths WordPress's own rules leave unmatched, after every other kind's pattern.
     if segments == [":path"] {
         if !kind.hierarchical {
             return Err(invalid(
@@ -227,6 +255,7 @@ pub fn check(pattern: &str, kind: &UrlKind<'_>) -> Result<Vec<Segment>, Invalid>
     Ok(shape)
 }
 
+/// A placeholder naming a field: a scalar field, or `<field>.slug` through a reference.
 fn placeholder(name: &str, pattern: &str, kind: &UrlKind<'_>) -> Result<(), Invalid> {
     let (field, through) = match name.split_once('.') {
         Some((field, rest)) => (field, Some(rest)),
@@ -372,7 +401,7 @@ pub fn frontend_url(value: &str) -> Result<String, Invalid> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Segment::Literal as L;
+    use Segment::{Literal as L, Path, Placeholder as P};
 
     fn required(name: &str, ty: ColType) -> Column {
         let mut col = Column::new(name, ty);
@@ -435,6 +464,21 @@ mod tests {
 
     fn message(pattern: &str) -> String {
         post(pattern).expect_err(pattern).message
+    }
+
+    #[test]
+    fn patterns_return_their_segments() {
+        assert_eq!(post("/blog/:slug").unwrap(), [L("blog".into()), P]);
+        assert_eq!(post("/n/:year/:month/:slug").unwrap(), [L("n".into()), P, P, P]);
+        assert_eq!(post("/by/:author.slug/:slug").unwrap(), [L("by".into()), P, P]);
+        assert_eq!(post("/top/:rank/:id").unwrap(), [L("top".into()), P, P]);
+        assert_eq!(
+            post("/v1.0/~a_b-c/:slug").unwrap(),
+            [L("v1.0".into()), L("~a_b-c".into()), P]
+        );
+        assert_eq!(post("/d/:publishedAt/:slug").unwrap(), [L("d".into()), P, P]);
+        assert_eq!(checked("/docs/:path", false, true).unwrap(), [L("docs".into()), Path]);
+        assert_eq!(checked("/:path", false, true).unwrap(), [Path]);
     }
 
     #[test]
@@ -504,6 +548,7 @@ mod tests {
         assert!(!overlap("/blog/:slug", "/blog/:year/:slug"));
         assert!(!overlaps(&seg("/docs/:path"), &[L("docs".into())]));
         assert!(!overlap("/docs/:path", "/guide/:path"));
+        // The site root overlaps every pattern; extract lets one root kind sit beneath the others.
         assert!(overlap("/:path", "/docs/:path"));
         assert!(overlap("/:path", "/:path"));
     }

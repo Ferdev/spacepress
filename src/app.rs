@@ -118,6 +118,7 @@ pub struct Table {
 /// with (spec §5: wp-admin, login, REST and media keep working in every mode).
 pub use crate::kind_url::RESERVED_SP_SEGMENTS as RESERVED_SP;
 
+/// Names that look like a route file but aren't one, with the fix.
 const MISNAMED: &[(&str, &str)] = &[
     ("page.ts", "a page renders JSX: name it page.tsx"),
     ("page.jsx", "SpacePress compiles TypeScript: name it page.tsx"),
@@ -177,6 +178,8 @@ pub fn discover(fs: &dyn Fs, first: &Path) -> std::result::Result<Table, Vec<Dia
     );
     table.files.sort();
     table.files.dedup();
+    // A layout, guard or error page that no route sits under never runs: say so instead of
+    // building a file that does nothing.
     for file in &table.files {
         let used = table
             .routes
@@ -193,6 +196,8 @@ pub fn discover(fs: &dyn Fs, first: &Path) -> std::result::Result<Table, Vec<Dia
             ));
         }
     }
+    // Two files claiming one URL: `(a)/x/page.tsx` and `(b)/x/page.tsx`, or a page and a handler.
+    // Param names don't matter for matching, so `/blog/[id]` and `/blog/[slug]` collide too.
     let mut shapes: Vec<(String, &Route)> = Vec::new();
     for route in &table.routes {
         let shape = shape(&route.segments);
@@ -207,6 +212,7 @@ pub fn discover(fs: &dyn Fs, first: &Path) -> std::result::Result<Table, Vec<Dia
             shapes.push((shape, route));
         }
     }
+    // `[[...x]]` at /docs also matches /docs itself, which a sibling page would claim.
     for route in &table.routes {
         if let Some(Segment::OptionalCatchAll(_)) = route.segments.last() {
             let parent = &route.segments[..route.segments.len() - 1];
@@ -245,6 +251,8 @@ fn shape(segments: &[Segment]) -> String {
         .collect()
 }
 
+/// Left to right, literal before param before catch-all; the runtime walks routes in this order and
+/// takes the first match, so `/notes/featured` wins over `/notes/[slug]`.
 fn specificity(segments: &[Segment]) -> Vec<u8> {
     let mut out: Vec<u8> = segments
         .iter()
@@ -255,6 +263,8 @@ fn specificity(segments: &[Segment]) -> Vec<u8> {
             Segment::OptionalCatchAll(_) => 3,
         })
         .collect();
+    // A route ends after its last segment: shorter routes sort after longer ones that share
+    // their prefix, which only matters between a catch-all and its siblings.
     out.push(4);
     out
 }
@@ -368,6 +378,8 @@ fn walk(
         }
         (false, false) => {}
     }
+    // `page.md`: a page whose content a WordPress Page holds. No module is loaded for it, so it
+    // is a route without an entry in `table.files`.
     if has(crate::content_page::FILE) {
         let file = dir.join(crate::content_page::FILE);
         match ["page.tsx", "route.ts"].into_iter().find(|n| has(n)) {
@@ -404,13 +416,13 @@ fn walk(
         if root
             && segments.is_empty()
             && let Some(Segment::Literal(l)) = &segment
-            && RESERVED_SP.contains(&l.as_str())
+            && crate::kind_url::is_app_reserved(l, false)
         {
             diags.push(located(
                 fs,
                 &path,
                 format!("sp/app/{name}/ would shadow /{name}, which WordPress or SpacePress serves"),
-                "rename the folder; wp-admin, login, REST, feeds and SpacePress's own paths stay reachable in every mode",
+                "rename the folder; wp-admin, login, REST and SpacePress's own paths stay reachable in every mode",
             ));
             continue;
         }
@@ -722,6 +734,8 @@ pub fn serves_kind_url(route: &Route, pattern: &str) -> Option<Vec<(String, Stri
     for (part, segment) in parts.iter().zip(&route.segments) {
         match (part.strip_prefix(':'), segment) {
             (None, Segment::Literal(l)) if l == part => {}
+            // `[[...path]]` too: its empty match (`/docs`) finds no item and is a 404, so the
+            // landing page stays its own `sp/app/docs/page.tsx`.
             (Some("path"), Segment::CatchAll(p) | Segment::OptionalCatchAll(p)) => {
                 bound.push(("path".to_string(), p.clone()))
             }
@@ -775,5 +789,40 @@ mod tests {
         for bad in ["post-[slug]", "@modal", "(.)photo", "About", "[]", "[a-b]", "x."] {
             assert!(parse_segment(bad).is_err(), "{bad} should be refused");
         }
+    }
+
+    #[test]
+    fn patterns_spell_each_segment_kind() {
+        let route = |segments| Route {
+            segments,
+            kind: RouteKind::Page,
+            file: "app/x/page.tsx".into(),
+            layouts: vec![],
+            error: None,
+        };
+        assert_eq!(route(vec![]).pattern(), "/");
+        assert_eq!(
+            route(vec![
+                Segment::Literal("blog".into()),
+                Segment::Param("year".into()),
+                Segment::CatchAll("rest".into())
+            ])
+            .pattern(),
+            "/blog/:year/*rest"
+        );
+        assert_eq!(route(vec![Segment::OptionalCatchAll("p".into())]).pattern(), "/**p");
+    }
+
+    #[test]
+    fn literal_routes_sort_before_dynamic_ones() {
+        let mut v = [
+            vec![Segment::Literal("notes".into()), Segment::Param("slug".into())],
+            vec![Segment::Literal("notes".into()), Segment::Literal("featured".into())],
+            vec![Segment::Literal("notes".into())],
+        ];
+        v.sort_by_key(|s| specificity(s));
+        let order: Vec<String> = v.iter().map(|s| pattern(s)).collect();
+        let at = |p: &str| order.iter().position(|x| x == p).unwrap();
+        assert!(at("/notes/featured") < at("/notes/:slug"));
     }
 }

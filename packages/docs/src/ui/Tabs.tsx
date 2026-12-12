@@ -1,3 +1,6 @@
+// Tabs: each `Tab` is a panel. The server renders every panel with its title, so the page reads
+// and prints without JavaScript; `DocsEnhancements` turns the titles into a tab strip and keeps the
+// choice in `?<param>=` when `param` is set.
 import type { ReactNode } from "spacepress/app";
 
 export function Tabs({ param, children }: { param?: string; children?: ReactNode }) {

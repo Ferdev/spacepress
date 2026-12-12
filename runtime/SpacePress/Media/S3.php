@@ -10,6 +10,7 @@ use SpacePress\Vendor\AsyncAws\S3\S3Client;
 use SpacePress\Vendor\AsyncAws\Core\Credentials\Credentials;
 use SpacePress\Vendor\Symfony\Component\HttpClient\HttpClient;
 
+/** Bytes only. Identity, grants and metadata belong to the existing database owners. */
 final class S3 {
 
 	private readonly S3Client $client;
@@ -36,11 +37,13 @@ final class S3 {
 			$this->client = new S3Client(
 				$options,
 				$credentials,
-				HttpClient::create(
-					array(
-						'timeout'      => 15,
-						'max_duration' => 120,
-						'buffer'       => false,
+				new S3Egress(
+					HttpClient::create(
+						array(
+							'timeout'      => 15,
+							'max_duration' => 120,
+							'buffer'       => false,
+						)
 					)
 				)
 			);
@@ -85,6 +88,7 @@ final class S3 {
 		}
 	}
 
+	/** Resolve provider headers before emitting any response. Stream without a full-body buffer. */
 	public function stream( string $key ): \Closure {
 		try {
 			$result = $this->client->getObject(
@@ -111,6 +115,7 @@ final class S3 {
 		};
 	}
 
+	/** Read every chunk before a revision commits. A provider outage leaves the revision untouched. */
 	public function intact( string $key, int $size, ?string $digest ): bool {
 		try {
 			$result = $this->client->getObject(
@@ -174,6 +179,7 @@ final class S3 {
 		}
 	}
 
+	/** One bounded page. The caller owns durable continuation and the reference check. */
 	public function page( string $prefix, ?string $cursor ): array {
 		try {
 			$result  = $this->client->listObjectsV2(

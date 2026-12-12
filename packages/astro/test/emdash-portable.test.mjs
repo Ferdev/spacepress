@@ -1,3 +1,5 @@
+// Pure helpers of the portable text renderers. Runs without a site:
+//   node --test packages/astro/test/emdash-portable.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolveBlockRenderer } from "../src/emdash/portable/components/blocks.ts";

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SpacePress;
 
+/** An error that maps directly onto an RFC 9457 problem response. */
 class HttpError extends \Exception {
 
 	public function __construct(
@@ -11,8 +12,9 @@ class HttpError extends \Exception {
 		public readonly string $errorCode, // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
 		string $message,
 		public readonly ?string $pointer = null,
+		?\Throwable $previous = null,
 	) {
-		parent::__construct( $message );
+		parent::__construct( $message, 0, $previous );
 	}
 
 	public static function invalidInput( string $message, ?string $pointer = null ): self {

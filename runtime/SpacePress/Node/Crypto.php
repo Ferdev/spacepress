@@ -16,6 +16,7 @@ use SpacePress\JsObject;
 use SpacePress\JsTypedArray;
 use SpacePress\JsUndefined;
 
+/** Node crypto exports implemented by PHP's hash and random extensions. */
 final class Crypto {
 	private const HASHES           = array(
 		'md5'        => 'md5',

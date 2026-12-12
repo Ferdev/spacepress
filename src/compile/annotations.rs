@@ -1,3 +1,4 @@
+//! Type-only normalization. OXC syntax and spans survive until every argument is bound.
 use super::*;
 
 #[derive(Clone)]
@@ -53,11 +54,17 @@ impl Compiler<'_, '_> {
         result
     }
 
+    /// PHP compilation and cached class shapes need runtime types even when class
+    /// dispatch reenters compilation from inside an alias normalization.
     pub(super) fn resolve_runtime_ann(&mut self, a: &TyAnn, module: usize) -> Result<Ty> {
         self.resolve_annotation_root(a, module).map(runtime_type)
     }
 
+    /// Resolve the authored domain before PHP/wire null normalization.
     pub(super) fn resolve_annotation_root(&mut self, a: &TyAnn, module: usize) -> Result<Ty> {
+        // Each annotation is a new root, even when class dispatch reaches
+        // it while another annotation is being normalized. Restore both budgets
+        // before propagating errors; class readiness guards remain independent.
         let saved = (self.annotation_depth, self.annotation_steps);
         (self.annotation_depth, self.annotation_steps) = (0, 0);
         let result = self.resolve_ann(a, module, &HashMap::new());
@@ -139,6 +146,8 @@ impl Compiler<'_, '_> {
                     }
                     return Ok(self.classes[&id].instance.clone());
                 }
+                // The context and request types `"first"` exports, so a helper can take what a
+                // handler received: `HookCtx<T>`, `AccessCtx<T>` and `ValidateCtx` take the data.
                 if let Some(imported) = self.sp_type_import(module, name).as_deref().filter(|imported| {
                     matches!(
                         *imported,
@@ -175,6 +184,8 @@ impl Compiler<'_, '_> {
                         return Ok(ty);
                     }
                 }
+                // `StaticParams` (from `./$types`) or `StaticParams<"blog/[slug]">`: the list a
+                // prebuilt page's `staticParams` returns, one entry of that route's params per page.
                 if self.sp_type_import(module, name).as_deref() == Some("StaticParams") {
                     let file = match args.as_slice() {
                         [TyAnn::StrLit(id)] => self
@@ -232,6 +243,7 @@ impl Compiler<'_, '_> {
                                 }
                             }
                         }
+                        // `"spacepress/app"`'s content types (`NavItem`, `PagerLink`, `Heading`, `ApiReference`, ...).
                         if let Stmt::Import { source, specs, .. } = stmt
                             && source == crate::loader::APP_MODULE
                         {
@@ -318,9 +330,13 @@ impl Compiler<'_, '_> {
                     ("URLSearchParams", []) => Ty::UrlParams,
                     ("Response", []) => Ty::Host(types::HostTy::Response),
                     ("Headers", []) => Ty::Host(types::HostTy::Headers),
+                    // Bytes are checked JavaScript values in typed code (compile/host.rs).
                     ("Buffer" | "Uint8Array" | "ArrayBuffer" | "TextEncoder" | "TextDecoder", []) => Ty::Dynamic,
+                    // The built-in subclasses are the same runtime value as `Error`; `name` tells them apart.
                     (name, []) if ERROR_CONSTRUCTORS.contains(&name) => Ty::Error,
+                    // JSX's result type, with the names TypeScript's React typings use for it.
                     ("JSX.Element" | "React.JSX.Element" | "React.ReactElement" | "ReactElement", []) => Ty::Html,
+                    // Anything React can render. Arrays nest one level here; deeper nesting is `unknown`.
                     ("React.ReactNode" | "ReactNode", []) => {
                         let leaf = Ty::union([
                             Ty::Html,
@@ -449,8 +465,10 @@ impl Compiler<'_, '_> {
                         )?;
                         let collection = &self.schema.collections[&table];
                         if name == "InferInsertModel" && collection.localized {
+                            // Both authored translation alternatives copy their column domains.
                             model_work(&collection.columns, *qspan, &mut self.annotation_steps)?;
                         } else if collection.localized {
+                            // The finite translations map repeats the primary-key domain.
                             let primary = collection.primary_key().expect("primary key");
                             for _ in collection.columns["locale"].enum_values.as_ref().expect("locales") {
                                 model_column_work(primary, *qspan, &mut self.annotation_steps)?;
@@ -565,6 +583,9 @@ impl Compiler<'_, '_> {
                 no,
                 span,
             } => {
+                // Preserve the distinction between a naked parameter and structural wrappers.
+                // Alias/union/index expressions can reduce to a parameter before instantiation
+                // in TypeScript. Refuse those check positions until that provenance is modeled.
                 let parameter = match check.as_ref() {
                     TyAnn::Ref(name, args, _) if args.is_empty() && generics.contains_key(name) => Some(name),
                     _ => None,
@@ -677,11 +698,13 @@ impl Compiler<'_, '_> {
         err(span, format!("unknown type `{name}`"))
     }
 
+    /// The `"first"` export a local type name was imported as, if it was.
     fn sp_type_import(&self, module: usize, name: &str) -> Option<String> {
         self.ev_program().modules[module]
             .body
             .iter()
             .find_map(|stmt| match stmt {
+                // "spacepress/server", "spacepress/app", and generated "./$types" re-export route/context types.
                 Stmt::Import { source, specs, .. }
                     if source == crate::loader::SP_MODULE
                         || source == crate::loader::SERVER_MODULE
@@ -846,6 +869,8 @@ fn map_objects(
     }
 }
 
+/// Unlike runtime assignment (which protects exact mutable shapes), type-level extends
+/// is structural and permits extra fields. It never supplies an access/completion proof.
 pub(super) fn structural_extends(a: &Ty, b: &Ty) -> bool {
     if a == b || *a == Ty::Never || *b == Ty::Unknown {
         return true;
@@ -887,6 +912,8 @@ pub(super) fn structural_extends(a: &Ty, b: &Ty) -> bool {
             xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| structural_extends(a, b))
         }
         (Ty::NumLit(_), Ty::Num) | (Ty::StrLit(_), Ty::Str) | (Ty::BoolLit(_), Ty::Bool) => true,
+        // Runtime assignment includes PHP representation conversions (Date to number).
+        // Those conversions must never decide a TypeScript constraint or conditional.
         _ => false,
     }
 }
@@ -965,6 +992,8 @@ fn check_structural_predicate(a: &Ty, b: &Ty, span: Span) -> Result<()> {
     Ok(())
 }
 
+// Restrict fresh mapped key sets to syntax whose reduction cannot hide keyof
+// provenance. In particular, `keyof T | never` is not a literal union here.
 fn literal_key_domain(a: &TyAnn) -> bool {
     match a {
         TyAnn::StrLit(_) | TyAnn::Never => true,
@@ -1027,6 +1056,7 @@ fn model_work(columns: &IndexMap<String, Column>, span: Span, steps: &mut usize)
 fn model_column_work(col: &Column, span: Span, steps: &mut usize) -> Result<()> {
     type_step(steps, span)?;
     if let Some(values) = &col.enum_values {
+        // Finite values and the localized translation map are materialized too.
         for _ in values {
             type_step(steps, span)?;
             type_step(steps, span)?;
@@ -1060,6 +1090,9 @@ fn intersect(a: Ty, b: Ty, span: Span, steps: &mut usize) -> Result<Ty> {
     if a == Ty::Never || b == Ty::Never {
         return Ok(Ty::Never);
     }
+    // Bound candidates before cloning or distributing either operand. Even
+    // distinct small unions can otherwise create an exponential number of
+    // objects while visiting only a handful of source annotations.
     let alternatives = |t: &Ty| match t {
         Ty::Union(parts) => parts.len(),
         _ => 1,
@@ -1138,6 +1171,7 @@ fn without_undefined(t: Ty) -> Ty {
     Ty::union(union_parts(t).into_iter().filter(|t| *t != Ty::Undefined))
 }
 
+/// Normalize runtime shapes while retaining JavaScript undefined identity.
 pub(super) fn runtime_type(t: Ty) -> Ty {
     match t {
         Ty::Void => Ty::Undefined,
@@ -1149,6 +1183,9 @@ pub(super) fn runtime_type(t: Ty) -> Ty {
             fields
                 .into_iter()
                 .map(|(k, (t, opt))| {
+                    // Optional presence also admits a present undefined value.
+                    // Keep this lift at the runtime boundary so Required can
+                    // remove optional undefined during annotation normalization.
                     let t = if opt { Ty::union([t, Ty::Undefined]) } else { t };
                     (k, (runtime_type(t), opt))
                 })

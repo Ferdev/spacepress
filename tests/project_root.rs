@@ -1,3 +1,5 @@
+//! Project-scoped discovery and reads stay inside the project's real directory: a symlink that leads
+//! out of it is refused by name (`spacepress::project_root`), one that stays inside is followed.
 #![cfg(all(unix, feature = "cli"))]
 
 use spacepress::{loader, pipeline};
@@ -14,6 +16,7 @@ const CONFIG: &str = "import { defineConfig } from 'spacepress'; export default 
 const LAYOUT: &str =
     "export default function Root({ children }: { children: JSX.Element }) { return <main>{children}</main>; }\n";
 
+/// A project with a root layout, and a folder beside it that is not part of it.
 fn project() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let work = tempfile::tempdir().unwrap();
     let project = work.path().join("app");
@@ -54,6 +57,7 @@ fn a_page_md_linked_from_outside_the_project_is_refused() {
 #[test]
 fn a_symlinked_route_folder_out_of_the_project_is_refused() {
     let (_work, project, outside) = project();
+    // `sp/app` itself is a link elsewhere: its routes are someone else's files.
     fs::remove_dir_all(project.join("sp/app")).unwrap();
     write(&outside, "layout.tsx", LAYOUT);
     write(
@@ -91,6 +95,7 @@ fn a_page_md_linked_inside_the_project_still_builds() {
 #[test]
 fn capture_refuses_route_files_and_folders_linked_from_outside_the_project() {
     let (work, project, outside) = project();
+    // A route file linked from elsewhere.
     fs::create_dir_all(project.join("sp/app/about")).unwrap();
     symlink(outside.join("about/page.md"), project.join("sp/app/about/page.md")).unwrap();
     let error = spacepress::host::sources(&project, &work.path().join("linked"))
@@ -99,6 +104,7 @@ fn capture_refuses_route_files_and_folders_linked_from_outside_the_project() {
     assert!(error.message.contains("outside the project"), "{}", error.message);
     assert!(!work.path().join("linked").exists());
 
+    // The whole route folder linked from elsewhere.
     fs::remove_dir_all(project.join("sp/app")).unwrap();
     write(&outside, "layout.tsx", LAYOUT);
     write(

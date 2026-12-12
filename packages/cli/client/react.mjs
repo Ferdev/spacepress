@@ -1,3 +1,12 @@
+// spacepress/react (and @spacepress/client/react): React hooks for SpacePress sites.
+//
+// In `spacepress build`, `"use client"` components that import `useLive`, `useMutation`, `useMount`,
+// `useEvent`, `sharedState`, and `uploadFile` here alongside `useState`, `useEffect`, and `useRef`
+// from `"react"` compile directly to WordPress Interactivity API stores with zero React shipped.
+//
+// In tests, Storybook, or external React frontends (Next.js, Vite, Astro islands), this module
+// provides real React implementations backed by `spacepress/client` (`@spacepress/client`).
+
 let boundClient = null;
 const QUERY_STATE = Symbol.for("sp/queryState");
 const CACHE_STATE = Symbol.for("sp/cacheState");
@@ -222,6 +231,7 @@ export function useMount(effect) {
     const cleanup = effect();
     if (typeof cleanup === "function") return cleanup;
   } catch {
+    // Let caller surface errors if run inside React lifecycle.
   }
 }
 

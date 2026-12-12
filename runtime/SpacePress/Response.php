@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SpacePress;
 
+/** An operation result, before either transport emits it. Streaming starts only after commit. */
 final class Response {
 
 	private function __construct(
@@ -18,6 +19,7 @@ final class Response {
 		return new self( $status, JsUndefined::Value === $data ? null : $data, $headers, null );
 	}
 
+	/** A raw string or deferred emitter; the emitter must not perform database mutations. */
 	public static function raw( string|\Closure $body, int $status = 200, array $headers = array() ): self {
 		return new self( $status, null, $headers, $body );
 	}
@@ -26,6 +28,7 @@ final class Response {
 		return new self( $this->status, $this->data, self::mergeHeaders( $this->headers, $headers ), $this->body );
 	}
 
+	/** @return array{int, array<string, string>, string|\Closure} */
 	public function http(): array {
 		return array(
 			$this->status,
@@ -34,6 +37,7 @@ final class Response {
 		);
 	}
 
+	/** Case-insensitive names; later sets win, including explicit overrides of transport defaults. */
 	public static function mergeHeaders( array ...$sets ): array { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Preserve the existing PHP method name.
 		$out   = array();
 		$names = array();

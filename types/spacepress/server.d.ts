@@ -1,3 +1,5 @@
+// "spacepress/server": server-only runtime APIs (compiled to PHP by SpacePress).
+// Never import this module from "use client" components or browser bundles.
 import type {
   AccessCtx,
   AnyFileBucket,

@@ -1,9 +1,18 @@
+// spacepress dev's reload client. It reads live.json, which `spacepress dev` rewrites beside this script,
+// from the site's own origin: the page reloads when a build changed the site, and a failed build's
+// errors are shown over the page until a build succeeds.
 (() => {
+  // A framed document follows its top window.
   if (window.top !== window.self) return;
   const source = new URL(document.currentScript.src);
+  // Beside this script, at the address the document itself was opened at: the same site whether
+  // that is Studio's own address or the one --url or --host announces, and never another origin.
   const state = new URL(new URL('live.json', source).pathname, location.origin);
+  // The build this document was rendered from: `<session>.<revision>`, as live.json names them.
   const rendered = source.searchParams.get('build');
   let loaded = rendered;
+  // One small static file from Studio, a few times a second while the tab is shown; less often
+  // while the site does not answer or no `spacepress dev` is watching.
   const QUICK = 250;
   const SLOW = 3000;
   const RELOADED = 'spacepress-dev-reloaded';
@@ -24,6 +33,7 @@
     shown = key;
     overlay?.remove();
     overlay = undefined;
+    // A dismissed error stays away until the build fails differently.
     if (!key || key === dismissed) return;
     dismissed = '';
 
@@ -82,10 +92,15 @@
     document.body.append(overlay);
   }
 
+  // The reload this tab already made for `build`, kept across it. A page that still carries another
+  // build afterwards is a stored copy (a cache in front of the site): reloading again would loop.
+  // A document rendered from the live build forgets it, so a page this tab shows again from history
+  // (Back restores it with its old build) still reloads for that build.
   function settled() {
     try {
       sessionStorage.removeItem(RELOADED);
     } catch {
+      // No storage: nothing was kept.
     }
   }
 
@@ -100,6 +115,7 @@
   }
 
   async function check() {
+    // A tab nobody looks at asks nothing; it catches up the moment it is shown.
     if (document.hidden) {
       waiting = true;
       return;
@@ -109,6 +125,7 @@
       const response = await fetch(state, { cache: 'no-store' });
       if (response.ok) live = await response.json();
     } catch {
+      // The site is restarting or stopped: ask again, less often.
     }
     if (live) {
       const build = `${live.session}.${live.revision}`;

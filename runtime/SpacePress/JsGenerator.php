@@ -16,6 +16,7 @@ final class JsGenerator {
 
 	public function __construct( private readonly \Generator $generator ) {}
 
+	/** A generator function value: each call creates a suspended generator object. */
 	public static function function( \Closure $body ): \Closure {
 		return static fn ( mixed ...$args ): self => new self( $body( ...$args ) );
 	}
@@ -77,6 +78,7 @@ final class JsGenerator {
 		try {
 			$step();
 		} catch ( JsGeneratorReturn $returned ) {
+			// return() finished every `finally` (which may have yielded on an earlier resume).
 			$this->done = true;
 			return self::result( $returned->value, true );
 		} catch ( \Throwable $error ) {

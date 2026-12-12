@@ -1,3 +1,4 @@
+// The pinned EmDash LiveSearch and WebMCP components both read this public response.
 import { search } from './client.js';
 export const prerender = false;
 export async function GET({ url }) {

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace SpacePress;
 
+/** DOM `AbortController`: owns one AbortSignal. */
 final class JsAbortController {
 
 	public readonly JsAbortSignal $signal;

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace SpacePress;
 
+/** A JavaScript DataView over a shared JsArrayBuffer. BigInt accessors are refused. */
 final class JsDataView {
 
 	private const TYPES = array(

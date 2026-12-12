@@ -4,18 +4,39 @@ declare(strict_types=1);
 
 namespace SpacePress;
 
+/**
+ * The global `fetch(url, init?)`: concurrent outbound HTTPS via `curl_multi` + PHP Fibers.
+ *
+ * The policy: HTTPS only, no URL credentials, no `localhost` names, and no address in a private,
+ * loopback, link-local, CGNAT, documentation, multicast or other special-purpose range, for IPv4
+ * and IPv6 (IPv4-mapped and 6to4 forms unwrapped). Redirects are followed here, at most three, and
+ * every hop is resolved and checked again, so a public URL cannot redirect into the network. The
+ * connection is pinned to the checked address (CURLOPT_RESOLVE + CURLOPT_PREREQFUNCTION +
+ * CURLINFO_PRIMARY_IP), so DNS cannot answer differently between the check and the connect.
+ * Request and response bodies are capped at 1 MiB (16 MiB in jobs), and the whole call at 10 s
+ * (60 s in jobs).
+ *
+ * `call()` returns a `JsPromise` that resolves to `FetchResponse` once response headers arrive,
+ * with `res.body` streaming chunks from `CURLOPT_WRITEFUNCTION` into a `JsReadableStream`.
+ * All failures reject with a `JsError` (`TypeError`, `AbortError`, or `TimeoutError`) carrying
+ * an optional HTTP problem `errorCode` for uncaught responses.
+ */
 final class Fetch {
 
 	public const TIMEOUT  = 10;
 	public const MAX_BODY = 1048576;
+	/** Relaxed limits inside background jobs (e.g. LLM / vision / bank API calls). */
 	public const JOB_TIMEOUT    = 60;
 	public const JOB_MAX_BODY   = 16777216;
 	public const MAX_REDIRECTS  = 3;
 	private static bool $in_job = false;
 
+	/** Active curl_multi handle for concurrent outbound fetches in the current request. */
 	private static ?\CurlMultiHandle $multi = null;
+	/** @var array<int, \stdClass> spl_object_id(CurlHandle) => transfer state */
 	private static array $transfers = array();
 
+	/** Run `$fn` with background-job outbound fetch limits (`JOB_TIMEOUT`, `JOB_MAX_BODY`). */
 	// phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid, Universal.NamingConventions.NoReservedKeywordParameterNames.fnFound -- Keep the existing public method signature.
 	public static function inJob( callable $fn ): mixed {
 		$previous     = self::$in_job;
@@ -39,7 +60,9 @@ final class Fetch {
 	private const METHODS       = array( 'GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS' );
 	private const DROP_REQUEST  = array( 'connection', 'content-length', 'host', 'keep-alive', 'proxy-authorization', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade' );
 	private const DROP_RESPONSE = array( 'connection', 'keep-alive', 'proxy-authenticate', 'set-cookie', 'set-cookie2', 'te', 'trailer', 'transfer-encoding', 'upgrade' );
+	/** Hosts the platform itself serves; a Space never reaches another Space through them. */
 	private const INTERNAL = array( 'space.fast', 'view.fast', 'atomicsites.net' );
+	/** [network, prefix] pairs of the IPv4 ranges fetch never connects to. */
 	private const DENIED_V4 = array(
 		array( '0.0.0.0', 8 ),
 		array( '10.0.0.0', 8 ),
@@ -59,6 +82,7 @@ final class Fetch {
 		array( '203.0.113.0', 24 ),
 		array( '224.0.0.0', 3 ),
 	);
+	/** From DENIED_IPV6_NETWORKS. IPv4-mapped addresses are checked as IPv4 first. */
 	private const DENIED_V6 = array(
 		array( '::', 96 ),
 		array( '::ffff:0:0', 96 ),
@@ -78,15 +102,23 @@ final class Fetch {
 		array( 'ff00::', 8 ),
 	);
 
+	/** @var null|\Closure(string): list<string> test seam for name resolution */
 	public static ?\Closure $resolver = null;
 
+	/** @var null|\Closure(\CurlHandle, string): void test seam to adjust handles for a local test origin */
 	public static ?\Closure $configure_curl = null;
 
+	/** Whether any outbound fetch transfers are currently in flight. */
 	// phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Match JsJobs camelCase helpers.
 	public static function hasPending(): bool {
 		return array() !== self::$transfers;
 	}
 
+	/**
+	 * Advance active `curl_multi` transfers, blocking up to `$timeout_sec` in `curl_multi_select()`
+	 * when no immediate progress occurred. Returns the milliseconds spent waiting (0.0 when no
+	 * blocking wait occurred).
+	 */
 	public static function step( float $timeout_sec = 0.05 ): float {
 		if ( null === self::$multi || array() === self::$transfers ) {
 			return 0.0;
@@ -119,6 +151,7 @@ final class Fetch {
 		return $waited_ms;
 	}
 
+	/** Clean up any remaining in-flight cURL handles at request end. */
 	public static function reset(): void {
 		if ( null !== self::$multi ) {
 			foreach ( self::$transfers as $transfer ) {
@@ -131,6 +164,10 @@ final class Fetch {
 		self::$transfers = array();
 	}
 
+	/**
+	 * @param JsObject|array{method?: mixed, headers?: mixed, body?: mixed, redirect?: mixed, signal?: mixed}|JsUndefined|null $init
+	 * @param list<string>|null $hosts a plugin's locked hosts: every hop must reach one of them
+	 */
 	public static function call( mixed $url, mixed $init = null, ?array $hosts = null ): JsPromise {
 		try {
 			if ( $url instanceof JsUrl ) {
@@ -141,6 +178,7 @@ final class Fetch {
 			}
 			$init = $init instanceof JsObject ? $init->p : ( is_array( $init ) ? $init : array() );
 			$init = array_filter( $init, static fn ( $v ): bool => JsUndefined::Value !== $v && null !== $v );
+			// The compiler refuses other keys in written-out init objects; a computed init is checked here.
 			$unknown = array_diff( array_keys( $init ), array( 'method', 'headers', 'body', 'redirect', 'signal' ) );
 			if ( array() !== $unknown ) {
 				throw new JsError( 'fetch() init option ' . reset( $unknown ) . ' isn\'t available in SpacePress code', 'TypeError' );
@@ -197,6 +235,7 @@ final class Fetch {
 					if ( $result instanceof FetchResponse ) {
 						return $result;
 					}
+					// Redirect hop.
 					$status   = $result['status'];
 					$location = $result['location'];
 					if ( 'error' === $redirect ) {
@@ -223,6 +262,11 @@ final class Fetch {
 		);
 	}
 
+	/**
+	 * Extract bytes and default Content-Type for supported fetch() request bodies.
+	 *
+	 * @param array<string, string> $headers
+	 */
 	private static function extract_body( mixed $body, array &$headers, int $max_bytes ): ?string {
 		if ( null === $body || JsUndefined::Value === $body ) {
 			return null;
@@ -255,6 +299,11 @@ final class Fetch {
 		throw new JsError( 'fetch() body must be a string, URLSearchParams, FormData, Blob, ArrayBuffer, or TypedArray', 'TypeError' );
 	}
 
+	/**
+	 * `headers` as an object, an array of pairs or a Headers, validated as Headers does.
+	 *
+	 * @return array<string, string> lowercase names
+	 */
 	private static function request_headers( mixed $headers ): array {
 		$out = array();
 		foreach ( ( new FetchHeaders( $headers ) )->sorted() as $name => $value ) {
@@ -266,10 +315,29 @@ final class Fetch {
 		return $out;
 	}
 
-	public static function target( string $url, ?array $hosts = null ): array {
-		$parts = parse_url( $url );
-		if ( ! is_array( $parts ) || strtolower( $parts['scheme'] ?? '' ) !== 'https' || ! isset( $parts['host'] ) ) {
-			throw self::refuse( 'sp_fetch_scheme_denied', 'fetch() reaches HTTPS URLs only.' );
+	/**
+	 * One platform-owned request to a URL the app configured (webhook delivery, the git dispatch):
+	 * the same address policy and pinned connection as fetch(), one hop and no redirect. Plain HTTP
+	 * is allowed here, because the address policy, not the scheme, keeps it off the network.
+	 *
+	 * @param array<string, string> $headers
+	 * @return array{status: int, statusText: string, headers: array<string, string>, body: string}
+	 */
+	public static function request( string $method, string $url, array $headers, ?string $body, int $timeout ): array {
+		[$host, $port, $address] = self::target( $url, null, array( 'http', 'https' ) );
+
+		return self::send( $url, $host, $port, $address, $method, $headers, $body, $timeout );
+	}
+
+	/**
+	 * @param list<string> $schemes the schemes this caller may reach; fetch() itself is HTTPS only
+	 * @return array{string, int, string} host, port and the checked address to connect to
+	 */
+	public static function target( string $url, ?array $hosts = null, array $schemes = array( 'https' ) ): array {
+		$parts  = parse_url( $url );
+		$scheme = strtolower( is_array( $parts ) ? (string) ( $parts['scheme'] ?? '' ) : '' );
+		if ( ! is_array( $parts ) || ! in_array( $scheme, $schemes, true ) || ! isset( $parts['host'] ) ) {
+			throw self::refuse( 'sp_fetch_scheme_denied', array( 'https' ) === $schemes ? 'fetch() reaches HTTPS URLs only.' : 'The URL must use HTTP or HTTPS.' );
 		}
 		if ( isset( $parts['user'] ) || isset( $parts['pass'] ) ) {
 			throw self::refuse( 'sp_fetch_credentials_denied', 'fetch() URLs cannot carry credentials.' );
@@ -289,11 +357,14 @@ final class Fetch {
 		if ( self::is_blocked_by_wp( self::with_host( $url, $host ) ) ) {
 			throw self::refuse( 'sp_fetch_blocked_host', 'The fetch host is blocked by WP_HTTP_BLOCK_EXTERNAL.' );
 		}
-		$port      = (int) ( $parts['port'] ?? 443 );
+		$port      = (int) ( $parts['port'] ?? ( 'http' === $scheme ? 80 : 443 ) );
 		$addresses = filter_var( $host, FILTER_VALIDATE_IP ) !== false ? array( $host ) : self::resolve( $host );
 		if ( array() === $addresses ) {
 			throw self::refuse( 'sp_fetch_upstream_unavailable', 'The fetch target could not be reached.' );
 		}
+		// Every address the name answers with must be public: a mixed answer is refused, not filtered.
+		// `sp_fetch_allow_address` lets a trusted site plugin open one named internal target
+		// (a test receiver, a sidecar); request input can never reach it.
 		foreach ( $addresses as $address ) {
 			$open = function_exists( 'apply_filters' ) && apply_filters( 'sp_fetch_allow_address', false, $address, $host, $port ) === true;
 			if ( ! $open && ! self::allowed( $address ) ) {
@@ -315,10 +386,13 @@ final class Fetch {
 		return false;
 	}
 
+	/** @return list<string> */
 	private static function resolve( string $host ): array {
 		if ( null !== self::$resolver ) {
 			return ( self::$resolver )( $host );
 		}
+		// A trusted plugin may answer for a name the site resolves privately; answers still pass
+		// the address policy (and `sp_fetch_allow_address`).
 		$answer = function_exists( 'apply_filters' ) ? apply_filters( 'sp_fetch_resolve', null, $host ) : null;
 		if ( is_array( $answer ) ) {
 			return array_values( array_filter( $answer, 'is_string' ) );
@@ -377,6 +451,101 @@ final class Fetch {
 		return ( ord( $address[ $bytes ] ) & $mask ) === ( ord( $network[ $bytes ] ) & $mask );
 	}
 
+	/** @return array{status: int, statusText: string, headers: array<string, string>, body: string} */
+	private static function send( string $url, string $host, int $port, string $address, string $method, array $headers, ?string $body, float $timeout ): array {
+		if ( ! function_exists( 'wp_remote_request' ) ) {
+			throw new \LogicException( 'fetch() needs WordPress loaded (wp_remote_request)' );
+		}
+		// Pin the connection to the address checked above. Only the cURL transport can pin: any
+		// other transport would resolve the name again, and could connect to a rebound address. So
+		// the request is sent with cURL or not at all, and the pin runs before cURL connects.
+		if ( ! class_exists( \WpOrg\Requests\Transport\Curl::class ) || ! \WpOrg\Requests\Transport\Curl::test( array( 'ssl' => 'https' === strtolower( (string) parse_url( $url, PHP_URL_SCHEME ) ) ) ) ) {
+			throw self::refuse( 'sp_fetch_upstream_unavailable', 'Outbound fetch needs the cURL transport to pin the checked address.' );
+		}
+		// The URL cURL sees names exactly the host the pin covers: `example.com.` and `EXAMPLE.com`
+		// would otherwise miss the CURLOPT_RESOLVE entry and let cURL resolve the name itself.
+		$url    = self::with_host( $url, $host );
+		$pinned = false;
+		$handle = null;
+		$scheme = strtolower( (string) parse_url( $url, PHP_URL_SCHEME ) );
+		$pin    = static function ( $curl ) use ( $host, $port, $address, $scheme, &$pinned, &$handle ): void {
+			$handle = $curl;
+			$pinned = self::pin( $curl, $host, $port, $address, null, null, $scheme );
+		};
+		$force  = static function ( &$url, &$headers, &$data, &$type, &$options ): void {
+			$options['transport'] = \WpOrg\Requests\Transport\Curl::class;
+		};
+		add_action( 'http_api_curl', $pin, PHP_INT_MAX );
+		add_action( 'requests-requests.before_request', $force, PHP_INT_MAX, 5 );
+		$max_body = self::maxBody();
+		try {
+			$response = wp_remote_request(
+				$url,
+				array(
+					'method'              => $method,
+					'headers'             => $headers,
+					'body'                => $body,
+					'timeout'             => max( 1, (int) ceil( $timeout ) ),
+					'redirection'         => 0,
+					'limit_response_size' => $max_body + 1,
+					'reject_unsafe_urls'  => false,
+					'sslverify'           => true,
+					'user-agent'          => 'SpacePress (WordPress)',
+					'decompress'          => true,
+				)
+			);
+		} finally {
+			remove_action( 'http_api_curl', $pin, PHP_INT_MAX );
+			remove_action( 'requests-requests.before_request', $force, PHP_INT_MAX );
+		}
+		// Fail closed: a request the pin did not reach, or that connected anywhere but the checked
+		// address (a later `http_api_curl` hook rewrote the handle), returns nothing to the handler.
+		if ( ! $pinned || ! $handle instanceof \CurlHandle || ! self::same_address( (string) curl_getinfo( $handle, CURLINFO_PRIMARY_IP ), $address ) ) {
+			throw self::refuse( 'sp_fetch_upstream_unavailable', 'Outbound fetch needs the cURL transport to pin the checked address.' );
+		}
+		if ( is_wp_error( $response ) ) {
+			throw self::refuse( 'sp_fetch_upstream_unavailable', 'The fetch target could not be reached.' );
+		}
+		$raw = (string) wp_remote_retrieve_body( $response );
+		if ( strlen( $raw ) > $max_body ) {
+			throw self::refuse( 'sp_fetch_response_too_large', 'The fetch response is too large.' );
+		}
+		$out = array();
+		foreach ( wp_remote_retrieve_headers( $response ) as $name => $value ) {
+			$name = strtolower( (string) $name );
+			if ( ! in_array( $name, self::DROP_RESPONSE, true ) ) {
+				$out[ $name ] = is_array( $value ) ? implode( ', ', $value ) : (string) $value;
+			}
+		}
+
+		return array(
+			'status'     => (int) wp_remote_retrieve_response_code( $response ),
+			'statusText' => self::status_text( $response ),
+			'headers'    => $out,
+			'body'       => $raw,
+		);
+	}
+
+	/**
+	 * The reason phrase the server sent, as fetch's `statusText`. WordPress replaces it with its own
+	 * text for the code, so read the status line of the raw response when Requests kept it.
+	 */
+	private static function status_text( array $response ): string {
+		$object = $response['http_response'] ?? null;
+		$raw    = is_object( $object ) && method_exists( $object, 'get_response_object' ) ? $object->get_response_object()->raw ?? null : null;
+		if ( is_string( $raw ) && preg_match( '#\AHTTP/\S+ \d{3}(?: ([^\r\n]*))?\r?\n#', $raw, $m ) === 1 ) {
+			return $m[1] ?? '';
+		}
+
+		return (string) wp_remote_retrieve_response_message( $response );
+	}
+
+	/**
+	 * Starts a single non-blocking HTTP hop on the shared `curl_multi` handle.
+	 * Resolves once response headers arrive (either a FetchResponse with a streaming body, or a redirect descriptor).
+	 *
+	 * @param array<string, string> $headers
+	 */
 	private static function start_hop(
 		string $url,
 		string $host,
@@ -569,6 +738,7 @@ final class Fetch {
 		}
 		self::$transfers[ $transfer->id ] = $transfer;
 
+		// Kick off non-blocking connect immediately so parallel fetches overlap on the wire.
 		$progressed = false;
 		self::pump( $progressed );
 
@@ -668,6 +838,7 @@ final class Fetch {
 		}
 	}
 
+	/** @param array{msg: int, result: int, handle: \CurlHandle} $info */
 	private static function finish_transfer( array $info ): void {
 		$curl = $info['handle'] ?? null;
 		if ( ! $curl instanceof \CurlHandle ) {
@@ -772,11 +943,12 @@ final class Fetch {
 		return '' !== $path && is_file( $path ) ? $path : null;
 	}
 
+	/** The URL with its host replaced by the normalized one the address check and pin used. */
 	private static function with_host( string $url, string $host ): string {
 		$parts     = parse_url( $url );
 		$authority = ( str_contains( $host, ':' ) ? '[' . $host . ']' : $host ) . ( isset( $parts['port'] ) ? ':' . $parts['port'] : '' );
 
-		return 'https://' . $authority . ( $parts['path'] ?? '' ) . ( isset( $parts['query'] ) ? '?' . $parts['query'] : '' );
+		return strtolower( $parts['scheme'] ) . '://' . $authority . ( $parts['path'] ?? '' ) . ( isset( $parts['query'] ) ? '?' . $parts['query'] : '' );
 	}
 
 	/**
@@ -789,13 +961,17 @@ final class Fetch {
 	 *
 	 * @param null|callable(\CurlHandle, int, mixed): bool $setopt     `curl_setopt` unless a test replaces it.
 	 * @param null|bool                                    $has_prereq Override `defined( 'CURLOPT_PREREQFUNCTION' )` in tests.
+	 * @param string                                       $scheme     The one scheme the handle may speak: https, or http for Fetch::request().
 	 */
-	public static function pin( \CurlHandle $curl, string $host, int $port, string $address, ?callable $setopt = null, ?bool $has_prereq = null ): bool {
+	public static function pin( \CurlHandle $curl, string $host, int $port, string $address, ?callable $setopt = null, ?bool $has_prereq = null, string $scheme = 'https' ): bool {
 		$setopt     ??= curl_setopt( ... );
 		$has_prereq ??= defined( 'CURLOPT_PREREQFUNCTION' );
 		$ip           = str_contains( $address, ':' ) ? '[' . $address . ']' : $address;
-		$pinned       = $setopt( $curl, CURLOPT_RESOLVE, array( "$host:$port:$ip" ) )
-			&& $setopt( $curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS );
+		// An IP-literal host is the checked address itself, so there is no name to pin (and libcurl
+		// can't parse an IPv6 literal as a CURLOPT_RESOLVE host); the address check below still holds.
+		$literal = filter_var( $host, FILTER_VALIDATE_IP ) !== false;
+		$pinned  = ( $literal || $setopt( $curl, CURLOPT_RESOLVE, array( "$host:$port:$ip" ) ) )
+			&& $setopt( $curl, CURLOPT_PROTOCOLS, 'http' === $scheme ? CURLPROTO_HTTP : CURLPROTO_HTTPS );
 		if ( $pinned ) {
 			if ( $has_prereq && defined( 'CURLOPT_PREREQFUNCTION' ) ) {
 				$pinned = $setopt( $curl, CURLOPT_PREREQFUNCTION, static fn ( $h, string $connected ): int => self::same_address( $connected, $address ) ? CURL_PREREQFUNC_OK : CURL_PREREQFUNC_ABORT );
@@ -812,7 +988,7 @@ final class Fetch {
 		return $pinned;
 	}
 
-	private static function same_address( string $a, string $b ): bool {
+	public static function same_address( string $a, string $b ): bool {
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Handle invalid addresses via the false return value.
 		$a = @inet_pton( trim( $a, '[]' ) );
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Handle invalid addresses via the false return value.
@@ -821,13 +997,19 @@ final class Fetch {
 		return false !== $a && $a === $b;
 	}
 
+	/** @return array{string, int} lowercase host and effective port of an https URL */
 	private static function origin( string $url ): array {
 		$parts = parse_url( $url );
 
 		return array( self::host( (string) ( $parts['host'] ?? '' ) ), (int) ( $parts['port'] ?? 443 ) );
 	}
 
-	private static function host( string $host ): string {
+	/**
+	 * The one spelling of a URL's host that the policy, the pin and the redirect origin check all
+	 * use: lowercase, brackets off, and a trailing root dot dropped (`Example.COM.` is
+	 * `example.com`). A name with an empty label (`.a.com`, `a..com`) normalizes to '' and is refused.
+	 */
+	public static function host( string $host ): string {
 		$host = strtolower( rtrim( trim( $host, "[] \t\n\r\0\x0B" ), '.' ) );
 
 		return str_starts_with( $host, '.' ) || str_contains( $host, '..' ) ? '' : $host;

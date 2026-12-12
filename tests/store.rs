@@ -17,7 +17,9 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
+/// Capture pantry with its `consume` message changed to `label`.
 fn capture(work: &Path, label: &str) -> std::path::PathBuf {
+    // The app name comes from the directory name: both builds are of one app, `pantry`.
     let project = work.join(label).join("pantry");
     copy(Path::new("examples/pantry"), &project);
     let config = project.join("spacepress.config.ts");
@@ -61,6 +63,7 @@ fn two_builds_share_one_runtime_tree_and_collect_only_unreferenced_trees() {
     assert_eq!(first.manifest.app, first.app_hash);
     assert!(app.join("snapshot.json").is_file());
 
+    // The runtime tree is written once: its bytes keep their inode, so opcache paths stay valid.
     let marker = fs::metadata(runtime.join("spacepress-runtime/spacepress-runtime.php")).unwrap();
     let second = spacepress::host::compile_to_store(&two, &root, &two, Some(&first.build_id)).unwrap();
     assert_eq!(second.runtime_revision, first.runtime_revision);
@@ -75,6 +78,7 @@ fn two_builds_share_one_runtime_tree_and_collect_only_unreferenced_trees() {
         assert_eq!(after.ino(), marker.ino());
     }
 
+    // Each build's action code is its own.
     let functions = |hash: &str| {
         fs::read_to_string(
             root.join("app")
@@ -86,11 +90,13 @@ fn two_builds_share_one_runtime_tree_and_collect_only_unreferenced_trees() {
     assert!(functions(&first.app_hash).contains("(one)"));
     assert!(functions(&second.app_hash).contains("(two)"));
 
+    // Same sources, same baseline: the same build, nothing new written.
     let again = spacepress::host::compile_to_store(&two, &root, &two, Some(&first.build_id)).unwrap();
     assert_eq!(again.build_id, second.build_id);
     assert_eq!(entries(&root.join("app")).len(), 2);
     assert_eq!(entries(&root.join(".tmp")), Vec::<String>::new());
 
+    // A dry run reports and removes nothing.
     let doomed = spacepress::host::store_gc(&root, &[&second.build_id], true).unwrap();
     assert_eq!(
         doomed,
@@ -109,6 +115,7 @@ fn two_builds_share_one_runtime_tree_and_collect_only_unreferenced_trees() {
     );
     assert_eq!(entries(&root.join("build")), vec![format!("{}.json", second.build_id)]);
 
+    // An unknown or tampered kept build fails instead of collecting around it.
     assert!(spacepress::host::store_gc(&root, &["0".repeat(64).as_str()], true).is_err());
     let manifest = root.join("build").join(format!("{}.json", second.build_id));
     let mut bytes = fs::read(&manifest).unwrap();
@@ -129,6 +136,8 @@ fn a_failed_compile_leaves_the_store_unchanged() {
     }
 }
 
+/// Sealed mode (docs/sealed.md): a sealed app's build manifest lists the plugin directory slugs a
+/// host lets load, so the host can enforce them before any plugin loads; an unsealed one has none.
 #[test]
 fn a_sealed_build_lists_the_plugins_a_host_lets_load() {
     let work = tempfile::tempdir().unwrap();
@@ -141,6 +150,7 @@ fn a_sealed_build_lists_the_plugins_a_host_lets_load() {
         !manifest.contains("sealed"),
         "an unsealed build's manifest has no sealed key"
     );
+    // Nor does the hosted manifest inside the app tree, so an unsealed app hashes as it did before.
     let hosted = fs::read_to_string(root.join("app").join(&built.app_hash).join("manifest.json")).unwrap();
     assert!(!hosted.contains("\"sealed\""), "{hosted}");
 
@@ -155,6 +165,9 @@ fn a_sealed_build_lists_the_plugins_a_host_lets_load() {
     spacepress::host::sources(&project, &sources).unwrap();
     let built = spacepress::host::compile_to_store(&sources, &root, &sources, None).unwrap();
     let listed = built.manifest.sealed.expect("a sealed build lists its plugins");
+    // Exactly the plugins this host mounts for this app, plus the SpacePress plugin and SpacePress's admin
+    // (always listed): no
+    // identity (no users kind), no pages, no Polylang (no locales).
     assert_eq!(
         listed,
         [
@@ -172,10 +185,13 @@ fn a_sealed_build_lists_the_plugins_a_host_lets_load() {
         serde_json::from_slice(&fs::read(root.join("build").join(format!("{}.json", built.build_id))).unwrap())
             .unwrap();
     assert_eq!(manifest["sealed"], serde_json::json!(listed));
+    // The hosted manifest in the app tree carries the same list.
     let hosted: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("app").join(&built.app_hash).join("manifest.json")).unwrap())
             .unwrap();
     assert_eq!(hosted["sealed"], serde_json::json!(listed));
+    // The build loader accepts this manifest and a host reads the list from it; a manifest whose
+    // list isn't plugin directory names is refused, like any other malformed manifest.
     let loader = root
         .join("runtime")
         .join(&built.runtime_revision)
@@ -209,6 +225,7 @@ fn a_sealed_build_lists_the_plugins_a_host_lets_load() {
             ["akismet/akismet.php", "two-factor/two-factor.php"]
         ])
     );
+    // A plugin a sealed site never runs doesn't load even when the list a host holds names it.
     let denied = php(
         "define('ABSPATH', '/'); require $argv[1];
          echo json_encode(SpacePress\\Loader\\Loader::allowedPlugins(['vip-block-data-api/vip-block-data-api.php', 'vip-decoupled-bundle/vip-decoupled.php', 'two-factor/two-factor.php'], ['vip-block-data-api', 'vip-decoupled-bundle', 'two-factor']));",
@@ -219,6 +236,9 @@ fn a_sealed_build_lists_the_plugins_a_host_lets_load() {
     );
 }
 
+/// Each build keeps `baseline/<id>/` beside its app tree: the snapshot, the migrations and
+/// `storage.json`, with each file's hash, so a lost app tree can be rebuilt. The manifest names the
+/// baseline it was compiled against, its storage description, its jobs and its WordPress floor.
 #[test]
 fn every_build_keeps_a_baseline_and_describes_its_storage() {
     use sha2::{Digest, Sha256};
@@ -263,6 +283,7 @@ fn every_build_keeps_a_baseline_and_describes_its_storage() {
             Some(format!("app/{}/storage.json", built.app_hash).as_str())
         );
     }
+    // Only action code differs: both builds store the same things the same way.
     let storage = |built: &spacepress::store::StoredBuild| {
         fs::read(root.join("app").join(&built.app_hash).join("storage.json")).unwrap()
     };
@@ -286,6 +307,7 @@ fn every_build_keeps_a_baseline_and_describes_its_storage() {
         described["kinds"]["locations"]["fields"]["kind"]["choices"],
         serde_json::json!(["fridge", "freezer", "pantry"])
     );
+    // Storage only: no access rules, actions, jobs or hooks.
     for key in ["access", "actions", "jobs", "hooks", "ui"] {
         assert!(
             !String::from_utf8(storage(&first))
@@ -295,6 +317,7 @@ fn every_build_keeps_a_baseline_and_describes_its_storage() {
         );
     }
 
+    // Written once: compiling the same thing again leaves the baseline as it was.
     let marker = fs::metadata(root.join("baseline").join(&second.build_id).join("hashes.json")).unwrap();
     let again = spacepress::host::compile_to_store(&two, &root, &two, Some(&first.build_id)).unwrap();
     assert_eq!(again.build_id, second.build_id);
@@ -306,6 +329,9 @@ fn every_build_keeps_a_baseline_and_describes_its_storage() {
     }
 }
 
+/// A manifest with the deployment fields loads in the build loader, whose `Store::manifest` checks
+/// named keys only (unchanged since before these fields), and a manifest from before them still
+/// reads here: they are optional.
 #[test]
 fn manifests_with_and_without_the_deployment_fields_load() {
     let work = tempfile::tempdir().unwrap();
@@ -329,6 +355,7 @@ fn manifests_with_and_without_the_deployment_fields_load() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    // A manifest without the new fields, as the previous compiler wrote it, deserializes.
     let old = serde_json::json!({ "format": "spacepress.build.v1", "name": "pantry", "compiler": "0.3.0", "runtime": "a".repeat(64),
         "app": "b".repeat(64), "identity": false, "admin": true, "snapshot": "app/x/snapshot.json", "client": null });
     let manifest: spacepress::store::BuildManifest = serde_json::from_value(old).unwrap();
@@ -338,6 +365,8 @@ fn manifests_with_and_without_the_deployment_fields_load() {
     );
 }
 
+/// A host marks a preview binding with `preview: true` in `Loader::load`; the runtime sees it before
+/// the app mounts, and a build loaded without it is not a preview. Anything but a bool is refused.
 #[test]
 fn the_loader_tells_the_runtime_about_a_preview_binding() {
     let work = tempfile::tempdir().unwrap();
@@ -348,6 +377,7 @@ fn the_loader_tells_the_runtime_about_a_preview_binding() {
         .join("runtime")
         .join(&built.runtime_revision)
         .join("spacepress-loader.php");
+    // Before WordPress initializes: the loader only registers its mount for plugins_loaded.
     let load = |options: &str| {
         let code = format!(
             "define('ABSPATH', '/');
@@ -389,6 +419,9 @@ fn the_loader_tells_the_runtime_about_a_preview_binding() {
     );
 }
 
+/// The SpacePress plugin publishes an uploaded tree only under the name its contents hash to
+/// (runtime/spacepress-plugin/src/Trees.php). That hash must be the compiler's, or no upload would ever
+/// be accepted: both are computed here over the same two stored trees.
 #[test]
 fn the_plugin_hashes_a_stored_tree_to_the_name_the_compiler_gave_it() {
     let work = tempfile::tempdir().unwrap();
@@ -413,6 +446,7 @@ fn the_plugin_hashes_a_stored_tree_to_the_name_the_compiler_gave_it() {
         digest(root.join("runtime").join(&built.runtime_revision)),
         built.runtime_revision
     );
+    // One changed byte is another tree.
     let app = root.join("app").join(&built.app_hash);
     fs::write(app.join("snapshot.json"), b"{}").unwrap();
     assert_ne!(digest(app), built.app_hash);

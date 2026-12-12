@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace SpacePress;
 
+/** WeakSet on PHP's native WeakMap: object and unregistered-symbol values only. */
 final class JsWeakSet {
 
 	private \WeakMap $values;

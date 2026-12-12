@@ -1,3 +1,9 @@
+// @spacepress/astro against a real SpacePress site: test/fixture built with `spacepress build` and served on
+// WordPress-on-SQLite (tests/php/wp.php serve). Needs PHP 8.2+ with pdo_sqlite, the `spacepress` binary
+// (SP_BIN, default target/debug/spacepress) and `npm ci` here. The Astro build at the end needs the
+// Node version Astro requires (22.23.4+).
+//
+//   node --test packages/astro/test/loader.test.mjs
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -16,11 +22,11 @@ const bin = process.env.SP_BIN ?? join(repo, "target/debug/spacepress");
 const SECRET = "whsec_astro_test";
 
 const work = mkdtempSync(join(tmpdir(), "spacepress-astro-"));
-let site;
-let server;
-const deliveries = [];
+let site; // { url, users, wpCli }
+let server; // the php serve process
+const deliveries = []; // { headers, body } POSTed to the receiver
 let receiver;
-let hooks;
+let hooks; // the receiver's server
 
 async function api(method, path, body, as = "admin") {
   const headers = { accept: "application/json", authorization: `Basic ${btoa(site.users[as].appPassword)}` };
@@ -31,6 +37,7 @@ async function api(method, path, body, as = "admin") {
   return json.data;
 }
 
+/** Runs a command without blocking this process (the webhook receiver answers from it meanwhile). */
 function run(command, args, env = process.env) {
   return new Promise((done) => {
     const child = spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"] });
@@ -42,6 +49,7 @@ function run(command, args, env = process.env) {
   });
 }
 
+/** The site's background work, as a host runs it (`wp spacepress jobs tick`) until none is left: delivers queued webhooks. */
 async function tick() {
   const wp = (...args) => run("php", ["-d", "memory_limit=512M", site.wpCli.phar, `--path=${site.wpCli.path}`, `--url=${site.url}`, "spacepress", ...args],
     { ...process.env, ASTRO_HOOK_URL: receiver, ASTRO_HOOK_SECRET: SECRET });
@@ -62,6 +70,7 @@ before(async () => {
   const built = spawnSync(bin, ["build", project, "--quiet"], { encoding: "utf8" });
   assert.equal(built.status, 0, built.stdout + built.stderr);
 
+  cpSync(join(repo, "tests/wp/mu-plugins/webhook-receiver.php"), join(project, "sp/dist/wp-content/mu-plugins/webhook-receiver.php"));
   hooks = createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
@@ -84,6 +93,8 @@ before(async () => {
   });
   site = JSON.parse(line);
 
+  // Seven published notes, one draft, a memo only editors read, a cover image.
+  // A 1x1 PNG.
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
   const form = new FormData();
   form.append("file", new Blob([png], { type: "image/png" }), "cover.png");
@@ -102,7 +113,7 @@ before(async () => {
     });
   }
   await api("POST", "/notes", { title: "Unfinished", status: "draft" });
-  await tick();
+  await tick(); // the creates' webhooks: delivered now, so later counts start from zero
   deliveries.length = 0;
 });
 
@@ -112,6 +123,7 @@ after(() => {
   rmSync(work, { recursive: true, force: true });
 });
 
+/** Astro's LoaderContext, in memory, recording what the loader writes. */
 function context(kind, state = { entries: new Map(), meta: new Map() }) {
   const writes = [];
   const logs = [];
@@ -147,6 +159,7 @@ function context(kind, state = { entries: new Map(), meta: new Map() }) {
   };
 }
 
+/** A fetch that records each request: method, path and the `_live` answers' `changed` flags. */
 function recording() {
   const calls = [];
   const fetchFn = async (url, init) => {
@@ -174,6 +187,7 @@ test("a build-time collection holds the published rows, with media rows, rendere
   assert.match(one.data.cover.url, /^http:\/\/127\.0\.0\.1:\d+\/wp-content\/uploads\/.+\.png$/);
   assert.equal("memo" in one.data, false, "an anonymous build never sees an editor-only field");
   assert.match(one.rendered.html, /<p[^>]*>Body of note <strong>1<\/strong><\/p>/);
+  // Key ranges of at most three rows that cover every key once.
   const pages = JSON.parse(ctx.state.meta.get("spacepress:pages")).pages;
   assert.equal(pages[0].lo, null);
   assert.equal(pages.at(-1).hi, null);
@@ -188,6 +202,7 @@ test("the next build pulls only the pages that changed, and only their changed e
   await loader.load(ctx);
   const state = ctx.state;
 
+  // Nothing changed: every page answers "not modified", no rows and no HTML are fetched.
   rec.calls.length = 0;
   const same = context("notes", state);
   await loader.load(same);
@@ -196,6 +211,7 @@ test("the next build pulls only the pages that changed, and only their changed e
   assert.deepEqual(reads(), [[false, false, false]], "one request, no rows, no HTML");
   assert.match(same.logs.at(-1), /0 changed, 0 removed, 7 entries, 3 of 3 pages not modified/);
 
+  // One edit: only its page comes back, and only its entry is written.
   const notes = await api("GET", "/notes?orderBy=id");
   await api("PATCH", `/notes/${notes[4].id}`, { summary: "Edited" });
   rec.calls.length = 0;
@@ -205,6 +221,7 @@ test("the next build pulls only the pages that changed, and only their changed e
   assert.equal(state.entries.get("note-5").data.summary, "Edited");
   assert.deepEqual(reads(), [[false, true, false], "/"], "the changed page, then rendered HTML for its one changed entry");
 
+  // A note unpublished and one deleted leave the collection; a new one joins the last page.
   await api("PATCH", `/notes/${notes[1].id}`, { status: "draft" });
   await api("DELETE", `/notes/${notes[6].id}`);
   await api("POST", "/notes", { title: "Note 8", rank: 8 });
@@ -214,6 +231,7 @@ test("the next build pulls only the pages that changed, and only their changed e
   assert.deepEqual(changed.writes, ["note-8"]);
   assert.match(changed.logs.at(-1), /1 changed, 2 removed, 6 entries/);
 
+  // Pages that fill split: twelve more notes, read in pages of three again.
   for (let i = 9; i <= 20; i++) await api("POST", "/notes", { title: `Note ${i}`, rank: i });
   const grown = context("notes", state);
   await loader.load(grown);
@@ -227,10 +245,12 @@ test("the next build pulls only the pages that changed, and only their changed e
   assert.deepEqual(again.writes, []);
   assert.deepEqual(reads(), [pages.map(() => false)]);
 
+  // Another query is another collection: its saved pages are not reused.
   const featured = context("notes", state);
   await spLoader("notes", { site: site.url, where: { featured: true } }).load(featured);
   assert.deepEqual([...state.entries.keys()], ["note-1"]);
 
+  // Restore what later tests expect.
   await api("PATCH", `/notes/${notes[1].id}`, { status: "published" });
 });
 
@@ -358,6 +378,7 @@ test("a live collection reads at request time and tags entries for the cache", a
   const byField = await live.loadEntry({ filter: { rank: 4 } });
   assert.equal(byField.id, "note-4");
 
+  // One loader for every kind: the filter names it.
   const any = spLiveLoader({ site: site.url });
   assert.equal((await any.loadEntry({ filter: { kind: "notes", id: "note-6" } })).data.title, "Note 6");
   assert.match((await any.loadCollection({ filter: {} })).error.message, /name one/);
@@ -366,7 +387,7 @@ test("a live collection reads at request time and tags entries for the cache", a
 });
 
 test("a write is delivered as a signed webhook the Astro endpoint verifies and turns into cache tags", async () => {
-  await tick();
+  await tick(); // what earlier tests queued
   deliveries.length = 0;
   const [note] = await api("GET", `/notes?where=${encodeURIComponent(JSON.stringify({ slug: "note-3" }))}`);
   await api("PATCH", `/notes/${note.id}`, { title: "Note 3, edited" });
@@ -404,6 +425,7 @@ test("astro build renders the collection, and a rebuild after an edit pulls only
   const out = join(work, "site");
   const build = () => {
     const run = spawnSync(process.execPath, [join(here, "../node_modules/astro/bin/astro.mjs"), "build", "--root", join(here, "site")], {
+      // Astro writes its prerender chunks below the working directory; they import its packages.
       cwd: join(here, "site"),
       env: { ...process.env, SP_URL: site.url, ASTRO_TELEMETRY_DISABLED: "1", ASTRO_TEST_OUT: out },
       encoding: "utf8",

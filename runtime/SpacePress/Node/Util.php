@@ -21,6 +21,7 @@ use SpacePress\JsTypedArray;
 use SpacePress\JsUndefined;
 use SpacePress\RegExp;
 
+/** Formatting, type checks, and callback adapters for Node-compatible packages. */
 final class Util {
 	public static function exports(): array {
 		return array(
@@ -142,6 +143,7 @@ final class Util {
 		return self::render( $value, $depth, $hidden, 0, array(), $references, $deepest );
 	}
 
+	/** @param array<int, true> $ancestors */
 	private static function render( mixed $value, int|float $depth, bool $hidden, int $indent, array $ancestors, array &$references, int &$deepest ): string {
 		if ( is_string( $value ) ) {
 			return self::quote( $value );

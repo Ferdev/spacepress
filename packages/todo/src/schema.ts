@@ -1,3 +1,6 @@
+// Reusable SpacePress schema factories for @spacepress/todo.
+// Host apps call createTodoBuckets() / createTasksCollection() in sp/schema.ts,
+// or pass their own shared hierarchical taxonomy into createTasksCollection({ buckets }).
 import { type AnyCollection, collection, f, global, taxonomy } from "spacepress";
 import { HttpError } from "spacepress/server";
 import {
@@ -41,9 +44,11 @@ export function createTodoBuckets(options: TodoBucketsOptions = {}) {
 export type TodoBucketsKind = ReturnType<typeof createTodoBuckets>;
 
 export interface TodoTasksOptions<TBuckets = TodoBucketsKind> {
+  /** Hierarchical taxonomy for workflow statuses (`inbox`/`now`/`later`/`follow-up`) and PARA (`project`/`area`/`resource`). */
   buckets: TBuckets;
   label?: string;
   sync?: `${string}/*.md` | `${string}/*.json`;
+  /** Allow signed-out visitors read-only access to shared (`visibility: "team"`) tasks for public demos. Private tasks stay hidden from anonymous visitors, and all writes stay authenticated. Defaults to `false`. */
   anonymousRead?: boolean;
 }
 

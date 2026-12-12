@@ -114,13 +114,16 @@ test('packageSourceZip emits a deterministic, unzippable trimmed archive with SO
   }
 });
 
-test('packageSourceZip refuses symlinks in allowlisted paths and normalizes git file modes', async () => {
+test('packageSourceZip strips the workspace, normalizes file modes and rejects symlinks', async () => {
   const { chmod, mkdir, symlink } = await import('node:fs/promises');
   const dir = await mkdtemp(path.join(tmpdir(), 'spacepress-source-zip-git-'));
   try {
     const repo = path.join(dir, 'repo');
     await mkdir(path.join(repo, 'src'), { recursive: true });
-    await writeFile(path.join(repo, 'Cargo.toml'), '[package]\nname = "spacepress"\n');
+    const pkg = '[package]\nname = "spacepress"\nversion = "0.3.2"\n\n';
+    const workspace = '[workspace]\nmembers = [".", "migrate"]\nresolver = "2"\n\n';
+    const dependencies = '[dependencies]\nserde = "1"\n';
+    await writeFile(path.join(repo, 'Cargo.toml'), pkg + workspace + dependencies);
     await writeFile(path.join(repo, 'src/host.rs'), 'pub fn host() {}\n');
     await writeFile(path.join(repo, 'src/run.sh'), '#!/bin/sh\necho ok\n');
     await chmod(path.join(repo, 'src/run.sh'), 0o755);
@@ -147,6 +150,8 @@ test('packageSourceZip refuses symlinks in allowlisted paths and normalizes git 
       checkout: repo,
       version: '0.3.2',
     });
+    const manifest = execFileSync('unzip', ['-p', clean.archivePath, 'Cargo.toml'], { encoding: 'utf8' });
+    assert.equal(manifest, pkg + dependencies);
     const modes = execFileSync('unzip', ['-Z', clean.archivePath], { encoding: 'utf8' });
     assert.match(modes, /^-rwxr-xr-x.*src\/run\.sh$/m);
     assert.match(modes, /^-rw-r--r--.*src\/host\.rs$/m);

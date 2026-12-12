@@ -1,8 +1,11 @@
 import { buildLiveSearchResultUrl, type LiveSearchRouteMap } from "./live-search-routing.js";
 
 export interface SiteSearchToolConfig {
+	/** Comma-separated collection slugs, or `""` for every searchable collection. */
 	collections: string;
+	/** Locale to search, or `""` for every locale. */
 	locale: string;
+	/** Default and maximum number of results per call. */
 	limit: number;
 	routeMap: LiveSearchRouteMap;
 }
@@ -45,6 +48,7 @@ interface SearchApiResult {
 const MARK_RE = /<\/?mark>/g;
 const MAX_LIMIT = 100;
 
+/** Turns a search snippet (escaped text with `<mark>` highlights) into plain text. */
 function snippetToText(snippet: string): string {
 	return snippet
 		.replace(MARK_RE, "")
@@ -114,6 +118,7 @@ export function resolveModelContext(
 	return doc?.modelContext ?? nav?.modelContext;
 }
 
+/** Registers the site search tool when the browser supports WebMCP. */
 export function registerSiteSearchTool(
 	modelContext: ModelContextLike | undefined,
 	config: SiteSearchToolConfig,

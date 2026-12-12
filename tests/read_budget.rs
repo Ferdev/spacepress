@@ -1,3 +1,10 @@
+//! What a request reads from the database and the object cache, held to a budget on three built
+//! sites: examples/drive-store, www/ and the shop `spacepress add shop` writes, each served by WordPress-on-SQLite with a
+//! warm persistent object cache (tests/php/read_budget.php counts; this file builds and asserts).
+//!
+//! A budget is the number measured when it was set. A change that makes a route read more fails
+//! here with the route, the visitor and both numbers; a change that reads less should lower the
+//! budget in the same commit, so the next regression is caught at the new number.
 #![cfg(feature = "cli")]
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,6 +22,7 @@ fn copy(from: &Path, to: &Path) {
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
         let name = entry.file_name();
+        // Another build's output and downloads: never part of the source.
         if matches!(
             name.to_str(),
             Some(".sp" | ".build" | ".showcase" | ".wp-plugins.build.lock" | "node_modules" | "dist")
@@ -41,9 +49,11 @@ fn run(command: &mut Command) -> Vec<u8> {
     out.stdout
 }
 
+/// A copy of `source` (or the added shop, for "shop") built in `work`, and its seed records compiled when `seeded`.
 fn build(work: &Path, source: &str, seeded: bool) -> (PathBuf, Option<PathBuf>) {
     let project = work.join("project");
     if source == "shop" {
+        // The shop is what `spacepress add shop` writes into an empty project.
         std::fs::create_dir_all(&project).unwrap();
         std::fs::write(
             project.join("spacepress.config.ts"),
@@ -55,10 +65,15 @@ fn build(work: &Path, source: &str, seeded: bool) -> (PathBuf, Option<PathBuf>) 
         copy(&root().join(source), &project);
     }
     if source == "www" {
+        // www depends on `file:../packages/docs`, which the copy leaves behind with node_modules.
         copy(
             &root().join("packages/docs"),
             &project.join("node_modules/@spacepress/docs"),
         );
+        // The guide's pages import the text of www/examples/ from a generated module, and the docs
+        // route the Markdown of each doc from another (sp/data/doc-sources.ts), both written by the build.
+        // The AI-assets script reads the release version through scripts/release/version.mjs, which
+        // checks Cargo.toml against the two npm packages: the copy keeps them where it looks.
         copy(&root().join("scripts/release"), &work.join("scripts/release"));
         std::fs::copy(root().join("Cargo.toml"), work.join("Cargo.toml")).unwrap();
         for package in ["packages/cli", "packages/create-spacepress"] {
@@ -69,6 +84,8 @@ fn build(work: &Path, source: &str, seeded: bool) -> (PathBuf, Option<PathBuf>) 
             )
             .unwrap();
         }
+        let starter = "packages/create-spacepress/template/sp";
+        copy(&root().join(starter), &work.join(starter));
         run(Command::new("node").arg(project.join("scripts/sources.mjs")));
         run(Command::new("node")
             .args(["--input-type=module", "-e"])
@@ -107,6 +124,8 @@ fn measure(app: &str, content: &Path, seed: Option<&Path>) -> serde_json::Value 
     report
 }
 
+/// One route for one visitor: (route, the most statements with a warm persistent object cache,
+/// the most with none, the most object-cache round trips).
 type Budget = (&'static str, u64, u64, u64);
 
 fn hold(app: &str, report: &serde_json::Value, budgets: &[Budget]) {
@@ -128,6 +147,7 @@ fn hold(app: &str, report: &serde_json::Value, budgets: &[Budget]) {
     );
 }
 
+/// The same answer for a signed-in subscriber as for a visitor, where the route shows no one's own data.
 fn same_for_everyone(app: &str, report: &serde_json::Value, route: &str) {
     assert_eq!(
         report[format!("{route}/anonymous")]["body"],
@@ -139,8 +159,15 @@ fn same_for_everyone(app: &str, report: &serde_json::Value, route: &str) {
 #[test]
 fn drive_store_reads_stay_within_budget() {
     let work = tempfile::tempdir().unwrap();
+    // The drive store seeds its Markdown drives into WooCommerce on install, so no seed is passed.
     let (content, _) = build(work.path(), "examples/drive-store", false);
     let report = measure("drive-store", &content, None);
+    // The drives are native Woo products, so like the shop each request also runs WooCommerce's
+    // own statements. Measured anonymously: the catalog is 4 through $wpdb and 1 of SpacePress's
+    // own, a product page 4 and 4, an API list of the 4 drives 5 and 4.
+    // The API list is a /wp-json/ request since #561, and on one WooCommerce loads its admin
+    // features: three more option reads with no persistent cache (Analytics' two refund-data checks
+    // and the onboarding task list), 68 then, now 71.
     hold(
         "drive-store",
         &report,
@@ -162,6 +189,10 @@ fn website_reads_stay_within_budget() {
     let work = tempfile::tempdir().unwrap();
     let (content, seed) = build(work.path(), "www", true);
     let report = measure("www", &content, seed.as_deref());
+    // A doc page is two statements: the doc, and the navigation tree's rows (one read for the
+    // sidebar and the pager). It was 4 (5 signed in), and its sidebar asked the object cache for
+    // each doc on its own. Adding published pages should not add round trips.
+    // A GET route handler that only reads sends no START TRANSACTION and no COMMIT: 3, now 1.
     hold(
         "www",
         &report,
@@ -170,6 +201,7 @@ fn website_reads_stay_within_budget() {
             ("doc/signed-in", 2, 30, 36),
             ("route-handler/anonymous", 1, 15, 18),
             ("route-handler/signed-in", 1, 17, 21),
+            // Nested docs folders trigger WordPress's `update_post_parent_caches` (2 cache reads: posts + post_meta).
             ("api-list/anonymous", 6, 34, 31),
             ("api-list/signed-in", 6, 37, 34),
         ],
@@ -183,6 +215,14 @@ fn website_reads_stay_within_budget() {
 fn shop_reads_stay_within_budget() {
     let work = tempfile::tempdir().unwrap();
     let (content, _) = build(work.path(), "shop", false);
+    // Of the catalog's 9 statements, 4 are the page's own (the count, the products, their
+    // categories and their tags) and 5 are WooCommerce's on every request: three Action Scheduler
+    // lookups for its variation-gallery migration, `ID IN (-1)` from its cache helper, and its
+    // download-directory check. The two this budget removed were SpacePress's own order-storage
+    // check, which now runs with the install checks.
+    // With no persistent cache, Woo's cart, checkout and my-account page ids are read with the other
+    // three of its page ids in one statement (Module::shopperPageIds, before Woo's own priming in
+    // WC_Cache_Helper::prevent_caching): 3 fewer than when each was read on its own.
     let report = measure("shop", &content, None);
     hold(
         "shop",
@@ -194,6 +234,9 @@ fn shop_reads_stay_within_budget() {
             ("product/signed-in", 9, 66, 69),
         ],
     );
+    // A full page of 24 products: with no persistent cache, the posts, terms and meta of the page
+    // are read together (100 statements; one product at a time it was 125), and with one, each
+    // group is asked for once (171 round trips; it was 236).
     let report = measure("shop-24", &content, None);
     hold(
         "shop (24 products)",

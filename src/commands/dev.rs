@@ -1,3 +1,4 @@
+//! The local WordPress lifecycle. Studio supplies native PHP, WordPress, SQLite and WP-CLI.
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -45,6 +46,8 @@ fn runner() -> Result<PathBuf, String> {
 
 #[cfg(target_os = "linux")]
 fn require_glibc() -> Result<(), String> {
+    // The distributed compiler itself is linked with musl. The Node runtime on PATH
+    // tells us whether Studio will run on this system.
     let status = Command::new("node")
         .args([
             "-e",
@@ -69,6 +72,7 @@ fn command(project: &Path, mode: &str) -> Result<Command, String> {
     Ok(command)
 }
 
+/// `spacepress export`'s throwaway WordPress (scripts/dev/studio.mjs `export`): its arguments follow.
 pub(super) fn export_command() -> Result<Command, String> {
     let mut command = Command::new(if cfg!(windows) { "npx.cmd" } else { "npx" });
     command.args(["--yes", "--package", STUDIO, "--", "node"]);
@@ -76,10 +80,12 @@ pub(super) fn export_command() -> Result<Command, String> {
     Ok(command)
 }
 
+/// WP-CLI on the project's dev site (`spacepress wp`, and the site commands without `--site`).
 pub(super) fn wp_command(project: &Path) -> Result<Command, String> {
     command(project, "wp")
 }
 
+/// Credentials go out as Basic auth: to a dev site, plain http only on this machine.
 pub(crate) fn secure(url: &str) -> Result<(), String> {
     let parsed = url::Url::parse(url).map_err(|e| format!("dev site URL {url}: {e}"))?;
     let local = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
@@ -91,6 +97,9 @@ pub(crate) fn secure(url: &str) -> Result<(), String> {
     ))
 }
 
+/// `user:application-password` of the dev site's first administrator, for the commands that speak
+/// HTTP to it (`sync`). Minted with WP-CLI on first use and kept in `.sp/dev/credential.json`, next to
+/// the site, for this URL; `fresh` mints a new one (the kept one was refused).
 pub(crate) fn credential(project: &Path, url: &str, fresh: bool) -> Result<String, String> {
     secure(url)?;
     let path = project.join(".sp/dev/credential.json");
@@ -142,6 +151,8 @@ pub(crate) fn credential(project: &Path, url: &str, fresh: bool) -> Result<Strin
     Ok(credential)
 }
 
+/// `spacepress dev` has created this project's site: its marker (scripts/dev/studio.mjs) says Studio
+/// finished creating it.
 pub(crate) fn created(project: &Path) -> bool {
     owner(project).is_some_and(|owner| owner["created"] == true)
 }
@@ -160,10 +171,12 @@ fn untouched(project: &Path) -> bool {
         Ok(metadata) if metadata.is_dir() => {
             std::fs::symlink_metadata(sp.join("dev")).is_err_and(|error| error.kind() == ErrorKind::NotFound)
         }
+        // Let the runner validate symlinks and other unexpected entries.
         Ok(_) => false,
     }
 }
 
+/// Something accepts connections on the site's port. Studio serves the site on localhost.
 fn accepts(port: u16) -> bool {
     use std::net::{TcpStream, ToSocketAddrs};
     ("localhost", port).to_socket_addrs().is_ok_and(|mut addresses| {
@@ -171,6 +184,7 @@ fn accepts(port: u16) -> bool {
     })
 }
 
+/// The recorded `spacepress dev` process still exists.
 fn alive(pid: u64) -> bool {
     if pid == 0 || pid > i32::MAX as u64 {
         return false;
@@ -188,6 +202,7 @@ fn alive(pid: u64) -> bool {
                         .any(|value| value == pid)
             })
     } else {
+        // The shell's own `kill`: no program has to be on PATH for it.
         Command::new("/bin/sh")
             .args(["-c", "kill -0 \"$1\"", "sh", &pid.to_string()])
             .stdin(std::process::Stdio::null())
@@ -197,6 +212,18 @@ fn alive(pid: u64) -> bool {
     }
 }
 
+/// The project's dev site as data, for `spacepress dev status --json` and `spacepress mcp`'s `dev_status`.
+/// `state` is `none` (unregistered), `starting`, `stopped` or `running`. `starting` is a `spacepress dev`
+/// process that holds the site but has not reported it ready (SpacePress answering) yet, even when
+/// Studio already serves the port. `failed` marks a start that ended before
+/// registration. `watching` says whether a `spacepress dev`
+/// process is rebuilding it on save, and `pid` is that process. `error` is that process's last build
+/// when it failed (`message`, and the compiler's `diagnostics`), so a running site that does not
+/// serve the current source says so; it is null after a build that succeeded. `project` is canonical.
+///
+/// It reads `.sp/dev/state.json`, which `spacepress dev` writes when the site is up, and checks the
+/// port and the process itself, so it does not start Studio. A site started by a compiler from
+/// before that file is asked of Studio.
 pub(super) fn status(project: &Path) -> Result<serde_json::Value, String> {
     status_with(project, |mut studio| {
         studio
@@ -206,6 +233,9 @@ pub(super) fn status(project: &Path) -> Result<serde_json::Value, String> {
     })
 }
 
+/// [`status`], with `run` running Studio's own status when the project has no state file (a site
+/// started by a compiler from before it). `spacepress mcp` passes a runner bounded by its timeout and
+/// cancellation.
 pub(super) fn status_with(
     project: &Path,
     run: impl FnOnce(Command) -> Result<std::process::Output, String>,
@@ -229,6 +259,7 @@ pub(super) fn status_with(
         }
         return Ok(no_site);
     }
+    // The process starting the site now, if any: it holds the session until it exits.
     let session = read("session.json")
         .and_then(|session| session["pid"].as_u64())
         .filter(|pid| alive(*pid));
@@ -249,6 +280,9 @@ pub(super) fn status_with(
             })
         };
     let state = read("state.json").filter(|state| state["version"] == 1);
+    // A live session that did not write the state file is a start in progress: Studio may already
+    // answer on the port while SpacePress is still being installed and configured.
+    // (A watcher from before `session` was recorded names itself as `pid`.)
     let ready = |pid: u64| {
         state
             .as_ref()
@@ -275,6 +309,7 @@ pub(super) fn status_with(
         && let Ok(port) = u16::try_from(port)
     {
         let pid = state["pid"].as_u64().filter(|pid| alive(*pid));
+        // The log and the build error are the recorded process's: nothing is said of one that is gone.
         let of_process = if pid.is_some() {
             [state["log"].clone(), state["error"].clone()]
         } else {
@@ -318,6 +353,9 @@ pub(super) fn status_with(
     ))
 }
 
+/// Whether a coding agent, not a person at a terminal, started this command: the output is not a
+/// terminal and one of the variables agents set for the commands they run is present. `CI` wins:
+/// a pipeline that runs `spacepress dev` as a step waits on it. Answers with the variable that decided.
 fn agent_drives(terminal: bool, env: impl Fn(&str) -> Option<String>) -> Option<&'static str> {
     let set = |name: &str| env(name).is_some_and(|value| !matches!(value.as_str(), "" | "0" | "false"));
     if terminal || set("CI") {
@@ -328,6 +366,7 @@ fn agent_drives(terminal: bool, env: impl Fn(&str) -> Option<String>) -> Option<
         .find(|name| set(name))
 }
 
+/// The dev site's URL, for the commands that speak HTTP (`sync`) when `--site` is absent.
 pub(super) fn url(project: &Path) -> Result<String, String> {
     let project = project
         .canonicalize()
@@ -370,6 +409,7 @@ pub(super) fn run(args: &crate::cli::Args) -> ExitCode {
             // The watcher is a grandchild (npx, a shell, node) that a signal to this process never
             // reaches. It checks that this process still exists, and stops WordPress when it is gone.
             command.env("SP_DEV_PARENT", std::process::id().to_string());
+            // Vite serves the browser entries from the build the compiler ships (scripts/dev/frontend.mjs).
             let disk = crate::loader::Disk;
             let (enabled, serve_entries) = crate::project_root::ProjectRoot::new(&disk, &project)
                 .ok()
@@ -471,6 +511,7 @@ mod tests {
             agent_drives(false, env(&[("AGENT", "1"), ("CI", "false")])),
             Some("AGENT")
         );
+        // A person's terminal, a pipe with no agent, and a pipeline all stay attached.
         assert_eq!(agent_drives(true, env(&[("CLAUDECODE", "1")])), None);
         assert_eq!(agent_drives(false, env(&[])), None);
         assert_eq!(agent_drives(false, env(&[("CLAUDECODE", "1"), ("CI", "true")])), None);
