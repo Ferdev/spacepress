@@ -153,6 +153,7 @@ class Play extends HTMLElement {
     this.problems.setAttribute("role", "alert");
     this.warningsEl = el("ul", { className: "sp-warnings", hidden: true });
     this.warningsEl.setAttribute("role", "status");
+    this.hintsEl = el("ul", { className: "sp-hints", role: "status" });
     this.wordpress = el("section", { className: "sp-wordpress", hidden: true });
     this.note = el("span");
     this.tab = el("a", { target: "_blank", rel: "noopener", textContent: "Open in a new tab" });
@@ -184,7 +185,7 @@ class Play extends HTMLElement {
     divider.setAttribute("aria-orientation", "vertical");
     const panes = el("div", { className: "sp-panes" }, left.section, divider, right.section);
     this.wireSplitDivider(panes, divider);
-    this.append(bar, this.status, this.sharedNote, this.problems, this.warningsEl, this.wordpress, panes);
+    this.append(bar, this.status, this.sharedNote, this.problems, this.warningsEl, this.hintsEl, this.wordpress, panes);
   }
 
   toggleFullscreen(force) {
@@ -445,11 +446,12 @@ class Play extends HTMLElement {
 
   rebuild(first = false) {
     const started = performance.now();
-    let result;
-    try { result = this.compile(this.files); } catch (error) { this.say("failed", `The compiler stopped: ${error}`); return; }
     this.problems.replaceChildren();
     this.warningsEl.replaceChildren();
     this.warningsEl.hidden = true;
+    this.hintsEl.replaceChildren();
+    let result;
+    try { result = this.compile(this.files); } catch (error) { this.say("failed", `The compiler stopped: ${error}`); return; }
     if (!result.out) {
       this.lastDiagnostics = result.check.diagnostics;
       this.lastLintWarnings = [];
@@ -475,8 +477,11 @@ class Play extends HTMLElement {
     this.lastDiagnostics = [];
     this.lastLintWarnings = lintWarnings;
     const { externalWarnings } = this.applyInlineDiagnostics([], lintWarnings);
-    if (externalWarnings.length > 0) {
+    const { warnings, hints } = result.out;
+    for (const text of hints) this.hintsEl.append(el("li", { textContent: `Hint: ${text}` }));
+    if (externalWarnings.length || warnings.length) {
       this.warningsEl.hidden = false;
+      for (const text of warnings) this.warningsEl.append(el("li", { textContent: `Warning: ${text}` }));
       for (const w of externalWarnings) {
         const locBtn = el("button", { type: "button", className: "sp-warn-loc", textContent: `${w.file}:${w.line}:${w.column}` });
         if (this.currentExample.shown.includes(w.file)) {
@@ -496,9 +501,9 @@ class Play extends HTMLElement {
         );
       }
     }
-    const warnSuffix = lintWarnings.length > 0 ? ` · ${lintWarnings.length} warning${lintWarnings.length === 1 ? "" : "s"}` : "";
-    this.say(lintWarnings.length > 0 ? "warn" : "ok", `Built in ${ms} ms: ${Object.keys(this.outputs).length} files${differ.length ? `, ${differ.length} changed` : ""}${warnSuffix}.`);
-    for (const text of [...result.out.warnings, ...result.out.hints]) this.problems.append(el("li", { textContent: text }));
+    const warningCount = lintWarnings.length + warnings.length;
+    const warnSuffix = warningCount ? ` · ${warningCount} warning${warningCount === 1 ? "" : "s"}` : "";
+    this.say(warningCount ? "warn" : "ok", `Built in ${ms} ms: ${Object.keys(this.outputs).length} files${differ.length ? `, ${differ.length} changed` : ""}${warnSuffix}.`);
     if (!first && !same && differ.length) {
       const added = differ.find((file) => !(file in this.previous));
       const migration = differ.find((file) => file.endsWith("/migration.sql"));
