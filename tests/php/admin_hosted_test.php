@@ -20,13 +20,22 @@ PHP;
 $site = wpSite(
 	'admin-hosted',
 	array(
-		'schema'    => array( 'name' => 'admin-hosted', 'collections' => array() ),
+		'schema'    => array(
+			'name'        => 'admin-hosted',
+			'collections' => array(
+				'events' => array(
+					'primaryKey' => 'id',
+					'columns'    => array( 'id' => array( 'type' => 'integer', 'autoIncrement' => true ) ),
+				),
+			),
+		),
 		'muPlugins' => array( 'admin' => $loader ),
 	)
 );
 require_once ABSPATH . 'wp-admin/includes/admin.php';
 wp_set_current_user( 1 );
 
+check( 'the table links back to the host dashboard', str_contains( sp_admin_screens()['table-events']['description'], 'Spacefast Dashboard' ) );
 eq( 'the hosted dashboard accepts the WordPress handoff', sp_admin_framed_url( 'index.php', 'classic=1', '' ), sp_admin_url() );
 eq( 'a plugin under Dashboard keeps its own page', sp_admin_framed_url( 'index.php', 'page=reports', 'reports' ), sp_admin_url( sp_admin_classic_route( 'index.php?page=reports' ) ) );
 eq( 'Jetpack promotions stay out of the editor', apply_filters( 'jetpack_show_promotions', true ), false );
@@ -82,5 +91,16 @@ if ( ! $embedded ) {
 	$assets = rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/editor/assets' ) )->get_data();
 	check( 'Jetpack blocks remain available', isset( $assets['scripts']['jetpack-blocks-editor'] ) );
 	check( 'the sidebar hook runs after the blocks load', ! empty( $assets['inline_scripts']['after']['jetpack-blocks-editor'] ) );
+
+	wp_set_current_user( 0 );
+	add_filter( 'wp_die_handler', static fn () => static function ( $message, $title, $args ) {
+		throw new RuntimeException( $message, $args['response'] );
+	}, PHP_INT_MAX );
+	try {
+		sp_admin_render_page();
+		check( 'the dashboard requires access', false );
+	} catch ( RuntimeException $error ) {
+		eq( 'the refusal names the host dashboard', array( $error->getCode(), $error->getMessage() ), array( 403, 'You cannot access Spacefast Dashboard.' ) );
+	}
 }
 finish( $embedded ? 'admin_hosted_embedded' : 'admin_hosted' );

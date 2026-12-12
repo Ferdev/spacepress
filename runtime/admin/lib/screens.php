@@ -469,7 +469,8 @@ add_action(
 				'table-' . $k,
 				array(
 					'title'       => $kind['label'] ?? $name,
-					'description' => __( 'The 100 most recent rows. All of them are in SpacePress Admin, under Collections.', 'spacepress-admin' ),
+					/* translators: %s: the dashboard name. */
+					'description' => sprintf( __( 'Showing the 100 most recent rows. Open this collection in %s to see all rows.', 'spacepress-admin' ), sp_admin_host_dashboard_title() ?? 'SpacePress Admin' ),
 					'capability'  => 'read',
 					'classic'     => array( 'parent' => 'spacepress-' . $app ),
 					// SpacePress Admin lists every kind under Collections already.

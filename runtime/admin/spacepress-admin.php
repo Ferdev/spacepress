@@ -226,7 +226,9 @@ function sp_admin_render_page() {
 		exit;
 	}
 	if ( ! current_user_can( 'read' ) || \SpacePress\Wp\CoreAccess::viewer() === null ) {
-		wp_die( esc_html__( 'You cannot access SpacePress Admin.', 'spacepress-admin' ), '', array( 'response' => 403 ) );
+		/* translators: %s: the dashboard name. */
+		$message = sprintf( __( 'You cannot access %s.', 'spacepress-admin' ), sp_admin_host_dashboard_title() ?? 'SpacePress Admin' );
+		wp_die( esc_html( $message ), '', array( 'response' => 403 ) );
 	}
 	nocache_headers();
 	sp_admin_send_frame_headers();
