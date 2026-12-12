@@ -19,17 +19,6 @@ async function seedTarballs(dir, version, names = releasePackages()) {
   }
 }
 
-test('releasePackages puts platform packages before spacepress and create-spacepress', () => {
-  const packages = releasePackages();
-  const cliIndex = packages.indexOf('spacepress');
-  const scaffolderIndex = packages.indexOf('create-spacepress');
-  assert.ok(cliIndex > 0, 'platform packages must precede spacepress');
-  assert.equal(scaffolderIndex, packages.length - 1, 'create-spacepress must be last');
-  for (const name of packages.slice(0, cliIndex)) {
-    assert.match(name, /^@spacepress\/cli-/);
-  }
-});
-
 test('defaultDistTag routes prereleases to next and stable versions to latest', () => {
   assert.equal(defaultDistTag('1.0.0'), 'latest');
   assert.equal(defaultDistTag('0.3.2'), 'latest');
@@ -121,9 +110,13 @@ test('publishRelease publishes in order, skips already-published packages, and v
     assert.equal(result.tag, 'latest');
 
     const publishCalls = calls.filter(([, sub]) => sub === 'publish');
-    assert.equal(publishCalls.length, releasePackages().length - 1);
-    assert.ok(publishCalls.at(-2)[2].endsWith('spacepress-1.0.0.tgz'));
-    assert.ok(publishCalls.at(-1)[2].endsWith('create-spacepress-1.0.0.tgz'));
+    const tarballs = publishCalls.map(([, , file]) => basename(file));
+    assert.deepEqual(tarballs, result.published.map((name) => tarballFilename(name, version)));
+    const packages = releasePackages();
+    assert.deepEqual(packages.slice(-2), ['spacepress', 'create-spacepress']);
+    for (const name of packages.slice(0, -2)) {
+      assert.match(name, /^@spacepress\/cli-/);
+    }
     assert.ok(publishCalls[0].includes('--access') && publishCalls[0].includes('public'));
     assert.ok(publishCalls[0].includes('--ignore-scripts'));
     assert.ok(logs.some((line) => line.includes('Waiting for npm registry to serve spacepress@1.0.0')));

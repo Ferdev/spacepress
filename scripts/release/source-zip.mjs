@@ -54,6 +54,7 @@ export function includeSourcePath(name) {
       'packages/frontend/bin/spacepress-frontend.mjs',
       'packages/frontend/LICENSE',
       'packages/ui/src/index.mjs',
+      'types/spacepress/stubs/app.mjs',
     ].includes(name) ||
     name.startsWith('crates/oxc-browserslist/') ||
     // Declarations embedded by build.rs (`embed_editor_types`) for `spacepress check`.
@@ -98,7 +99,7 @@ export function includeSourcePath(name) {
 }
 
 /** Remove the root `[workspace]` section so the crate can join a downstream Cargo workspace. */
-export function stripCargoWorkspace(manifest) {
+function stripCargoWorkspace(manifest) {
   return manifest.replace(/^\[workspace\]\n(?:(?!\[)[^\n]*\n)*/m, '');
 }
 
