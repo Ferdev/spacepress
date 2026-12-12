@@ -124,13 +124,8 @@ final class Feeds {
 		// A route the app wrote at `<permalink>/feed`, or one segment below it (`/feed/atom`, where a
 		// feed's other formats are), keeps its address: the kind has no feed there.
 		foreach ( $plugin->schema->app()['routes'] ?? array() as $route ) {
-			$segments = explode( '/', trim( (string) ( $route['pattern'] ?? '' ), '/' ) );
-			// A nested collection's literal prefix can itself contain "feed".
-			foreach ( array_keys( $segments, 'feed', true ) as $at ) {
-				$prefix = array_slice( $segments, 0, $at );
-				if ( count( $segments ) - $at <= 2 && array() === preg_grep( '/^[:*]/', $prefix ) ) {
-					$bases[ implode( '/', $prefix ) ] = true;
-				}
+			foreach ( self::route_bases( (string) ( $route['pattern'] ?? '' ) ) as $base ) {
+				$bases[ $base ] = true;
 			}
 		}
 		foreach ( $plugin->schema->collections() as $name => $spec ) {
@@ -161,6 +156,27 @@ final class Feeds {
 				'feed'   => is_array( $feed ) ? $feed : array(),
 			);
 		}
+	}
+
+	/**
+	 * Literal feed bases claimed by an app route. In `/news/feed/feed` either of the
+	 * last two segments can introduce a feed, with or without a format.
+	 *
+	 * @return list<string>
+	 */
+	public static function route_bases( string $pattern ): array {
+		$bases    = array();
+		$segments = explode( '/', trim( $pattern, '/' ) );
+		foreach ( array_slice( $segments, -2, null, true ) as $at => $segment ) {
+			if ( 'feed' === $segment ) {
+				$prefix = array_slice( $segments, 0, $at );
+				if ( array() === preg_grep( '/^[:*]/', $prefix ) ) {
+					$bases[] = implode( '/', $prefix );
+				}
+			}
+		}
+
+		return $bases;
 	}
 
 	/** The literal segments a permalink pattern starts with (`/blog/:slug` → `blog`), or null. */

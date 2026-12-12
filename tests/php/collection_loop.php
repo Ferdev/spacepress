@@ -1104,19 +1104,19 @@ foreach ( array(
 	);
 }
 wp_set_current_user( 0 );
-$bulletins                = feed( fetch( "$url/bulletins/feed/", $editor ), $url );
+$bulletins                = feed( fetch( "$url/bulletins/feed/feed/", $editor ), $url );
 $out['publication dates'] = array_column( $bulletins['items'], 'pubDate', 'title' );
 // Changing the site's feed size purges every served format that used it, including
 // the category feed above. The blog keeps its explicit size.
-fetch( "$url/bulletins/feed/atom/" );
+fetch( "$url/bulletins/feed/feed/atom/" );
 fetch( "$url/blog/feed/" );
 \SpacePress\Wp\Purges::flush();
 $GLOBALS['test_purges'] = array();
 update_option( 'posts_per_rss', 1 );
 \SpacePress\Wp\Purges::flush();
 $out['feed size'] = array(
-	array_values( array_intersect( array( '/bulletins/feed/', '/bulletins/feed/atom/', '/category/guides/feed/', '/blog/feed/' ), array_merge( ...$GLOBALS['test_purges'] ) ) ),
-	array_column( feed( fetch( "$url/bulletins/feed/" ), $url )['items'], 'title' ),
+	array_values( array_intersect( array( '/bulletins/feed/feed/', '/bulletins/feed/feed/atom/', '/category/guides/feed/', '/blog/feed/' ), array_merge( ...$GLOBALS['test_purges'] ) ) ),
+	array_column( feed( fetch( "$url/bulletins/feed/feed/" ), $url )['items'], 'title' ),
 );
 // The page cache's read index holds the loop's later pages and each feed address that answered, so
 // the edit reached them too. An address that doesn't answer is not in it.
@@ -1143,14 +1143,16 @@ foreach ( $digests as $kind ) {
 	);
 }
 
-// Even when a prefix contains "feed", an authored page owns its address.
-$special = fetch( "$url/special/feed/feed/" );
-$out['authored feed'] = array(
-	\SpacePress\Wp\Feeds::link( 'specials' ),
-	$special['status'],
-	strtok( $special['headers']['content-type'][0] ?? '', ';' ),
-	str_contains( $special['body'], 'Special announcements' ),
-);
+// Authored pages own both addresses, even if core recognizes a feed format.
+$out['authored feed'] = array( \SpacePress\Wp\Feeds::link( 'specials' ) );
+foreach ( array( '' => 'Special announcements', 'atom/' => 'Special Atom page' ) as $suffix => $copy ) {
+	$special                = fetch( "$url/special/feed/feed/$suffix" );
+	$out['authored feed'][] = array(
+		$special['status'],
+		strtok( $special['headers']['content-type'][0] ?? '', ';' ),
+		str_contains( $special['body'], $copy ),
+	);
+}
 
 // WordPress stores non-Latin slugs as percent escapes. The links built from
 // those slugs and the UTF-8 paths both name the same rows for the page and feed.

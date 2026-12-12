@@ -255,12 +255,14 @@ final class AppRouter {
 		return null === $path ? null : ( $this->app['files'][ $path ] ?? null );
 	}
 
-	/** A page route the app wrote at WordPress's feed address: `/feed`, or below it. */
+	/** The app owns its /feed subtree and explicit pages at a collection's feed addresses. */
 	private static function feed_pattern( string $pattern ): bool {
-		return '/feed' === $pattern || str_starts_with( $pattern, '/feed/' );
+		// A dynamic item page such as /news/feed/:slug must not take its own collection feed.
+		return '/feed' === $pattern || str_starts_with( $pattern, '/feed/' )
+			|| ( ! preg_match( '#/[:*]#', $pattern ) && array() !== Feeds::route_bases( $pattern ) );
 	}
 
-	/** Whether this request's path is a page the app wrote at `/feed`: the app's page, not a feed (claim()). */
+	/** Whether this request's path is a page the app wrote at a feed address (claim()). */
 	public function feed_page(): bool {
 		$path  = $this->path();
 		$match = null === $path || $this->reserved( $path ) ? null : $this->match_path( $path );
@@ -499,7 +501,7 @@ final class AppRouter {
 		$page  = null === $match ? null : ( $match['route']['page'] ?? null );
 		if ( is_feed() ) {
 			// Leave WordPress feeds (including `/?feed=rss2` and per-item feeds) alone unless the app
-			// explicitly defines a page route under `/feed` (only permitted without native posts).
+			// explicitly defines a page at the feed address.
 			if ( null === $page || ! self::feed_pattern( (string) $match['route']['pattern'] ) ) {
 				return;
 			}
