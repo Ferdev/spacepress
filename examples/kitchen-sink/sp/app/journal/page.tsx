@@ -4,7 +4,7 @@ export const metadata = { title: "Journal" };
 
 export default function Journal() {
   // WordPress's own loop over the journal's posts, as the visitor may read them. Its feed is
-  // /journal/feed/, linked from this page's head.
+  // /journal/feed/rss2/, linked from this page's head.
   return (
     <section>
       <h1>Journal</h1>

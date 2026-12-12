@@ -196,8 +196,8 @@ A feed is WordPress's own (`feed-rss2.php`, `feed-atom.php`), reached by rewrite
 
 | Feed | Address |
 | --- | --- |
-| A kind with a permalink | Below the literal start of the pattern: `/whats-new/[slug]` gives `/whats-new/feed/`. |
-| WordPress's posts | The same rule: `permalinks: { posts: "/blog/[slug]" }` gives `/blog/feed/`. `get_feed_link()` returns it, so core's head link points there. `/feed/` still answers; the app redirects it if it wants one address. |
+| A kind with a permalink | `/whats-new/[slug]` advertises `/whats-new/feed/rss2/`. |
+| WordPress's posts | With `posts: "/blog/[slug]"`, `get_feed_link()` and core's head link use `/blog/feed/rss2/`. Core still answers `/feed/`. |
 | A term of a taxonomy with a permalink | `<term URL>/feed/`, the address `get_term_feed_link()` already returned. |
 
 A pattern that starts with a placeholder (`/[year]/[slug]`) has no literal start, so that kind has
@@ -208,20 +208,21 @@ Core's shorter `/atom/` form is not added, because below a kind's permalink it i
 
 For nested collections the longer base wins. With `/news/[slug]` and `/news/feed/[slug]`,
 `/news/feed/feed/` belongs to the second collection. The first collection links to
-`/news/feed/` or its explicit format, never the redundant `/feed/feed/` alias.
+`/news/feed/rss2/`.
 
-**An item or term named `feed` keeps its address.** A published item whose slug is `feed` is the
-page at `/notes/feed/`, and under a `[...path]` taxonomy permalink a child term named `feed` is the
-page at `<parent>/feed/`. The feed is then at `<feed>/rss2/`. One check decides this for routing,
-for the links to the feed (`get_feed_link()`, `get_term_feed_link()`, the head link, the feed's own
-`<atom:link rel="self">`) and for purges, so a link never points at the HTML page. Links are
-printed on every page, so the answer for items is kept in an autoloaded option (`sp_feed_items`)
-that a write to an item named `feed` updates; a page render asks the database nothing for it
-(`tests/read_budget.rs`). The option is stored with the feed addresses of the build that wrote it.
-A build whose kinds have other feeds (a feed turned on, a permalink moved) looks again once.
+**Publishing an item must leave saved feed links working.** For a permalink that ends in a
+single slug or path after its fixed prefix, a published item named `feed` can own the short
+address. Only a request for that address looks up the item. If no item owns it, it serves the
+feed. Discovery links always include the default format for these patterns, so a link in an
+already cached page still returns RSS after publication. Other patterns can link the short URL.
 
-A term keeps its complete path. When only the short feed address is taken, the parent
-links the format explicitly.
+This avoids both the read on every page and the need for a shared option tracking which items
+exist. Concurrent publishes can overwrite each other's changes to such an option. Even a
+successful write cannot update links in HTML that other pages have already cached.
+
+**Terms and authored pages keep their addresses.** When a child term or an app page takes the
+short feed address, the parent links the format explicitly. When the format URL itself belongs
+to a page, the parent links its archive with the requested format in the query string.
 
 | Address, with `runtime` > `feed` as terms | Answer |
 | --- | --- |
@@ -291,7 +292,9 @@ The same holds for the feeds core serves on its own, which these addresses don't
 feed, a date or author archive's, a feed of several post types, and comments feeds. Each keeps
 core's query, with every kind's read rule added to it as SQL, so an item a visitor may not read is
 not listed and its comments are not in the site's comments feed. The items it does list are read as
-the visitor, for the field rules below.
+the visitor, for the field rules below. A collection with `feed: false` contributes neither
+items nor comments, including when a plugin adds an item after the SQL query. Other kinds in
+the same feed remain visible.
 
 When the kind's title, content or excerpt field has a read rule the visitor does not pass, that
 part of each item is empty in the feed: core prints those from the post itself, which would skip
@@ -342,7 +345,8 @@ export const changes = collection(
 `feed: false` turns a kind's feed off. An explicit option was chosen over "the first `f.date()`
 field": a kind with two dates (shipped, announced) would get one silently, and renaming a field
 would change a public feed. `extend("posts", { feed: { size } })` sizes WordPress's posts feed;
-posts keep core's date and excerpt unless the option names fields.
+posts keep core's date and excerpt unless the option names fields. The compiler rejects
+`feed: false` on native posts and any feed setting on native pages.
 
 Every item lists the terms of its kind's taxonomies as `<category>`, after core's own categories
 and tags.

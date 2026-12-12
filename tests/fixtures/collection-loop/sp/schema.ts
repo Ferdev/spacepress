@@ -49,8 +49,10 @@ export const digest = collection(entry, { title: "title" });
 export const briefs = collection(entry, { title: "title" });
 export const editions = collection(entry, { title: "title" });
 export const specials = collection(entry, { title: "title" });
+// No public permalink. Core can still receive a feed request by post type.
+export const memos = collection(entry, { title: "title", feed: false });
 
-// WordPress's own posts: their feed moves below their permalink, `/blog/feed/`.
+// WordPress's own posts: their feed moves below their permalink, `/blog/feed/rss2/`.
 export const posts = extend("posts", { feed: { size: 2 } });
 
 // Its feed uses the site's page size. Only an editor can see the internal date.

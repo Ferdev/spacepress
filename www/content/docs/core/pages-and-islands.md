@@ -201,9 +201,9 @@ Do not write an RSS route. A collection with a permalink has WordPress's own fee
 
 | Permalink | Feed |
 | --- | --- |
-| `changes: "/whats-new/[slug]"` | `/whats-new/feed/` |
+| `changes: "/whats-new/[slug]"` | `/whats-new/feed/rss2/` |
 | `tags: "/whats-new/tags/[slug]"` | `/whats-new/tags/cli/feed/` |
-| `posts: "/blog/[slug]"` | `/blog/feed/` (WordPress's posts feed moves there) |
+| `posts: "/blog/[slug]"` | `/blog/feed/rss2/` |
 
 Pages that loop over the collection, and pages at its permalink, link the feed from `<head>`. Say what an item's date and description are, and how many items a feed holds, on the collection:
 
@@ -216,11 +216,11 @@ export const changes = collection(
 
 Without `feed`, an item is dated when it was published, described by WordPress's excerpt, and a feed holds WordPress's own number of items (10). `date` may also be `publishedAt`, `createdAt` or `updatedAt`. Every item lists its terms as `<category>`. Atom is at `/whats-new/feed/atom/`.
 
-A feed is the same document for everyone. It shows what a signed-out visitor may read, even when an editor asks for it: items they may not read are left out, a title, content or excerpt field they may not read is empty, a password-protected post is not listed, and a term they may not read has no feed. This applies to every feed WordPress serves, including search and comments feeds. `feed: false` turns a collection's feed off; its address is then a 404.
+A feed is the same document for everyone. It shows what a signed-out visitor may read, even when an editor asks for it: items they may not read are left out, a title, content or excerpt field they may not read is empty, a password-protected post is not listed, and a term they may not read has no feed. This applies to every feed WordPress serves, including search and comments feeds. Set `feed: false` on a custom collection to turn off its feed and omit its items and comments from other feeds. WordPress posts always have a feed.
 
-A feed has one address: `/whats-new/feed` redirects to `/whats-new/feed/`. It answers `If-None-Match` with `304 Not Modified` until the document changes, and a write to an item or a term purges the feeds that show it from a host's page cache.
+Use the link in the page head to subscribe. The short address `/whats-new/feed/` also serves RSS until an item named `feed` takes it. The link ending in `/feed/rss2/` keeps working. When a child term or an app page owns a term’s feed URL, the link uses an explicit format or a query such as `?feed=rss2`.
 
-If an item's slug is `feed`, that item keeps `/whats-new/feed/` and the feed moves to `/whats-new/feed/rss2/`. A term named `feed` below another term does the same to its parent's feed. Links to the feed follow.
+A feed answers `If-None-Match` with `304 Not Modified` until the document changes. Writing an item or term purges the feeds that show it from the host's page cache.
 
 ### List public files
 

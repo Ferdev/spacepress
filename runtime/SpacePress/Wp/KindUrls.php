@@ -380,6 +380,11 @@ final class KindUrls {
 			$page  = null === $child || 'default' === $format ? $child : $this->feed_child( $child, $format );
 			if ( null !== $page ) {
 				$term = $page;
+			} elseif ( true === AppRouter::instance()?->term_feed_route() ) {
+				// No WordPress archive here. AppRouter::claim() renders the app page as
+				// for any other unmatched path. An empty query would redirect home.
+				unset( $vars['feed'] );
+				return array( 'error' => '404' ) + $vars;
 			} else {
 				if ( null !== $child && 'feed' === $format ) {
 					$term = $child;

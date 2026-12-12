@@ -9,9 +9,9 @@ use function SpacePress\db;
 /**
  * WordPress's own feeds for SpacePress kinds (docs/decisions/2026-12-11-collection-loop.md).
  *
- * - A kind with a permalink has its feed below the permalink's literal start: `/whats-new/[slug]`
- *   gives `/whats-new/feed/`. WordPress's posts are no exception: `/blog/[slug]` moves their feed to
- *   `/blog/feed/`, which is where `get_feed_link()` then points.
+ * - A kind with a permalink has a feed below the fixed part of its address. If an item can
+ *   take the short URL, links always name the format. For posts at `/blog/[slug]`,
+ *   `get_feed_link()` returns `/blog/feed/rss2/` even before a post named `feed` exists.
  * - A term's feed is `<term URL>/feed/`, the address core already links.
  * - What a feed lists is the kind's own read for a signed-out visitor, whoever asks (read rule,
  *   published items only, field read rules), newest first by the kind's feed date. A feed is one
@@ -35,9 +35,6 @@ final class Feeds {
 
 	/** The feed names core's own rules take. */
 	public const TYPES = '(feed|rdf|rss|rss2|atom)';
-
-	/** The option that names the kinds whose `<permalink>/feed/` a published item named `feed` has ({@see claimed()}). */
-	private const CLAIMED = 'sp_feed_items';
 
 	/** The last page of a feed that is read: each page reads the ones before it. */
 	private const MAX_PAGE = 20;
@@ -103,10 +100,6 @@ final class Feeds {
 		add_action( 'wp', static fn () => wp_using_themes() || $self->validate(), PHP_INT_MAX, 0 );
 		add_filter( 'feed_link', array( $self, 'posts_link' ), 10, 2 );
 		add_filter( 'taxonomy_feed_link', array( $self, 'taxonomy_link' ), 10, 3 );
-		// Both run after core invalidates get_page_by_path(), including when cron publishes a post.
-		// The clean_post_cache action itself still sees the previous generation's hits and misses.
-		add_action( 'wp_insert_post', array( $self, 'changed' ), 10, 2 );
-		add_action( 'after_delete_post', array( $self, 'changed' ), 10, 2 );
 		add_filter( 'get_post_time', array( $self, 'time' ), 10, 3 );
 		// Before core's own text filters on the excerpt (10).
 		add_filter( 'the_excerpt_rss', array( $self, 'description' ), 1 );
@@ -133,11 +126,12 @@ final class Feeds {
 			$native = true === ( $spec['native'] ?? false );
 			$feed   = $spec['feed'] ?? array();
 			$url    = $spec['url'] ?? null;
-			// Kinds WordPress serves feeds of: those with public pages, and its own posts.
-			if ( ! is_string( $type ) || isset( $spec['commerce'] ) || 'page' === $type || ( ! is_string( $url ) && ! $native ) ) {
+			// A feed can be requested by post type even for a kind without a permalink.
+			// Keep its opt-out so authorize() can reject that request.
+			$off = false === $feed;
+			if ( ! is_string( $type ) || isset( $spec['commerce'] ) || 'page' === $type || ( ! is_string( $url ) && ! $native && ! $off ) ) {
 				continue;
 			}
-			$off  = false === $feed;
 			$base = $off || ! is_string( $url ) ? null : self::base( $url );
 			// Two kinds below one literal start: the first one's feed is there.
 			if ( null !== $base && isset( $bases[ $base ] ) ) {
@@ -241,7 +235,7 @@ final class Feeds {
 			return array( 'error' => '404' );
 		}
 		// A published item named `feed` keeps `<permalink>/feed/`. An address that names a format
-		// (`/feed/rss2/`) is always the kind's feed, which is where its links point then.
+		// (`/feed/rss2/`) is always the kind's feed.
 		$named = isset( $vars['sp_feed_format'] );
 		unset( $vars['sp_feed_format'] );
 		$post = $named ? null : self::$instance->taken( $name );
@@ -257,11 +251,7 @@ final class Feeds {
 		return $kind['native'] ? $vars : array( 'post_type' => $kind['type'] ) + $vars;
 	}
 
-	/**
-	 * The published item named `feed` of a kind whose items are directly below its feed's path
-	 * (`/notes/[slug]`), or null. Routing asks here on a request for that address; the links to the
-	 * feed read what the last write to such an item found ({@see claimed()}).
-	 */
+	/** Only a request for the short feed URL needs to check whether a published item owns it. */
 	private function taken( string $name ): ?\WP_Post {
 		if ( ! $this->kinds[ $name ]['item'] ) {
 			return null;
@@ -278,82 +268,14 @@ final class Feeds {
 		if ( null === $base ) {
 			return null;
 		}
-		// WordPress uses "feed" for the default format. Its literal suffix can belong
-		// to a collection one level below this one.
-		$format = '' === $format || 'feed' === $format || get_default_feed() === $format ? '' : $format;
-		// `<permalink>/feed/` is an item's: the feed's own address names its format.
-		if ( '' === $format && isset( $self->claimed()[ $name ] ) ) {
-			$format = get_default_feed();
+		// A page cached before a post named `feed` is published must still link to RSS afterwards.
+		// Use the explicit format wherever a post can take the short URL.
+		$default = get_default_feed();
+		if ( '' === $format || 'feed' === $format || $default === $format ) {
+			$format = $self->kinds[ $name ]['item'] ? $default : '';
 		}
 
 		return home_url( user_trailingslashit( '/' . $base . '/feed' . ( '' === $format ? '' : '/' . $format ), 'feed' ) );
-	}
-
-	/**
-	 * The kinds whose `<permalink>/feed/` a published item named `feed` has, kept in an option so
-	 * that a page linking a feed asks the database nothing: a write to such an item updates it
-	 * ({@see changed()}), and a site that has none yet looks once.
-	 *
-	 * @return array<string, true>
-	 */
-	private function claimed(): array {
-		$stored = get_option( self::CLAIMED );
-		$for    = $this->addresses();
-		// What an earlier build found says nothing of this one's feeds: a kind's feed turned on, or
-		// moved, since. It is looked up again, once.
-		if ( is_array( $stored ) && ( $stored['for'] ?? null ) === $for && is_array( $stored['kinds'] ?? null ) ) {
-			return $stored['kinds'];
-		}
-		$found = array();
-		foreach ( array_keys( $this->kinds ) as $name ) {
-			if ( null !== $this->taken( $name ) ) {
-				$found[ $name ] = true;
-			}
-		}
-		update_option(
-			self::CLAIMED,
-			array(
-				'for'   => $for,
-				'kinds' => $found,
-			),
-			true
-		);
-
-		return $found;
-	}
-
-	/** The feed addresses this build's kinds have, as {@see claimed()} keeps what it found under. */
-	private function addresses(): string {
-		return md5( (string) wp_json_encode( array_map( static fn ( array $kind ): array => array( $kind['type'], $kind['base'], $kind['item'] ), $this->kinds ) ) );
-	}
-
-	/** An item named `feed` was written or deleted, or the one that had the address was. */
-	public function changed( mixed $id, mixed $post = null ): void {
-		$stored = get_option( self::CLAIMED );
-		$for    = $this->addresses();
-		// Nothing found yet, or found for another build's feeds: the next link looks ({@see claimed()}).
-		if ( ! $post instanceof \WP_Post || ! is_array( $stored ) || ( $stored['for'] ?? null ) !== $for || ! is_array( $stored['kinds'] ?? null ) ) {
-			return;
-		}
-		$found = $stored['kinds'];
-		foreach ( $this->kinds as $name => $kind ) {
-			if ( $kind['type'] !== $post->post_type || ( 'feed' !== $post->post_name && ! isset( $found[ $name ] ) ) ) {
-				continue;
-			}
-			$now = null !== $this->taken( $name );
-			if ( isset( $found[ $name ] ) !== $now ) {
-				unset( $found[ $name ] );
-				$found += $now ? array( $name => true ) : array();
-				update_option(
-					self::CLAIMED,
-					array(
-						'for'   => $for,
-						'kinds' => $found,
-					),
-					true
-				);
-			}
-		}
 	}
 
 	/** The address of a term's feed in `$format` (the default one when empty), or null when its taxonomy has none. */
@@ -370,19 +292,23 @@ final class Feeds {
 		if ( ! is_string( $link ) ) {
 			return null;
 		}
-		$format = '' === $format || get_default_feed() === $format ? '' : $format;
-		// If a child owns `feed`, name the format. If the full path also belongs to a
-		// term, use WordPress's query form on the original term's page.
-		$urls  = KindUrls::instance();
-		$child = $urls?->feed_child( $term );
-		if ( null !== $child ) {
-			$format = '' === $format || 'feed' === $format ? get_default_feed() : $format;
-			if ( $urls->feed_child( $child, $format ) instanceof \WP_Term ) {
-				return add_query_arg( 'feed', $format, user_trailingslashit( $link ) );
+		// Child terms and explicit app routes keep their addresses. Name the format if
+		// the default path is taken, then use the query form if that format is taken.
+		$app     = null === $path ? null : AppRouter::instance();
+		$urls    = KindUrls::instance();
+		$child   = $urls?->feed_child( $term );
+		$default = get_default_feed();
+		if ( '' === $format || 'feed' === $format || $default === $format ) {
+			if ( null === $child && ! $app?->term_feed_route( $path . '/feed' ) ) {
+				return trailingslashit( $link ) . user_trailingslashit( 'feed', 'feed' );
 			}
+			$format = $default;
+		}
+		if ( ( null !== $child && null !== $urls->feed_child( $child, $format ) ) || $app?->term_feed_route( $path . '/feed/' . $format ) ) {
+			return add_query_arg( 'feed', $format, user_trailingslashit( $link ) );
 		}
 
-		return trailingslashit( $link ) . user_trailingslashit( 'feed' . ( '' === $format ? '' : '/' . $format ), 'feed' );
+		return trailingslashit( $link ) . user_trailingslashit( 'feed/' . $format, 'feed' );
 	}
 
 	/**
@@ -473,11 +399,13 @@ final class Feeds {
 		if ( absint( is_scalar( $vars['paged'] ?? 0 ) ? $vars['paged'] ?? 0 : 0 ) > self::MAX_PAGE ) {
 			return $gone;
 		}
-		foreach ( (array) ( $vars['post_type'] ?? array() ) as $type ) {
-			foreach ( $this->kinds as $kind ) {
-				if ( $kind['off'] && $kind['type'] === $type ) {
-					return $gone;
-				}
+		// Only a request entirely for kinds without feeds is gone. A mixed feed keeps core's
+		// query, with those kinds excluded by guard().
+		$types = (array) ( $vars['post_type'] ?? array() );
+		if ( array() !== $types ) {
+			$off = array_column( array_filter( $this->kinds, static fn ( array $kind ): bool => $kind['off'] ), 'type' );
+			if ( array() === array_diff( $types, $off ) ) {
+				return $gone;
 			}
 		}
 		$taxonomy = $vars['taxonomy'] ?? null;
@@ -822,11 +750,11 @@ final class Feeds {
 	}
 
 	/**
-	 * Core builds item and comment links from the post, outside the field-filtered read. As in
-	 * search and sitemaps, omit items whose addresses could reveal a hidden field.
+	 * Core's feeds respect a kind's opt-out too. Core builds item and comment links from the post,
+	 * outside the field-filtered read, so also omit items whose addresses could reveal a hidden field.
 	 */
-	private static function linkable( array $spec, \SpacePress\Viewer $viewer ): bool {
-		return ! isset( $spec['url'] ) || KindUrls::patternReadable( $spec, $viewer );
+	private static function can_list( array $spec, \SpacePress\Viewer $viewer ): bool {
+		return false !== ( $spec['feed'] ?? null ) && ( ! isset( $spec['url'] ) || KindUrls::patternReadable( $spec, $viewer ) );
 	}
 
 	/**
@@ -849,7 +777,7 @@ final class Feeds {
 			if ( ! is_string( $type ) || CoreAccess::collection( $type ) !== (string) $name ) {
 				continue;
 			}
-			$scope = $ready && self::linkable( $spec, $viewer ) ? CoreAccess::postClauses( (string) $name, 'read', $viewer ) : false;
+			$scope = $ready && self::can_list( $spec, $viewer ) ? CoreAccess::postClauses( (string) $name, 'read', $viewer ) : false;
 			if ( false === $scope ) {
 				$sql .= $wpdb->prepare( " AND {$wpdb->posts}.post_type <> %s", $type );
 			} elseif ( is_array( $scope ) ) {
@@ -878,7 +806,7 @@ final class Feeds {
 		}
 		foreach ( $ids as $name => $wanted ) {
 			$spec = $this->plugin->schema->collection( $name );
-			if ( ! self::linkable( $spec, $viewer ) ) {
+			if ( ! self::can_list( $spec, $viewer ) ) {
 				continue;
 			}
 			$pk     = (string) ( $spec['primaryKey'] ?? 'id' );
@@ -954,7 +882,7 @@ final class Feeds {
 	 */
 	private function read( string $name, ?array $where, int $size, \SpacePress\Viewer $viewer ): array {
 		$spec = $this->plugin->schema->collection( $name );
-		if ( ! self::linkable( $spec, $viewer ) ) {
+		if ( ! self::can_list( $spec, $viewer ) ) {
 			return array();
 		}
 		$pk    = (string) ( $spec['primaryKey'] ?? 'id' );

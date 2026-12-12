@@ -271,6 +271,18 @@ final class AppRouter {
 	}
 
 	/**
+	 * An app route at a term's feed address, for this request or a link below the home URL.
+	 * The term may be dynamic (`/tags/:slug/feed`), but a catch-all archive (`/areas/*path`)
+	 * or an item template (`/news/feed/:slug`) doesn't claim a feed.
+	 */
+	public function term_feed_route( ?string $path = null ): bool {
+		$path ??= $this->path();
+		$route = null === $path || $this->reserved( $path ) ? null : ( $this->match_path( $path )['route'] ?? null );
+
+		return null !== $route && 1 === preg_match( '#/feed(?:/' . Feeds::TYPES . ')?$#D', $route['pattern'] );
+	}
+
+	/**
 	 * A route's layouts, root first, each with its file's spec and `path`. Under SpacePress's default
 	 * template the theme's header and footer replace the root layout's chrome: `app/layout.tsx`
 	 * keeps its metadata and guard and doesn't render (`chrome` false), unless it chose a template

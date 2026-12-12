@@ -21,7 +21,7 @@ export const wrongPage = SearchResults({ q: "bread", page: "2" });
 export const wrongKind = SearchResults({ q: "bread", kind: { name: "events" } });
 
 // `.searchable()` on a collection's text fields: which fields `search` matches.
-import { collection, f, type KindRow } from "spacepress";
+import { collection, extend, f, table, type KindRow } from "spacepress";
 
 export const recipes = collection({
   title: f.text(),
@@ -121,5 +121,12 @@ export const dated = collection(
   { feed: { date: "day", description: "summary", size: 50 } },
 );
 export const noFeed = collection({ title: f.text() }, { feed: false });
+extend("posts", { feed: { size: 12, description: "excerpt" } });
+// @ts-expect-error WordPress posts always have a feed
+extend("posts", { feed: false });
+// @ts-expect-error WordPress pages have no feed
+extend("pages", { feed: { size: 12 } });
+// @ts-expect-error a table is not a WordPress post type
+table({ title: f.text() }, { feed: false });
 // @ts-expect-error the feed date is a date or timestamp field
 export const wrongDate = collection({ title: f.text(), day: f.date() }, { feed: { date: "title" } });

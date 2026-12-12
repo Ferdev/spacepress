@@ -211,14 +211,15 @@ $change(
 		'tags'   => array( $cli ),
 	)
 );
-$db->insert(
+$note = (int) $db->insert(
 	'notes',
 	array(
 		'title'  => 'Public note',
 		'change' => $echo,
 		'status' => 'published',
-	)
-);
+	),
+	true
+)[0]['id'];
 $db->insert(
 	'notes',
 	array(
@@ -259,7 +260,7 @@ $report = (int) $db->insert(
 	),
 	true
 )[0]['id'];
-foreach ( array( $bravo => 'Nice work on Bravo', $echo => 'A word about the embargoed one', $report => 'Comment on report' ) as $post => $text ) {
+foreach ( array( $bravo => 'Nice work on Bravo', $echo => 'A word about the embargoed one', $report => 'Comment on report', $note => 'Comment on note' ) as $post => $text ) {
 	wp_insert_comment(
 		array(
 			'comment_post_ID'  => $post,
@@ -528,8 +529,10 @@ $out['missing page']  = fetch( "$url/whats-new/feed/?paged=3" )['status'];
 $out['widened feed']  = array(
 	array_column( feed( fetch( "$url/whats-new/feed/", array( "X-Test-Widen: $echo" ) ), $url )['items'] ?? array(), 'title' ),
 	array_column( feed( fetch( "$url/whats-new/tags/api/feed/", array( "X-Test-Widen: $alpha" ) ), $url )['items'] ?? array(), 'title' ),
+	// Core searches for Bravo. A plugin adds a public note from a kind with feeds disabled.
+	array_column( feed( fetch( "$url/?post_type=sp_changes&s=Bravo&feed=rss2", array( "X-Test-Widen: $note" ) ), $url )['items'] ?? array(), 'title' ),
 );
-$out['off directly']  = fetch( "$url/?post_type=sp_notes&feed=rss2" )['status'];
+$out['off directly']  = array( fetch( "$url/?post_type=sp_notes&feed=rss2" )['status'], fetch( "$url/?post_type=sp_memos&feed=rss2" )['status'] );
 // A term only editors read has no feed, and is no item's `<category>`; an editor's cookie changes neither.
 $out['hidden feed']   = array( fetch( "$url/whats-new/teams/core/feed/" )['status'], fetch( "$url/whats-new/teams/core/feed/", $editor )['status'] );
 $out['editor term']   = array_column( feed( fetch( "$url/whats-new/tags/cli/feed/", $editor ), $url )['items'] ?? array(), 'title' );
@@ -549,6 +552,7 @@ if ( ( $limited['items'] ?? null ) !== $out['kind feed']['items'] ) {
 $public = array(
 	'/reports/feed/'                                         => array(),
 	'/?post_type[]=sp_reports&post_type[]=sp_changes&feed=rss2' => array( 'Alpha', 'Bravo', 'Charlie', 'Delta' ),
+	'/?post_type[]=sp_notes&post_type[]=sp_changes&feed=rss2' => array( 'Alpha', 'Bravo', 'Charlie', 'Delta' ),
 	'/?post_type=sp_changes&s=Bravo&feed=rss2'               => array( 'Bravo' ),
 	'/comments/feed/'                                        => array_column( feed( $comments, $url )['items'], 'title' ),
 );
@@ -608,7 +612,7 @@ $out['padded feed']   = array( count( feed( $padded, $url )['items'] ?? array() 
 // A REST request is not a feed, whatever its query string says: it keeps its user.
 $me                   = fetch( "$url/wp-json/wp/v2/users/me?feed=rss2", array( $editor[0], $nonce ) );
 $out['rest']          = array( $me['status'], ( json_decode( $me['body'], true )['id'] ?? null ) === $id );
-$out['comments feed'] = array( $comments['status'], str_contains( $comments['body'], 'Nice work on Bravo' ), str_contains( $comments['body'], 'embargoed one' ), str_contains( $comments['body'], 'Echo' ) );
+$out['comments feed'] = array( $comments['status'], str_contains( $comments['body'], 'Nice work on Bravo' ), str_contains( $comments['body'], 'embargoed one' ), str_contains( $comments['body'], 'Echo' ), str_contains( $comments['body'], 'Comment on note' ) );
 // A child term named `feed` has `<term>/feed/`. The parent's feed is where core links it, which names
 // the format, and the child's own feed is where its page links it.
 $child             = fetch( "$url/whats-new/areas/runtime/feed/" );
@@ -929,7 +933,7 @@ foreach ( array( 'cached miss', 'cold' ) as $lookup ) {
 	if ( 'cold' === $lookup ) {
 		$db->update( 'changes', $scheduled, array( 'id' => $named ) );
 	}
-	if ( 'future' !== get_post_status( $named ) || "$url/whats-new/feed/" !== \SpacePress\Wp\Feeds::link( 'changes' ) ) {
+	if ( 'future' !== get_post_status( $named ) || 'application/rss+xml' !== feed( fetch( "$url/whats-new/feed/" ), $url )['type'] ) {
 		throw new RuntimeException( 'A scheduled item claimed the feed address before publication.' );
 	}
 	if ( 'cached miss' === $lookup ) {
@@ -951,7 +955,7 @@ $out['named feed'] = array(
 	get_post( $named )->post_name,
 	$own['status'],
 	strtok( $own['headers']['content-type'][0] ?? '', ';' ),
-	feed( fetch( "$url/whats-new/feed/rss2/" ), $url )['self'] ?? null,
+	feed( fetch( $url . end( $out['index']['feeds'] ) ), $url )['self'] ?? null,
 	seen( fetch( "$url/whats-new/" ), $url )['feeds'],
 );
 // With an external front end a term's page is there; its feed stays on this site, which serves it.
@@ -967,16 +971,6 @@ add_filter( 'term_link', $front, PHP_INT_MAX );
 $out['front end below'] = array( get_term_link( $cli, 'sp_tags' ), str_replace( $url, '', (string) get_term_feed_link( $cli, 'sp_tags' ) ), str_replace( $url, '', (string) get_term_feed_link( $area, 'sp_areas', 'atom' ) ) );
 remove_filter( 'term_link', $front, PHP_INT_MAX );
 remove_filter( 'home_url', $below );
-// What an earlier build found about items named `feed` says nothing of this build's feeds: a kind
-// whose feed was off then. The link looks again.
-update_option(
-	'sp_feed_items',
-	array(
-		'for'   => 'another build',
-		'kinds' => array(),
-	)
-);
-$out['other build'] = seen( fetch( "$url/whats-new/" ), $url )['feeds'];
 // A term named `feed` has the address its parent's feed would have. Deleting it gives the address
 // back, and creating one takes it: each purges the parent's page, which links its feed, and the feed
 // addresses below it.
@@ -1139,7 +1133,7 @@ foreach ( $digests as $kind ) {
 		$local( \SpacePress\Wp\Feeds::link( $kind, 'feed' ) ),
 		$rss['self'],
 		array_column( $rss['items'], 'title' ),
-		array_column( feed( fetch( $link . 'rss2/' ), $url )['items'], 'title' ),
+		array_column( feed( fetch( str_replace( '/rss2/', '/', $link ) ), $url )['items'], 'title' ),
 	);
 }
 
@@ -1153,6 +1147,27 @@ foreach ( array( '' => 'Special announcements', 'atom/' => 'Special Atom page' )
 		str_contains( $special['body'], $copy ),
 	);
 }
+
+// A dynamic page takes the term's default feed address, and a literal page its Atom address.
+wp_set_current_user( 1 );
+$section  = wp_insert_term( 'Editorial', 'sp_areas' )['term_id'];
+$local_id = wp_insert_term( 'Local', 'sp_areas', array( 'parent' => $section ) )['term_id'];
+$change( array( 'title' => 'Town news', 'date' => '2026-12-05', 'areas' => array( $local_id ) ) );
+wp_set_current_user( 0 );
+$archive_url = get_term_link( $local_id, 'sp_areas' );
+foreach ( array( 'feed/' => 'Area announcements', 'feed/?feed=atom' => 'Area announcements', 'feed/atom/' => 'Local Atom page' ) as $suffix => $copy ) {
+	$page                         = fetch( $archive_url . $suffix );
+	$out['authored term pages'][] = array( $page['status'], strtok( $page['headers']['content-type'][0] ?? '', ';' ), str_contains( $page['body'], $copy ) );
+}
+$archive_links = seen( fetch( $archive_url ), $url )['feeds'];
+$rss_link      = get_term_feed_link( $local_id, 'sp_areas' );
+$atom_link     = get_term_feed_link( $local_id, 'sp_areas', 'atom' );
+$rss           = feed( fetch( $rss_link ), $url );
+$atom          = fetch( $atom_link );
+$out['authored term feeds'] = array(
+	'rss'  => array( end( $archive_links ), $local( $rss_link ), $rss['status'], $rss['type'], $rss['self'] ?? null, array_column( $rss['items'] ?? array(), 'title' ) ),
+	'atom' => array( $local( $atom_link ), $atom['status'], strtok( $atom['headers']['content-type'][0] ?? '', ';' ), str_contains( $atom['body'], 'Town news' ) ),
+);
 
 // WordPress stores non-Latin slugs as percent escapes. The links built from
 // those slugs and the UTF-8 paths both name the same rows for the page and feed.
@@ -1188,6 +1203,30 @@ foreach ( range( 127, 1 ) as $position ) {
 wp_set_current_user( 0 );
 $large                = seen( fetch( "$url/whats-new/tags/archive/" ), $url );
 $out['large archive'] = array( (int) explode( ',', $large['found'] )[0], $large['titles'] );
+
+// A cached page links the posts feed. An import preserves a post's original slug,
+// even one core would normally suffix. Follow the link printed before the import.
+wp_set_current_user( 1 );
+$keep_slug = static fn (): string => 'feed';
+add_filter( 'pre_wp_unique_post_slug', $keep_slug );
+$imported = wp_insert_post(
+	array(
+		'post_type'   => 'post',
+		'post_status' => 'publish',
+		'post_name'   => 'feed',
+		'post_title'  => 'Imported post',
+	)
+);
+remove_filter( 'pre_wp_unique_post_slug', $keep_slug );
+wp_set_current_user( 0 );
+$saved = feed( fetch( $url . $out['index']['feeds'][0] ), $url );
+$out['saved posts link'] = array(
+	get_post( $imported )->post_name,
+	strtok( fetch( "$url/blog/feed/" )['headers']['content-type'][0] ?? '', ';' ),
+	$saved['status'],
+	$saved['type'],
+	$saved['self'] ?? null,
+);
 
 echo json_encode( $out, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT ), "\n";
 $site->stopServer();

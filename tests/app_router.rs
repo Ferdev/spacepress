@@ -4052,7 +4052,7 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
     assert_eq!(seen["hidden term"], 404, "{seen}");
     assert_eq!(
         seen["editor team"],
-        json!([200, 6, ["/blog/feed/", "/comments/feed/", "/whats-new/feed/"]]),
+        json!([200, 6, ["/blog/feed/rss2/", "/comments/feed/", "/whats-new/feed/rss2/"]]),
         "{seen}"
     );
     assert_eq!(seen["no team"], 404, "{seen}");
@@ -4060,7 +4060,7 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
     // the 404 page's, and core's loop left no block context behind for later blocks.
     assert_eq!(
         seen["broken"],
-        json!([404, ["/blog/feed/", "/comments/feed/"], "[]"]),
+        json!([404, ["/blog/feed/rss2/", "/comments/feed/"], "[]"]),
         "{seen}"
     );
     assert_eq!(index["context"], "[]", "{seen}");
@@ -4138,16 +4138,16 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
     // too, an item's page its kind's. WordPress's posts feed, below `/blog/`, is on every page.
     assert_eq!(
         index["feeds"],
-        json!(["/blog/feed/", "/comments/feed/", "/whats-new/feed/"]),
+        json!(["/blog/feed/rss2/", "/comments/feed/", "/whats-new/feed/rss2/"]),
         "{seen}"
     );
     assert_eq!(
         tag["feeds"],
         json!([
-            "/blog/feed/",
+            "/blog/feed/rss2/",
             "/comments/feed/",
             "/whats-new/tags/cli/feed/",
-            "/whats-new/feed/"
+            "/whats-new/feed/rss2/"
         ]),
         "{seen}"
     );
@@ -4156,7 +4156,7 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
         json!([
             200,
             ["single-sp_changes", "spacepress-app"],
-            ["/blog/feed/", "/comments/feed/", "/whats-new/feed/"]
+            ["/blog/feed/rss2/", "/comments/feed/", "/whats-new/feed/rss2/"]
         ]),
         "{seen}"
     );
@@ -4164,7 +4164,7 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
     assert_eq!(seen["home"]["titles"], json!(["Public note"]), "{seen}");
     assert_eq!(
         seen["home"]["feeds"],
-        json!(["/blog/feed/", "/comments/feed/"]),
+        json!(["/blog/feed/rss2/", "/comments/feed/"]),
         "{seen}"
     );
 
@@ -4247,18 +4247,19 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
     // Nor is there a page past the feed's own last one.
     assert_eq!(seen["missing page"], 404, "{seen}");
     // A plugin that adds a post to the feed's query: the kind's feed and a term's feed still list
-    // what the kind's read selected, at the kind's size.
+    // what the kind's read selected, at the kind's size. A search omits a public note the plugin
+    // added after the SQL read, since the notes kind has feeds disabled.
     assert_eq!(
         seen["widened feed"],
-        json!([["Charlie", "Bravo", "Delta"], ["Charlie", "Delta"]]),
+        json!([["Charlie", "Bravo", "Delta"], ["Charlie", "Delta"], ["Bravo"]]),
         "{seen}"
     );
-    assert_eq!(seen["off directly"], 404, "{seen}");
+    assert_eq!(seen["off directly"], json!([404, 404]), "{seen}");
     assert_eq!(seen["hidden feed"], json!([404, 404]), "{seen}");
     assert_eq!(seen["editor term"], json!(["Bravo", "Delta", "Alpha"]), "{seen}");
     // Core's own feeds, asked for by an editor: a feed of two post types lists the public item and
     // neither the embargoed one nor the draft; the site's comments feed has the comment on a public
-    // item and nothing of the embargoed one.
+    // item and nothing from either the embargoed change or the opted-out note.
     assert_eq!(
         seen["mixed feed"],
         json!([
@@ -4276,7 +4277,7 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
         ]),
         "{seen}"
     );
-    assert_eq!(seen["comments feed"], json!([200, true, false, false]), "{seen}");
+    assert_eq!(seen["comments feed"], json!([200, true, false, false, false]), "{seen}");
     // Core's query fills those feeds, so no recorded read can purge them. A shared cache may keep
     // only an address a write's purge names: a category's feed where core links it. Its other
     // spellings, a feed of two post types and every comments feed (no comment's write purges the
@@ -4450,9 +4451,9 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
         "{seen}"
     );
     for (kind, path, title) in [
-        ("digest", "/digest/feed/", "Digest"),
-        ("editions", "/digest/feed/feed/", "Editions"),
-        ("briefs", "/digest/feed/feed/feed/", "Briefs"),
+        ("digest", "/digest/feed/rss2/", "Digest"),
+        ("editions", "/digest/feed/feed/rss2/", "Editions"),
+        ("briefs", "/digest/feed/feed/feed/rss2/", "Briefs"),
     ] {
         assert_eq!(
             seen["collection feeds"][kind],
@@ -4462,6 +4463,16 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
     }
     let authored = json!([200, "text/html", true]);
     assert_eq!(seen["authored feed"], json!([null, authored, authored]));
+    assert_eq!(seen["authored term pages"], json!([authored, authored, authored]));
+    let rss = "/whats-new/areas/editorial/local/feed/rss2/";
+    let atom = "/whats-new/areas/editorial/local/?feed=atom";
+    assert_eq!(
+        seen["authored term feeds"],
+        json!({
+            "rss": [rss, rss, 200, "application/rss+xml", rss, ["Town news"]],
+            "atom": [atom, 200, "application/atom+xml", true],
+        }),
+    );
     let kyoto = json!([200, ["Kyoto"], 200, ["Kyoto"]]);
     for taxonomy in ["sp_areas", "sp_tags"] {
         assert_eq!(seen["encoded terms"][taxonomy], json!([kyoto, kyoto]), "{seen}");
@@ -4514,7 +4525,7 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
     );
     assert_eq!(
         seen["links"],
-        json!({ "posts": "/blog/feed/", "atom": "/blog/feed/atom/", "term": "/whats-new/tags/cli/feed/" }),
+        json!({ "posts": "/blog/feed/rss2/", "atom": "/blog/feed/atom/", "term": "/whats-new/tags/cli/feed/" }),
         "{seen}"
     );
 
@@ -4587,7 +4598,7 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
             200,
             "text/html",
             "/whats-new/feed/rss2/",
-            ["/blog/feed/", "/comments/feed/", "/whats-new/feed/rss2/"]
+            ["/blog/feed/rss2/", "/comments/feed/", "/whats-new/feed/rss2/"]
         ]),
         "{seen}"
     );
@@ -4607,7 +4618,7 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
         seen["paged parent"],
         json!([
             shared,
-            ["/blog/feed/", "/comments/feed/", "/whats-new/areas/compiler/feed/"]
+            ["/blog/feed/rss2/", "/comments/feed/", "/whats-new/areas/compiler/feed/"]
         ]),
         "{seen}"
     );
@@ -4681,10 +4692,10 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
         ]),
         "{seen}"
     );
-    // What an earlier build recorded about items named `feed` is not this build's: it looks again.
+    // A cached page's posts feed link still serves RSS after a post takes the short URL.
     assert_eq!(
-        seen["other build"],
-        json!(["/blog/feed/", "/comments/feed/", "/whats-new/feed/rss2/"]),
+        seen["saved posts link"],
+        json!(["feed", "text/html", 200, "application/rss+xml", "/blog/feed/rss2/"]),
         "{seen}"
     );
     // Each feed address that answered is in the read index, under the one spelling it has; an

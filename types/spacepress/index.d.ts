@@ -472,7 +472,6 @@ type ColumnsOfKind<TCols, TKind extends ColumnKind, TNotNull extends boolean = b
 }[keyof TCols] &
   string;
 
-/** How comments behave on a collection (`comments: true` is every default). */
 /** `feed` on a collection: what its WordPress feed shows. */
 export interface FeedOptions<T extends AnyCollection = AnyCollection> {
   /** The `date()` or `timestamp()` field an item is dated by. Default: when it was published. */
@@ -483,6 +482,7 @@ export interface FeedOptions<T extends AnyCollection = AnyCollection> {
   size?: number;
 }
 
+/** How comments behave on a collection (`comments: true` is every default). */
 export interface CommentOptions {
   /** Anonymous visitors may comment, with a name and email. Default `false`: signed-in users only. */
   guests?: boolean;
@@ -558,11 +558,11 @@ export interface CollectionOptions<T extends AnyCollection = AnyCollection> {
    */
   comments?: boolean | CommentOptions;
   /**
-   * The kind's WordPress feed, served below its permalink (`/notes/[slug]` gives `/notes/feed/`):
+   * The kind's WordPress feed, served below its permalink (`/notes/[slug]` gives `/notes/feed/rss2/`):
    * the field an item is dated and ordered by, the field its description comes from, and how many
-   * items it holds. `false` turns the feed off. collection() and `extend("posts")` only.
+   * items it holds. `false` turns the feed off for a custom collection.
    */
-  feed?: false | FeedOptions<T>;
+  feed?: "collection" extends T[typeof collectionBrand]["storage"] ? false | FeedOptions<T> : never;
   /** The WordPress post title: a NOT NULL `text()` column. Default: a text column named `title`. Required for collections. */
   title?: ColumnsOfKind<ColumnsOf<T>, "text", true>;
   /** The WordPress post_content (block editor): a `richText()` column. Default: a richText column named `content`. */
@@ -747,7 +747,8 @@ type PostKind<TCols extends ColumnsConfig, TUid extends boolean, TSync extends s
 type UserKind<TCols extends ColumnsConfig, TUid extends boolean> =
   Collection<string, WithId<Omit<UserBaseColumns, keyof TCols> & TCols> & AuthColumns & IdentityColumns<TUid, undefined>, true, "userProjection">;
 /** Options for `extend("posts" | "pages", options?)`. */
-type PostOptions<T extends AnyCollection> = Pick<CollectionOptions<T>, "comments" | "access" | "label" | "ui" | "sync" | "uid" | "agents" | "api" | "staged" | "softDelete" | "retention" | "feed">;
+type PostOptions<T extends AnyCollection> = Pick<CollectionOptions<T>, "comments" | "access" | "label" | "ui" | "sync" | "uid" | "agents" | "api" | "staged" | "softDelete" | "retention">;
+type NativePostOptions<T extends AnyCollection> = PostOptions<T> & { feed?: FeedOptions<T> };
 
 /**
  * Extend a built-in WordPress kind (`"posts"`, `"pages"`, or `"users"`) with custom fields,
@@ -755,7 +756,7 @@ type PostOptions<T extends AnyCollection> = Pick<CollectionOptions<T>, "comments
  */
 export declare function extend<TCols extends PostFields = {}, TSync extends string | undefined = undefined>(
   target: "posts",
-  options?: NoInfer<PostOptions<PostKind<TCols, TSync extends string ? true : false, TSync, false>>> & { fields?: TCols; sync?: TSync },
+  options?: NoInfer<NativePostOptions<PostKind<TCols, TSync extends string ? true : false, TSync, false>>> & { fields?: TCols; sync?: TSync },
 ): PostKind<TCols, TSync extends string ? true : false, TSync, false>;
 export declare function extend<TCols extends PostFields = {}, TSync extends string | undefined = undefined>(
   target: "pages",
