@@ -1021,10 +1021,10 @@ export interface FileRow {
 }
 
 /** What `with` puts in place of a media or file column. A file stays its id for a visitor the bucket's read rule refuses. */
-type LoadedColumn<C> = ColumnKindOf<C> extends "mediaList"
+type LoadedColumn<C, TMissing extends null> = ColumnKindOf<C> extends "mediaList"
   ? MediaRow[] | (ColumnNotNull<C> extends true ? never : null)
   : ColumnKindOf<C> extends "media"
-    ? MediaRow | null
+    ? MediaRow | (ColumnNotNull<C> extends true ? TMissing : null)
     : ColumnKindOf<C> extends "file"
       ? FileRow | number | (ColumnNotNull<C> extends true ? never : null)
       : never;
@@ -1040,31 +1040,35 @@ type PickColumns<TRow, TCols> = [TrueKeys<TCols>] extends [never]
 type ColumnsArg<V> = V extends { columns: infer C } ? C : {};
 type WithArg<V> = V extends { with: infer W } ? W : {};
 
-type RelationResult<TSchema extends Schema, TRels, TRel, V> =
-  // A required id can point to a row hidden by a read rule or nested filter.
-  TRel extends One<infer T>
-    ? QueryRow<TSchema, TRels, T & keyof TSchema, ColumnsArg<V>, WithArg<V>> | null
+type RelationResult<TSchema extends Schema, TRels, TRel, V, TMissing extends null> =
+  TRel extends One<infer T, infer TOptional>
+    ? | SelectedRow<TSchema, TRels, T & keyof TSchema, ColumnsArg<V>, WithArg<V>, TMissing>
+      | (TOptional extends false ? TMissing : null)
     : TRel extends Many<infer T>
-      ? QueryRow<TSchema, TRels, T & keyof TSchema, ColumnsArg<V>, WithArg<V>>[]
+      ? SelectedRow<TSchema, TRels, T & keyof TSchema, ColumnsArg<V>, WithArg<V>, TMissing>[]
       : never;
 
-type WithResult<TSchema extends Schema, TRels, K extends keyof TSchema, TWith> = {
+type WithResult<TSchema extends Schema, TRels, K extends keyof TSchema, TWith, TMissing extends null> = {
   [W in keyof TWith as TWith[W] extends false | undefined ? never : W]: W extends keyof RelationsOf<
     TRels,
     K
   >
-    ? RelationResult<TSchema, TRels, RelationsOf<TRels, K>[W], TWith[W]>
+    ? RelationResult<TSchema, TRels, RelationsOf<TRels, K>[W], TWith[W], TMissing>
     : W extends keyof ColumnsOf<TSchema[K]>
-      ? LoadedColumn<ColumnsOf<TSchema[K]>[W]>
+      ? LoadedColumn<ColumnsOf<TSchema[K]>[W], TMissing>
       : never;
 };
 
-/** One row of `db.query.<K>` given its `columns` and `with`. */
-/** A `ref()` field loaded by `with` holds the row in place of its id. */
-export type QueryRow<TSchema extends Schema, TRels, K extends keyof TSchema, TCols, TWith> = Simplify<
-  Omit<PickColumns<TSchema[K]["$inferSelect"], TCols>, keyof WithResult<TSchema, TRels, K, TWith>> &
-    WithResult<TSchema, TRels, K, TWith>
+// A required id can point to a hidden row or missing attachment. Loops include null
+// for these targets throughout `with`. API 1 db queries retain their non-null types.
+type SelectedRow<TSchema extends Schema, TRels, K extends keyof TSchema, TCols, TWith, TMissing extends null> = Simplify<
+  Omit<PickColumns<TSchema[K]["$inferSelect"], TCols>, keyof WithResult<TSchema, TRels, K, TWith, TMissing>> &
+    WithResult<TSchema, TRels, K, TWith, TMissing>
 >;
+
+/** One row of `db.<kind>` given its `columns` and `with`. Loaded refs hold rows in place of ids. */
+export type QueryRow<TSchema extends Schema, TRels, K extends keyof TSchema, TCols, TWith> =
+  SelectedRow<TSchema, TRels, K, TCols, TWith, never>;
 
 // ---------------------------------------------------------------------------
 // 7. Registry
@@ -1104,7 +1108,7 @@ export type KindName = keyof RegisteredSchema & string;
 /** Export names of collections whose permalinks let WordPress render their items. */
 export type LoopableKind = Register extends { loopableKinds: infer K } ? K & KindName : never;
 export type KindWith<K extends KindName> = WithConfig<RegisteredSchema, RegisteredRelations, K, true>;
-export type KindRow<K extends KindName, W extends KindWith<K> = {}> = QueryRow<RegisteredSchema, RegisteredRelations, K, {}, W>;
+export type KindRow<K extends KindName, W extends KindWith<K> = {}> = SelectedRow<RegisteredSchema, RegisteredRelations, K, {}, W, null>;
 export type KindWhere<K extends KindName> = RelationsFilter<RegisteredSchema, RegisteredRelations, K>;
 export type KindOrderBy<K extends KindName> = OrderBy<RegisteredSchema[K]>;
 type RegisteredGlobals = Register extends { globals: infer G } ? G : {};
