@@ -826,6 +826,7 @@ fn finite_keys(t: &Ty, span: Span) -> Result<Vec<String>> {
 
 fn keys_of(t: &Ty, span: Span) -> Result<Ty> {
     match t {
+        Ty::Rec { .. } => keys_of(&t.unfold(), span),
         Ty::Obj(fields) => Ok(Ty::union(fields.keys().map(|k| Ty::StrLit(k.clone())))),
         Ty::Union(parts) => {
             let mut keys: Option<Vec<String>> = None;
@@ -864,6 +865,7 @@ fn indexed(t: &Ty, key: &Ty, span: Span) -> Result<Ty> {
     }
     match (t, key) {
         (_, Ty::Never) | (Ty::Never, _) => Ok(Ty::Never),
+        (Ty::Rec { .. }, _) => indexed(&t.unfold(), key, span),
         (Ty::Obj(fields), Ty::StrLit(k)) => match fields.get(k) {
             Some((t, optional)) => Ok(if *optional {
                 Ty::union([t.clone(), Ty::Undefined])
@@ -893,6 +895,7 @@ fn map_objects(
     f: &impl Fn(IndexMap<String, (Ty, bool)>) -> Result<IndexMap<String, (Ty, bool)>>,
 ) -> Result<Ty> {
     match t {
+        Ty::Rec { .. } => map_objects(t.unfold(), span, f),
         Ty::Obj(fields) => Ok(Ty::Obj(f(fields)?)),
         Ty::Union(parts) => Ok(Ty::union(
             parts

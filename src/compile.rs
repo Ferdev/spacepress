@@ -4169,19 +4169,16 @@ impl<'a, 'p> Compiler<'a, 'p> {
 
     /// A narrowed type recorded for a member path (`ctx.user` after `if (ctx.user)`).
     fn narrowed_path(&self, path: &str) -> Option<Ty> {
-        self.fx
-            .as_ref()?
-            .scopes
-            .iter()
-            .rev()
-            .find_map(|s| s.get(path))
-            .map(|l| {
-                if self.fx.as_ref().unwrap().loop_bindings.contains(&l.binding) {
-                    self.effects.read_view_type(l.binding, &l.view, &l.ty)
-                } else {
-                    l.ty.clone()
-                }
-            })
+        let fx = self.fx.as_ref()?;
+        let local = fx.scopes.iter().rev().find_map(|s| s.get(path))?;
+        // A loop or callback binding may be a recursive edge. Its path override must expose
+        // the same shape as expr() does, both for a property read and an assignment target.
+        let ty = local.ty.unfold();
+        Some(if fx.loop_bindings.contains(&local.binding) {
+            self.effects.read_view_type(local.binding, &local.view, &ty)
+        } else {
+            ty
+        })
     }
 
     fn apply_narrowing(&mut self, facts: &[Refinement], truthy: bool) {
@@ -6304,6 +6301,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
         }
         let classes = keys(&self.classes);
         let class_ids = keys(&self.class_ids);
+        let recursive_aliases = keys(&self.recursive_aliases);
         let helpers = keys(&self.helpers);
         let helper_types = keys(&self.helper_types);
         let helper_values = keys(&self.helper_values);
@@ -6351,6 +6349,8 @@ impl<'a, 'p> Compiler<'a, 'p> {
         if built.is_err() {
             self.classes.retain(|k, _| classes.contains(k));
             self.class_ids.retain(|k, _| class_ids.contains(k));
+            // An alias resolved by the discarded helper may refer to a discarded class id.
+            self.recursive_aliases.retain(|k, _| recursive_aliases.contains(k));
             self.helpers.retain(|k, _| helpers.contains(k));
             self.helper_types.retain(|k, _| helper_types.contains(k));
             self.helper_values.retain(|k, _| helper_values.contains(k));

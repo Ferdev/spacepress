@@ -1899,6 +1899,32 @@ export const page = query({}, async () => ({ markdown: doc.map(render).join("\n\
     assert!(types.contains("children: Inline$"), "{types}");
     assert!(!types.contains("unknown[]"), "{types}");
 
+    // Reading or writing through a child binding must see the body of the recursive alias.
+    let (out, _) = check(
+        r#"type Tree = { name: string; children: Tree[] };
+function names(t: Tree): string[] {
+  const names = t.children.map(child => child.name);
+  for (const child of t.children) {
+    child.name = child["name"].toUpperCase();
+    names.push(child.name);
+  }
+  return names;
+}
+export const q = query({}, async () => names({ name: "a", children: [{ name: "b", children: [] }] }));"#,
+    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    // A type projected through a recursive array can be indexed and transformed again.
+    let (out, _) = check(
+        r#"type Tree = { name: string; children: Tree[] };
+type Child = Tree["children"][number];
+function read(t: Tree): { name: Child["name"]; key: keyof Child; partial: Partial<Child>; named: Pick<Child, "name"> } {
+  return { name: t.name, key: "name", partial: {}, named: { name: t.name } };
+}
+export const q = query({}, async () => read({ name: "root", children: [] }));"#,
+    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
     // Structural constraints ignore extra fields, even when comparing a pair of aliases
     // recursively. Runtime reads still normalize void on the other side of a recursive edge.
     let (out, _) = check(
@@ -2024,6 +2050,16 @@ export const nested: UOutput = { child: { child: {} } };
     assert!(tsc.status.success(), "{}", String::from_utf8_lossy(&tsc.stdout));
 
     for (source, message) in [
+        // A failed helper discards its classes. A later action that uses the same alias must
+        // resolve those classes again, even while the first diagnostic is being collected.
+        (
+            r#"class C { value: number = 1; }
+type N = { c: C; kids: N[] };
+function bad(): N[] { return 7; }
+export const a = query({}, async () => bad());
+export const b = query({}, async (): Promise<N[]> => []);"#,
+            "this returns number, but the function is declared to return",
+        ),
         // A recursive edge can close the comparison, but other fields still have to match.
         (
             r#"type A = { children: A[]; value: string };
