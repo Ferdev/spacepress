@@ -73,13 +73,22 @@ export const nested = CollectionLoop({
 });
 export const nullable = CollectionLoop({
   kind: "posts",
-  with: { photos: true, comments: { with: { postId: { columns: { title: true } } } } },
+  with: {
+    cover: true,
+    photos: true,
+    comments: { with: { postId: { columns: { title: true }, with: { cover: true } } } },
+  },
   children: (post) => {
+    const linked = post.comments[0].postId;
+    // @ts-expect-error a required media id can point to a missing attachment
+    post.cover.url;
     // @ts-expect-error a required id can point to a post the visitor cannot see
-    post.comments[0].postId.title;
+    linked.title;
+    // @ts-expect-error nested required media can be missing too
+    linked?.cover.url;
     // @ts-expect-error an optional media list stays null until set
     post.photos.map((photo) => photo.url);
-    return [post.comments[0].postId?.title, post.photos?.map((photo) => photo.url)];
+    return [post.cover?.url, linked?.title, linked?.cover?.url, post.photos?.map((photo) => photo.url)];
   },
 });
 export const unloaded = CollectionLoop({

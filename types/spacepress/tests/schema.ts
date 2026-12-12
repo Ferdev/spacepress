@@ -50,7 +50,7 @@ export const posts = collection({
   title: f.text().min(1).max(120).pattern(/\S/),
   slug: f.slug({ source: "title" }).optional(),
   body: f.richText().optional(),
-  cover: f.media({ accept: "image" }).optional(),
+  cover: f.media({ accept: "image" }),
   photos: f.media().many().max(20).optional(),
   tags: f.select(["news", "guide", "release"]).many().default([]),
   kind: f.select(["article", "note"]).default("article"),
