@@ -217,21 +217,18 @@ test("Wapuu identifies the site in the header, footer and browser tab", async (t
 
 test("Wapuu moves independently of the brand link and respects reduced motion", async (t) => {
   const page = await open(t, "/", { reducedMotion: "no-preference" });
+  // Freeze the hop at 40% in CSS so reduced motion can still cancel it.
+  await page.addStyleTag({ content: `
+    .sp-brand img { animation-play-state: paused !important; animation-delay: -256ms !important; }
+  ` });
   for (const brand of await page.locator(".sp-brand").all()) {
     await brand.evaluate((link) => link.scrollIntoView({ block: "center", behavior: "instant" }));
     const before = await brand.boundingBox();
     await brand.hover();
     const logo = brand.locator("img");
-    const animation = await logo.evaluate((img) => {
-      const [hop] = img.getAnimations();
-      hop.pause();
-      hop.currentTime = hop.effect.getTiming().duration * 0.4;
-      return getComputedStyle(img).transform;
-    });
-    assert.notEqual(animation, "none");
+    assert.notEqual(await logo.evaluate((img) => getComputedStyle(img).transform), "none");
     assert.deepEqual(await brand.boundingBox(), before);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    // Chromium can acknowledge the media change before it cancels the paused CSS animation.
     await page.waitForFunction((img) => img.getAnimations().length === 0, await logo.elementHandle());
     assert.equal(await logo.evaluate((img) => getComputedStyle(img).transform), "none");
     await page.mouse.move(0, 0);
@@ -497,7 +494,10 @@ test("the server component posts the RSVP form without JavaScript", async (t) =>
   assert.equal((await post).status(), 303);
   await card.getByText("2 of 5 left").waitFor();
   assert.equal(await seats.inputValue(), "3");
-  assert.ok(await seats.evaluate((el) => el.getBoundingClientRect().top < innerHeight));
+  await page.waitForFunction((el) => {
+    const rect = el.getBoundingClientRect();
+    return document.activeElement === el && rect.bottom > 0 && rect.top < innerHeight;
+  }, await seats.elementHandle());
 });
 
 test("the RSVP form and client button share one mutation across source views", async (t) => {
