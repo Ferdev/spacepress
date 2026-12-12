@@ -47,18 +47,22 @@ function sp_admin_boot() {
 		add_filter( 'jetpack_show_promotions', '__return_false' );
 		add_filter( 'jetpack_show_editor_panel_branding', '__return_false' );
 		add_filter( 'jetpack_ai_sidebar_enabled', '__return_false' );
-		// The same script registers content blocks. Remove just its sidebar.
-		add_action(
-			'enqueue_block_editor_assets',
-			static function () {
-				wp_add_inline_script(
-					'jetpack-blocks-editor',
-					'if ( window.wp?.plugins?.getPlugin?.( "jetpack-sidebar" ) ) { wp.plugins.unregisterPlugin( "jetpack-sidebar" ); }'
-				);
-			},
-			100
-		);
 		add_filter( 'jetpack_stats_dashboard_widget_show_to_user', '__return_false' );
+
+		// Jetpack registers the same block bundle on different hooks in REST and
+		// wp-admin. Wait for both, then remove just its sidebar, keeping the blocks.
+		add_action(
+			'admin_print_scripts',
+			static function () {
+				if ( wp_script_is( 'jetpack-blocks-editor' ) ) {
+					wp_add_inline_script(
+						'jetpack-blocks-editor',
+						'if ( window.wp?.plugins?.getPlugin?.( "jetpack-sidebar" ) ) { wp.plugins.unregisterPlugin( "jetpack-sidebar" ); }'
+					);
+				}
+			},
+			0
+		);
 	}
 
 	add_action( 'init', 'sp_admin_add_rewrite_rule' );

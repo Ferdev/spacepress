@@ -73,4 +73,14 @@ if ( $embedded ) {
 $labels = array_column( array_merge( $sp_admin_menu, sp_admin_get_admin_meta_menu_items() ), 'label' );
 eq( 'no competing dashboard or Jetpack controls', array_intersect( $labels, array( 'Dashboard (Beta)', 'Sharing', 'Jetpack', 'My Jetpack', 'Stats', 'Jetpack settings', 'Jetpack Stats' ) ), array() );
 check( 'other plugins retain navigation', in_array( 'Bookings', $labels, true ) && in_array( 'Reservations', $labels, true ) );
+
+if ( ! $embedded ) {
+	// In wp-admin, Jetpack enqueues its editor after enqueue_block_editor_assets.
+	add_action( 'admin_enqueue_scripts', static function () {
+		wp_enqueue_script( 'jetpack-blocks-editor', 'https://example.test/blocks.js', array(), 'test', true );
+	} );
+	$assets = rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/editor/assets' ) )->get_data();
+	check( 'Jetpack blocks remain available', isset( $assets['scripts']['jetpack-blocks-editor'] ) );
+	check( 'the sidebar hook runs after the blocks load', ! empty( $assets['inline_scripts']['after']['jetpack-blocks-editor'] ) );
+}
 finish( $embedded ? 'admin_hosted_embedded' : 'admin_hosted' );
