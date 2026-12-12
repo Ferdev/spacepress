@@ -1,0 +1,76 @@
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/wp.php';
+require __DIR__ . '/harness.php';
+
+$admin = var_export( dirname( __DIR__, 2 ) . '/runtime/admin/spacepress-admin.php', true );
+$loader = <<<PHP
+<?php
+define( 'SP_HOST_LABEL', 'Spacefast' );
+define( 'JETPACK__VERSION', 'test' );
+require_once $admin;
+add_action( 'plugins_loaded', static function () {
+	if ( sp_admin_has_app() ) {
+		( new ReflectionProperty( \\SpacePress\\Wp\\Runtime::class, 'managed' ) )->setValue( null, true );
+	}
+}, 4 );
+PHP;
+$site = wpSite(
+	'admin-hosted',
+	array(
+		'schema'    => array( 'name' => 'admin-hosted', 'collections' => array() ),
+		'muPlugins' => array( 'admin' => $loader ),
+	)
+);
+require_once ABSPATH . 'wp-admin/includes/admin.php';
+wp_set_current_user( 1 );
+
+eq( 'the hosted dashboard accepts the WordPress handoff', sp_admin_framed_url( 'index.php', 'classic=1', '' ), sp_admin_url() );
+eq( 'a plugin under Dashboard keeps its own page', sp_admin_framed_url( 'index.php', 'page=reports', 'reports' ), sp_admin_url( sp_admin_classic_route( 'index.php?page=reports' ) ) );
+eq( 'Jetpack promotions stay out of the editor', apply_filters( 'jetpack_show_promotions', true ), false );
+eq( 'the stats widget stays off the dashboard', apply_filters( 'jetpack_stats_dashboard_widget_show_to_user', true ), false );
+add_menu_page( 'Dashboard (Beta)', 'Dashboard (Beta)', 'read', 'dashboard-wp-admin' );
+add_options_page( 'Sharing', 'Sharing', 'read', 'sharing' );
+add_menu_page( 'Jetpack', 'Jetpack', 'read', 'jetpack' );
+add_submenu_page( 'jetpack', 'My Jetpack', 'My Jetpack', 'read', 'my-jetpack' );
+add_menu_page( 'Stats', 'Stats', 'read', 'stats' );
+add_options_page( 'Jetpack settings', 'Jetpack settings', 'read', 'jetpack-settings' );
+add_menu_page( 'Bookings', 'Bookings', 'read', 'bookings' );
+add_action( 'admin_bar_menu', static function ( $bar ) {
+	$bar->add_node( array( 'id' => 'jetpack-stats', 'title' => 'Jetpack Stats' ) );
+	$bar->add_node( array( 'id' => 'reservations', 'title' => 'Reservations' ) );
+} );
+
+$embedded = 'embedded' === ( $argv[1] ?? '' );
+if ( $embedded ) {
+	// The host retains embed mode even when the redirect dropped the query parameters.
+	add_filter( 'sp_admin_boot_context', static fn( $context ) => array_merge( $context, array( 'embed' => true, 'theme' => 'dark' ) ) );
+}
+$_GET['page']           = 'spacepress-admin';
+$_GET['p']              = '/';
+$_SERVER['REQUEST_URI'] = '/wp-admin/admin.php?page=spacepress-admin&p=%2F';
+ob_start();
+require SP_ADMIN_PLUGIN_DIR . 'lib/pages/admin.php';
+$html = (string) ob_get_clean();
+$doc  = new DOMDocument();
+$doc->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET );
+preg_match( '/window\.spAdmin = (\{[^\n]*\});/', $html, $matches );
+$boot = json_decode( $matches[1], true, 512, JSON_THROW_ON_ERROR );
+$title = $embedded ? 'Widgets' : 'Spacefast Dashboard';
+eq( 'the document title matches the host surface', $doc->getElementsByTagName( 'title' )[0]->textContent, $title );
+eq( 'the client receives the same title', $boot['documentTitle'], $title );
+if ( $embedded ) {
+	eq( 'the host owns the home screen', trim( $doc->getElementById( 'spacepress-admin-app' )->textContent ), '' );
+	eq( 'the first paint honors the host theme', $doc->documentElement->getAttribute( 'class' ), 'sp-admin-theme-dark' );
+	check( 'the frame boots without standalone navigation', str_contains( $doc->getElementsByTagName( 'body' )[0]->getAttribute( 'class' ), 'is-embedded' ) );
+	eq( 'the frame receives no standalone home', array_intersect_key( $boot, array_flip( array( 'homeTitle', 'homeItems', 'homeActions' ) ) ), array() );
+} else {
+	eq( 'the first paint names the host dashboard', $doc->getElementById( 'spacepress-admin-app' )->getElementsByTagName( 'h1' )[0]->textContent, $title );
+	eq( 'the standalone client keeps the same heading', $boot['homeTitle'], $title );
+}
+$labels = array_column( array_merge( $sp_admin_menu, sp_admin_get_admin_meta_menu_items() ), 'label' );
+eq( 'no competing dashboard or Jetpack controls', array_intersect( $labels, array( 'Dashboard (Beta)', 'Sharing', 'Jetpack', 'My Jetpack', 'Stats', 'Jetpack settings', 'Jetpack Stats' ) ), array() );
+check( 'other plugins retain navigation', in_array( 'Bookings', $labels, true ) && in_array( 'Reservations', $labels, true ) );
+finish( $embedded ? 'admin_hosted_embedded' : 'admin_hosted' );

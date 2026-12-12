@@ -85,6 +85,7 @@ register_block_pattern(
 $header = new WP_REST_Request( 'POST', '/wp/v2/template-parts/' . get_stylesheet() . '//header' );
 $header->set_param( 'content', '<!-- wp:pattern {"slug":"home/links"} /-->' );
 eq( 'owners can put a navigation pattern into the rendered header', rest_do_request( $header )->get_status(), 200 );
+add_menu_page( 'Jetpack', 'Jetpack', 'read', 'jetpack' );
 $_GET['page']           = 'spacepress-admin';
 $_GET['p']              = '/';
 $_SERVER['REQUEST_URI'] = '/blog/wp-admin/admin.php?page=spacepress-admin&p=%2F';
@@ -93,6 +94,7 @@ require dirname( __DIR__, 2 ) . '/runtime/admin/lib/pages/admin.php';
 $html = (string) ob_get_clean();
 $doc  = new DOMDocument();
 $doc->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET );
+check( 'a self-hosted site keeps its plugin menu', in_array( 'Jetpack', array_column( $sp_admin_menu, 'label' ), true ) );
 $root = $doc->getElementById( 'spacepress-admin-app' );
 check( 'the app root contains one server-rendered heading before scripts run', 1 === $root->getElementsByTagName( 'h1' )->length && 'SpacePress' === $root->getElementsByTagName( 'h1' )[0]->textContent );
 $links = array();

@@ -359,7 +359,7 @@ function sp_admin_register_settings_menu_items() {
 		foreach ( $submenu['tools.php'] as $item ) {
 			$slug = $item[2] ?? '';
 			$cap  = $item[1] ?? '';
-			if ( '' !== $slug && 'tools.php' !== $slug && current_user_can( $cap ) ) {
+			if ( '' !== $slug && 'tools.php' !== $slug && ! sp_admin_hosted_jetpack_item( $slug ) && current_user_can( $cap ) ) {
 				$permitted_tools[] = $item;
 			}
 		}
@@ -408,6 +408,9 @@ function sp_admin_register_settings_menu_items() {
 		}
 
 		$skip_settings = array( 'options-general.php', 'options-reading.php' );
+		if ( sp_admin_spacefast_hosted() && defined( 'JETPACK__VERSION' ) ) {
+			$skip_settings[] = 'sharing';
+		}
 		if ( ! sp_admin_discussion_relevant() ) {
 			$skip_settings[] = 'options-discussion.php';
 		}
@@ -557,7 +560,7 @@ function sp_admin_register_classic_menu_items() {
 				continue;
 			}
 
-			if ( in_array( $menu_item[2], $core_menu_items, true ) ) {
+			if ( in_array( $menu_item[2], $core_menu_items, true ) || sp_admin_hosted_jetpack_item( $menu_item[2] ) ) {
 				continue;
 			}
 
@@ -600,7 +603,7 @@ function sp_admin_register_classic_menu_items() {
 						continue;
 					}
 
-					if ( in_array( $submenu_item[2], $core_menu_items, true ) ) {
+					if ( in_array( $submenu_item[2], $core_menu_items, true ) || sp_admin_hosted_jetpack_item( $submenu_item[2] ) ) {
 						continue;
 					}
 
@@ -648,7 +651,7 @@ function sp_admin_register_classic_meta_menu_items() {
 	foreach ( $wp_admin_bar_nodes as $node ) {
 		$menu_id = $node->id;
 
-		if ( in_array( $node->id, $core_menu_items, true ) ) {
+		if ( in_array( $node->id, $core_menu_items, true ) || sp_admin_hosted_jetpack_item( $node->id ) || sp_admin_hosted_jetpack_item( (string) $node->parent ) ) {
 			continue;
 		}
 

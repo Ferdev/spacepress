@@ -75,17 +75,15 @@ wp_add_inline_script(
 	)
 );
 
-$sp_admin_embed = sp_admin_embed_request();
-
 /**
  * Context the page hands the app at boot. Plugins may add keys through the filter.
  *
  * @return array
  */
 function sp_admin_get_boot_context() {
-	$embed  = sp_admin_embed_request();
-	$plugin = class_exists( '\\SpacePress\\Wp\\Runtime' ) ? \SpacePress\Wp\Runtime::plugin() : null;
-	return apply_filters(
+	$embed   = sp_admin_embed_request();
+	$plugin  = class_exists( '\\SpacePress\\Wp\\Runtime' ) ? \SpacePress\Wp\Runtime::plugin() : null;
+	$context = apply_filters(
 		'sp_admin_boot_context',
 		array_merge(
 			sp_admin_get_dashboard_context(),
@@ -111,6 +109,11 @@ function sp_admin_get_boot_context() {
 			)
 		)
 	);
+	// A host can keep the admin embedded across redirects that drop the query.
+	// Use the same values for the first paint and the client router.
+	$context['embed'] = true === ( $context['embed'] ?? false );
+	$context['theme'] = in_array( $context['theme'] ?? null, array( 'light', 'dark' ), true ) ? $context['theme'] : null;
+	return $context;
 }
 
 // Transport comes from registered native types, independently of editor preferences.
@@ -167,14 +170,16 @@ $sp_admin_bootstrap = array(
 	'api'            => \SpacePress\Wp\Facade::url(),
 );
 // The host supplies navigation. Its embedded dashboard only displays widgets.
-if ( $sp_admin_embed['embed'] ) {
+if ( $sp_admin_context['embed'] ) {
 	$sp_admin_document_title = '/' === $sp_admin_initial_route['path'] ? __( 'Widgets', 'spacepress-admin' ) : __( 'Content', 'spacepress-admin' );
 } else {
-	$sp_admin_document_title          = 'SpacePress Admin';
+	$sp_admin_host_title              = sp_admin_host_dashboard_title();
+	$sp_admin_document_title          = $sp_admin_host_title ?? 'SpacePress Admin';
 	$sp_admin_bootstrap              += sp_admin_home_data( $sp_admin_menu );
 	$sp_admin_bootstrap['homeLabels'] = sp_admin_home_labels();
-	$sp_admin_bootstrap['homeTitle']  = 'SpacePress';
+	$sp_admin_bootstrap['homeTitle']  = $sp_admin_host_title ?? 'SpacePress';
 }
+$sp_admin_bootstrap['documentTitle'] = $sp_admin_document_title;
 if ( null !== $sp_admin_schema ) {
 	$sp_admin_bootstrap['schema'] = $sp_admin_schema;
 }
@@ -324,7 +329,7 @@ wp_register_script_module(
 // Enqueue styles for the WordPress libraries we're using.
 wp_enqueue_style( 'wp-components' );
 wp_enqueue_style( 'wp-commands' );
-$sp_admin_render_home = ! $sp_admin_embed['embed']
+$sp_admin_render_home = ! $sp_admin_context['embed']
 	&& '/' === $sp_admin_initial_route['path']
 	&& 'spacepress-admin-dashboard' === ( $sp_admin_matched_route['content_module'] ?? null )
 	&& ( empty( $sp_admin_context['overrideRoute'] ) || '/' === $sp_admin_context['overrideRoute'] )
@@ -340,7 +345,7 @@ wp_enqueue_script_module( 'spacepress-admin-boot' );
 
 // Output the admin page.
 ?><!DOCTYPE html>
-<html <?php language_attributes(); ?><?php echo $sp_admin_embed['theme'] ? ' class="sp-admin-theme-' . esc_attr( $sp_admin_embed['theme'] ) . '"' : ''; ?>>
+<html <?php language_attributes(); ?><?php echo $sp_admin_context['theme'] ? ' class="sp-admin-theme-' . esc_attr( $sp_admin_context['theme'] ) . '"' : ''; ?>>
 <head>
 	<meta charset="<?php bloginfo( 'charset' ); ?>">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
@@ -406,7 +411,7 @@ do_action( 'admin_head' );
 
 ?>
 </head>
-<body class="<?php echo esc_attr( apply_filters( 'sp_admin_body_class', 'spacepress-admin' . ( $sp_admin_embed['embed'] ? ' is-embedded' : '' ) ) ); ?>">
+<body class="<?php echo esc_attr( apply_filters( 'sp_admin_body_class', 'spacepress-admin' . ( $sp_admin_context['embed'] ? ' is-embedded' : '' ) ) ); ?>">
 	<div id="spacepress-admin-app" style="height: 100vh;box-sizing: border-box;">
 		<?php
 		if ( $sp_admin_render_home ) {
