@@ -4,6 +4,7 @@ import { collection, f, files, type FileRow, type MediaRow, type QueryRow, type 
 const decks = files({ accept: ["application/pdf"], maxBytes: 5_000_000 });
 const talks = collection({
   title: f.text(),
+  recording: f.media(),
   cover: f.media({ accept: "image" }).optional(),
   slides: f.media().many().default([]),
   deck: f.file(decks).optional(),
@@ -12,12 +13,15 @@ type S = { talks: typeof talks };
 // No relations between kinds: only the media and file columns can be loaded.
 type R = {};
 
-export const withAll: WithConfig<S, R, "talks"> = { cover: true, slides: true, deck: true };
+export const withAll = { recording: true, cover: true, slides: true, deck: true } satisfies WithConfig<S, R, "talks">;
 // @ts-expect-error a plain column is not loaded by `with`
 export const withTitle: WithConfig<S, R, "talks"> = { title: true };
 
-declare const row: QueryRow<S, R, "talks", {}, { cover: true; slides: true; deck: true }>;
+declare const row: QueryRow<S, R, "talks", {}, typeof withAll>;
+export const recording: string = row.recording.url;
 export const cover: MediaRow | null = row.cover;
+// @ts-expect-error optional media still needs a null check
+row.cover.url;
 export const card: string | undefined = row.cover?.sizes.card?.url;
 export const slides: MediaRow[] = row.slides;
 // The id stays an id for a visitor the bucket's read rule refuses.
