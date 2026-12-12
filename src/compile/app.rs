@@ -367,27 +367,23 @@ impl Compiler<'_, '_> {
             true,
         )?;
         let empty = if let Some(value) = get("empty") {
-            let out = self.expr(value)?;
-            let out = self.finish_value(out, value.span)?;
-            self.jsx_child_type(&out.ty, value.span)?;
-            format!("fn () => {}", out.php)
+            let module = self.fx().module;
+            let (body, inner) = self.closure_scope(value.span, module, |this| {
+                let out = this.expr(value)?;
+                let out = this.finish_value(out, value.span)?;
+                this.jsx_child_type(&out.ty, value.span)?;
+                Ok(format!("{}return {};\n", pad(2), out.php))
+            })?;
+            self.closure_php(&inner, "", &body, Some(value.span))
         } else {
             "null".into()
         };
-        let mut paged = true;
-        let per_page = match get("perPage") {
-            None => "null".to_string(),
-            Some(Expr {
-                kind: ExprKind::Str(all),
-                ..
-            }) if all == "all" => {
-                paged = false;
-                php_str("all")
-            }
+        let (per_page, paged) = match get("perPage") {
+            None => ("null".to_string(), true),
             Some(v) => {
                 let n = self.expr(v)?;
                 let n = self.finish_value(n, v.span)?;
-                if !n.ty.is_num() {
+                if !assignable(&n.ty, &Ty::union([Ty::Num, Ty::StrLit("all".into()), Ty::Undefined])) {
                     return err_help(
                         v.span,
                         format!(
@@ -397,21 +393,27 @@ impl Compiler<'_, '_> {
                         "write `perPage={20}`, or `perPage=\"all\"` for every item on one page",
                     );
                 }
-                n.php
+                (n.php, n.ty.str_literal() != Some("all"))
             }
         };
         let inherit = match get("inherit") {
-            None => true,
-            Some(Expr {
-                kind: ExprKind::Bool(b),
-                ..
-            }) => *b,
-            Some(other) => {
-                return err_help(
-                    other.span,
-                    "`<CollectionLoop inherit>` is `true` or `false`, written out",
-                    "write `inherit={false}` to list every item on a term's page too",
-                );
+            None => "true".to_string(),
+            Some(v) => {
+                let out = self.expr(v)?;
+                let out = self.finish_value(out, v.span)?;
+                if !assignable(&out.ty, &Ty::union([Ty::Bool, Ty::Undefined])) {
+                    return err_help(
+                        v.span,
+                        format!("`<CollectionLoop inherit>` takes a boolean, not {}", out.ty.describe()),
+                        "write `inherit={false}` to list every item on a term's page too",
+                    );
+                }
+                // Omission and explicit undefined both inherit the term.
+                if out.ty.is_bool() {
+                    out.php
+                } else {
+                    format!("{} !== false", out.wrapped())
+                }
             }
         };
         let class = match get("className") {
@@ -447,6 +449,7 @@ impl Compiler<'_, '_> {
         if let Ty::Fn(_, rendered) = &item.ty {
             self.jsx_child_type(rendered, child.span)?;
         }
+        self.uses("read", key, at);
         // The page lists the kind: a write to any of its items purges it, as for `list()`.
         self.route_dep(RouteDependency::List {
             collection: table.clone(),

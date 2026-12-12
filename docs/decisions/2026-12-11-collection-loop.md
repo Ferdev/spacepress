@@ -206,6 +206,10 @@ feed. A route the app wrote at `<start>/feed`, or one segment below it, keeps th
 kind has no feed there. The other formats are `<feed>/atom/`, `<feed>/rdf/` and `<feed>/rss2/`.
 Core's shorter `/atom/` form is not added, because below a kind's permalink it is an item's address.
 
+For nested collections the longer base wins. With `/news/[slug]` and `/news/feed/[slug]`,
+`/news/feed/feed/` belongs to the second collection. The first collection links to
+`/news/feed/` or its explicit format, never the redundant `/feed/feed/` alias.
+
 **An item or term named `feed` keeps its address.** A published item whose slug is `feed` is the
 page at `/notes/feed/`, and under a `[...path]` taxonomy permalink a child term named `feed` is the
 page at `<parent>/feed/`. The feed is then at `<feed>/rss2/`. One check decides this for routing,
@@ -331,9 +335,9 @@ export const changes = collection(
 
 | `feed` | Default | Effect |
 | --- | --- | --- |
-| `date` | when the item was published | A `date()` or `timestamp()` field. Items are ordered by it, newest first, and `<pubDate>` is it. A `date()` is that day at 00:00 UTC. |
+| `date` | when the item was published | A `date()` or `timestamp()` field sets the order (newest first) and `<pubDate>`. A day starts at 00:00 UTC. Both use publication time if the field can be hidden from visitors. |
 | `description` | WordPress's excerpt | A `text()` field, printed as text. |
-| `size` | WordPress's own setting (10) | How many items a feed holds, 1 to 100. |
+| `size` | WordPress's own setting (10) | How many items a feed holds, 1 to 100. Changing the site setting purges the cached feeds that use it, including core's category feeds. |
 
 `feed: false` turns a kind's feed off. An explicit option was chosen over "the first `f.date()`
 field": a kind with two dates (shipped, announced) would get one silently, and renaming a field

@@ -139,14 +139,7 @@ final class Purges {
 			if ( self::listening() && $term instanceof \WP_Term ) {
 				$planned = self::planned_kind_urls( $plugin, 'taxonomy', $taxonomy );
 				self::add( $plugin, array( ...self::listings( self::term_urls( self::with_feed_parent( $term ), $taxonomy ) ), ...$planned ) );
-				// What read the term and is neither its archive nor a planned route: a page that
-				// shows its name, the feeds of the kinds that have it (their `<category>`). A write
-				// through the API reports itself; this is wp-admin's and core's.
-				$kind = CoreAccess::taxonomyKind( $taxonomy );
-				if ( null !== $kind && $plugin->unavailable() === null ) {
-					$plugin->app();
-					\SpacePress\Render\Cache::written( 'update', $kind, array( (string) ( $plugin->schema->collection( $kind )['primaryKey'] ?? 'id' ) => $termId ), null ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
-				}
+				self::term_written( $plugin, $term );
 			}
 		};
 		add_action( 'edit_terms', $term, 10, 2 );
@@ -160,6 +153,7 @@ final class Purges {
 					// link. term_urls() includes the ancestors of a hierarchical term.
 					if ( $created instanceof \WP_Term && preg_match( '/^' . Feeds::TYPES . '$/', $created->slug ) ) {
 						self::add( $plugin, self::term_urls( self::with_feed_parent( $created ), $taxonomy ) );
+						self::term_written( $plugin, $created );
 					}
 				}
 			},
@@ -207,6 +201,10 @@ final class Purges {
 			$prefixes[ $global['wp']['postId'] . '_' ] = (string) $name;
 		}
 		$options = array_fill_keys( $plugin->schema->app()['purgeOptions'] ?? array(), true );
+		// Feeds read this site setting independently of the app's compiled option reads.
+		if ( array() !== $plugin->schema->collections() ) {
+			$options['posts_per_rss'] = true;
+		}
 		if ( array() !== $prefixes || array() !== $options ) {
 			$busy    = false;
 			$changed = static function ( mixed $option ) use ( $plugin, $prefixes, $options, &$busy ): void {
@@ -521,6 +519,28 @@ final class Purges {
 		}
 
 		return $urls;
+	}
+
+	/** Pages and feed formats that read the term or link a feed whose address it takes. */
+	private static function term_written( Plugin $plugin, \WP_Term $term ): void {
+		$kind = CoreAccess::taxonomyKind( $term->taxonomy );
+		if ( null === $kind || null !== $plugin->unavailable() ) {
+			return;
+		}
+		$plugin->app();
+		$pk = $plugin->schema->collection( $kind )['primaryKey'] ?? 'id';
+		\SpacePress\Render\Cache::written( 'update', $kind, array( $pk => $term->term_id ), null );
+		// /parent/feed/ and /parent/feed/rss2/ can both belong to terms. The parent
+		// itself did not change, but even its cached later pages link the displaced feed.
+		if ( $term->parent > 0 && preg_match( '/^' . Feeds::TYPES . '$/', $term->slug ) ) {
+			$parent = get_term( $term->parent, $term->taxonomy );
+			if ( 'feed' === $term->slug ) {
+				self::recorded( \SpacePress\Render\Cache::itemUrls( $kind, $term->parent ) );
+			}
+			if ( $parent instanceof \WP_Term && 'feed' === $parent->slug && $parent->parent > 0 ) {
+				self::recorded( \SpacePress\Render\Cache::itemUrls( $kind, $parent->parent ) );
+			}
+		}
 	}
 
 	/**

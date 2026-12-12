@@ -297,15 +297,13 @@ fn register_guard(
         }
         file.handler_guard = Some(guard_rule(methods, span, path, "access.handlers", true, roots)?);
     } else {
-        let rule = guard_rule(value, span, path, "access", handler, roots)?;
-        if handler {
-            file.handler_guard = Some(rule);
-        } else {
-            // A shared function fills its handler name along with its page name (see fill).
-            if !file.methods.is_empty() && file.signature.is_none() && !matches!(rule, Access::Fn(_)) {
-                file.handler_guard = Some(rule.clone());
-            }
-            file.guard = Some(rule);
+        if !handler {
+            file.guard = Some(guard_rule(value, span, path, "access", false, roots)?);
+        }
+        // A shared rule is also a handler rule. Compile that binding with the same
+        // read-only restrictions as an explicit `access.handlers` function.
+        if handler || (!file.methods.is_empty() && file.signature.is_none()) {
+            file.handler_guard = Some(guard_rule(value, span, path, "access", true, roots)?);
         }
     }
     Ok(())
@@ -1797,12 +1795,7 @@ pub fn fill(schema: &mut Schema, slot: &Slot, name: &str) -> bool {
             true
         }
         Slot::AppGuard { file } => {
-            let file = app.files.get_mut(file).expect("app file");
-            let guard = Access::Fn(name.to_string());
-            if !file.methods.is_empty() && file.handler_guard.is_none() && file.signature.is_none() {
-                file.handler_guard = Some(guard.clone());
-            }
-            file.guard = Some(guard);
+            app.files.get_mut(file).expect("app file").guard = Some(Access::Fn(name.to_string()));
             true
         }
         Slot::AppStaticParams { file } => {

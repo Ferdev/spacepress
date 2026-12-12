@@ -4449,12 +4449,26 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
         }),
         "{seen}"
     );
+    for (kind, path, title) in [
+        ("digest", "/digest/feed/", "Digest"),
+        ("editions", "/digest/feed/feed/", "Editions"),
+        ("briefs", "/digest/feed/feed/feed/", "Briefs"),
+    ] {
+        assert_eq!(
+            seen["collection feeds"][kind],
+            json!([path, path, path, [title], [title]]),
+            "{seen}"
+        );
+    }
     let kyoto = json!([200, ["Kyoto"], 200, ["Kyoto"]]);
     for taxonomy in ["sp_areas", "sp_tags"] {
         assert_eq!(seen["encoded terms"][taxonomy], json!([kyoto, kyoto]), "{seen}");
     }
     let entries: Vec<_> = (1..=127).map(|position| format!("Entry {position}")).collect();
     assert_eq!(seen["large archive"], json!([entries.len(), entries]));
+    // The fallback awaits in its enclosing page and updates the same local only when it runs.
+    assert_eq!(seen["tag"]["shown"], "Ready");
+    assert_eq!(seen["empty tag"]["shown"], "No changes for this tag.");
     // A feed's ETag is its document's: each page has its own, sending one back is a 304, and the
     // feed carries no Last-Modified of core's (the newest post of a public type, never a kind's).
     assert_eq!(seen["etag"], json!([true, 304, false]), "{seen}");
@@ -4472,6 +4486,7 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
             "exited": [200, null, true, 200],
             "list": 304,
             "any": 304,
+            "quoted": 200,
             "stale": 200,
             "head": [200, true, 304]
         }),
@@ -4586,8 +4601,17 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
     ] {
         assert!(purged("deleted", path), "{path} was not purged: {seen}");
     }
+    assert_eq!(
+        seen["paged parent"],
+        json!([
+            shared,
+            ["/blog/feed/", "/comments/feed/", "/whats-new/areas/compiler/feed/"]
+        ]),
+        "{seen}"
+    );
     for path in [
         "/whats-new/areas/compiler/",
+        "/whats-new/areas/compiler/?page=2",
         "/whats-new/areas/compiler/feed/",
         "/whats-new/areas/compiler/feed/rss2/",
     ] {
@@ -4600,6 +4624,17 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
             &json!("/whats-new/areas/compiler/feed/rss2/")
         ),
         "{seen}"
+    );
+    assert_eq!(
+        seen["publication dates"],
+        json!({ "Earlier": "Wed, 01 Jan 2025 12:00:00 +0000", "Later": "Thu, 02 Jan 2025 12:00:00 +0000" })
+    );
+    assert_eq!(
+        seen["feed size"],
+        json!([
+            ["/bulletins/feed/", "/bulletins/feed/atom/", "/category/guides/feed/"],
+            ["Later"]
+        ])
     );
     // A post in a child category is in the parent category's feed, so its edit purges both feeds.
     assert_eq!(
@@ -4702,22 +4737,24 @@ fn refuses_collection_loops_it_cannot_render() {
     let item = "{(note) => <p>{note.title}</p>}";
     let markup = format!("<CollectionLoop kind=\"notes\">{item}</CollectionLoop>");
     // The handler access rule runs read-only. A loop would issue a viewer-scoped query.
-    let access = format!(
-        r#"import {{ CollectionLoop }} from "spacepress/app";
-export const access = {{ handlers: () => {{
+    for (open, close) in [("{ handlers: ", " }"), ("", "")] {
+        let access = format!(
+            r#"import {{ CollectionLoop }} from "spacepress/app";
+export const access = {open}() => {{
   const view = {markup};
   return true;
-}} }};
+}}{close};
 export default function P() {{ return <p/>; }}
-export async function GET() {{ return {{ body: "ok" }}; }}
+export async function POST() {{ return {{ body: "ok" }}; }}
 "#
-    );
-    rejects(
-        &dir,
-        &[schema, config, ("sp/app/page.tsx", &access)],
-        "access rules and email templates can't render `<CollectionLoop>`",
-        "sp/app/page.tsx:3:16",
-    );
+        );
+        rejects(
+            &dir,
+            &[schema, config, ("sp/app/page.tsx", &access)],
+            "access rules and email templates can't render `<CollectionLoop>`",
+            "sp/app/page.tsx:3:16",
+        );
+    }
     refuse(
         &format!("<CollectionLoop kind=\"nots\">{item}</CollectionLoop>"),
         "there is no kind `nots` to loop over",
@@ -4779,6 +4816,11 @@ export async function GET() {{ return {{ body: "ok" }}; }}
         "sp/app/page.tsx:3:",
     );
     refuse(
+        &format!("<CollectionLoop kind=\"notes\" inherit=\"false\">{item}</CollectionLoop>"),
+        "`<CollectionLoop inherit>` takes a boolean",
+        "sp/app/page.tsx:3:",
+    );
+    refuse(
         &format!("<CollectionLoop kind=\"notes\" limit={{3}}>{item}</CollectionLoop>"),
         "`<CollectionLoop>` has no prop `limit`",
         "sp/app/page.tsx:3:",
@@ -4814,12 +4856,15 @@ export async function GET() {{ return {{ body: "ok" }}; }}
             "import {{ f }} from \"spacepress\";\nimport {{ CollectionLoop }} from \"spacepress/app\";\nexport const search = {{ page: {field} }};\nexport default function P() {{\n  return <CollectionLoop kind=\"notes\"{per_page}>{item}</CollectionLoop>;\n}}\n"
         )
     };
-    rejects(
-        &dir,
-        &[schema, config, ("sp/app/page.tsx", &paged("f.text().optional()", ""))],
-        "`search.page` is not a whole number, and this page's <CollectionLoop> reads `?page=N` as its page number",
-        "sp/app/page.tsx:3:31",
-    );
+    for per_page in ["", " perPage={undefined}"] {
+        let page = paged("f.text().optional()", per_page);
+        rejects(
+            &dir,
+            &[schema, config, ("sp/app/page.tsx", &page)],
+            "`search.page` is not a whole number, and this page's <CollectionLoop> reads `?page=N` as its page number",
+            "sp/app/page.tsx:3:31",
+        );
+    }
     for (field, per_page) in [
         ("f.integer().optional()", ""),
         ("f.text().optional()", " perPage=\"all\""),

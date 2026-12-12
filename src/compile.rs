@@ -6500,6 +6500,64 @@ impl<'a, 'p> Compiler<'a, 'p> {
         Ok(Some(Ty::Fn(params, Box::new(ret))))
     }
 
+    /// Both authored functions and deferred expressions need the enclosing bindings they use.
+    /// A deferred expression runs in its caller's job, so it inherits permission to await.
+    fn closure_scope<T>(
+        &mut self,
+        function: Span,
+        module: usize,
+        compile: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<(T, FnCtx)> {
+        let outer = self.fx.take().expect("fn");
+        self.fx = Some(FnCtx {
+            function,
+            scopes: vec![HashMap::new()],
+            is_async: outer.is_async,
+            is_generator: false,
+            ret: None,
+            returns: Vec::new(),
+            throws: indexmap::IndexSet::new(),
+            diverging: HashSet::new(),
+            exhaustive_switches: HashSet::new(),
+            loop_bindings: HashSet::new(),
+            env: outer.env.clone(),
+            module,
+            php_names: outer.php_names.clone(),
+            captures: Some(Vec::new()),
+            tmp: 0,
+            jumps: Vec::new(),
+            pending_labels: Vec::new(),
+            conditional_depth: 0,
+            db_mode: outer.db_mode,
+            access: None,
+            outer: Some(Box::new(outer)),
+        });
+        let result = compile(self);
+        let mut inner = self.fx.take().expect("inner");
+        self.fx = Some(*inner.outer.take().expect("outer"));
+        Ok((result?, inner))
+    }
+
+    fn closure_php(&mut self, inner: &FnCtx, params: &str, body: &str, expression: Option<Span>) -> String {
+        let caps = inner.captures.as_deref().unwrap_or_default();
+        // PHP arrows capture by value, so a mutable binding needs an explicit reference.
+        if expression.is_some() && !caps.iter().any(|(_, mutable)| *mutable) && body.trim().lines().count() == 1 {
+            let value = body.trim().trim_start_matches("return ").trim_end_matches(';');
+            return format!("fn({params}) => {value}");
+        }
+        let uses: Vec<String> = caps
+            .iter()
+            .map(|(n, m)| format!("{}${n}", if *m { "&" } else { "" }))
+            .collect();
+        let use_clause = if uses.is_empty() {
+            String::new()
+        } else {
+            format!(" use ({})", uses.join(", "))
+        };
+        let marker = expression.map(|span| self.source_marker(span, 2)).unwrap_or_default();
+        format!("function ({params}){use_clause} {{\n{marker}{body}{}}}", pad(1))
+    }
+
     fn closure_with_types(&mut self, f: &Rc<Func>, params: Option<&[Ty]>) -> Result<Out> {
         let implicit_this = self.implicit_this.take();
         if !f.type_params.is_empty() {
@@ -6559,29 +6617,6 @@ impl<'a, 'p> Compiler<'a, 'p> {
             };
             param_tys.push(parameter_input_type(p, t));
         }
-        let mut inner = FnCtx {
-            function: f.span,
-            scopes: vec![HashMap::new()],
-            is_async: f.is_async,
-            is_generator: f.is_generator,
-            ret: None,
-            returns: Vec::new(),
-            throws: indexmap::IndexSet::new(),
-            diverging: HashSet::new(),
-            exhaustive_switches: HashSet::new(),
-            loop_bindings: HashSet::new(),
-            env: self.fx().env.clone(),
-            module,
-            php_names: self.fx().php_names.clone(),
-            captures: Some(Vec::new()),
-            outer: None,
-            tmp: 0,
-            jumps: Vec::new(),
-            pending_labels: Vec::new(),
-            conditional_depth: 0,
-            db_mode: self.fx().db_mode,
-            access: None,
-        };
         if f.is_generator && !self.javascript_module(module) {
             return err_help(
                 f.span,
@@ -6590,58 +6625,34 @@ impl<'a, 'p> Compiler<'a, 'p> {
             );
         }
         let predicate = self.function_predicate(f, &param_tys)?;
-        if predicate.is_some() {
-            inner.ret = Some(Ty::Bool);
+        let declared = if predicate.is_some() {
+            Some(Ty::Bool)
         } else if let Some(r) = &f.ret {
-            inner.ret = Some(match self.resolve_runtime_ann(r, module)? {
+            Some(match self.resolve_runtime_ann(r, module)? {
                 Ty::Promise(t) if f.is_async => *t,
                 t => t,
-            });
-        }
-        let outer = self.fx.take().expect("fn");
-        inner.outer = Some(Box::new(outer));
-        self.fx = Some(inner);
-        let result = self.closure_body(f, &param_tys);
-        let mut inner = self.fx.take().expect("inner");
-        self.fx = Some(*inner.outer.take().expect("outer"));
-        let (params_php, body) = result?;
+            })
+        } else {
+            None
+        };
+        let ((params_php, body), inner) = self.closure_scope(f.span, module, |this| {
+            let ctx = this.fx();
+            ctx.is_async = f.is_async;
+            ctx.is_generator = f.is_generator;
+            ctx.ret = declared;
+            this.closure_body(f, &param_tys)
+        })?;
         let ret = predicate.unwrap_or_else(|| {
             inner
                 .ret
                 .clone()
                 .unwrap_or_else(|| strip_fresh_obj(&Ty::union(inner.returns.clone())))
         });
-        let caps = inner.captures.take().unwrap_or_default();
-        let uses: Vec<String> = caps
-            .iter()
-            .map(|(n, m)| format!("{}${n}", if *m { "&" } else { "" }))
-            .collect();
-        let use_clause = if uses.is_empty() {
-            String::new()
-        } else {
-            format!(" use ({})", uses.join(", "))
+        let expression = match &f.body {
+            FnBody::Expr(e) => Some(e.span),
+            FnBody::Block(_) => None,
         };
-        // Single-expression arrows become PHP arrow functions (auto-capture by value).
-        let php = match (&f.body, caps.iter().any(|(_, m)| *m)) {
-            (FnBody::Expr(e), false) => {
-                let ret_line = body
-                    .trim()
-                    .trim_start_matches("return ")
-                    .trim_end_matches(';')
-                    .to_string();
-                if body.trim().lines().count() == 1 {
-                    format!("fn({params_php}) => {ret_line}")
-                } else {
-                    let marker = self.source_marker(e.span, 2);
-                    format!("function ({params_php}){use_clause} {{\n{marker}{body}{}}}", pad(1))
-                }
-            }
-            (FnBody::Expr(e), true) => {
-                let marker = self.source_marker(e.span, 2);
-                format!("function ({params_php}){use_clause} {{\n{marker}{body}{}}}", pad(1))
-            }
-            _ => format!("function ({params_php}){use_clause} {{\n{body}{}}}", pad(1)),
-        };
+        let php = self.closure_php(&inner, &params_php, &body, expression);
         let php = if self.suspends(f) {
             self.suspending_closure(f, php)
         } else {

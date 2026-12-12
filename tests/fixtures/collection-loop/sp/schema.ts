@@ -43,5 +43,17 @@ export const reports = collection(
   { title: "title", access: { read: "anyone", create: "editor" } },
 );
 
+// A feed below another collection's /feed/. Declare one child after and one before its parent.
+const entry = { title: f.text(), slug: f.slug({ source: "title" }).optional() };
+export const digest = collection(entry, { title: "title" });
+export const briefs = collection(entry, { title: "title" });
+export const editions = collection(entry, { title: "title" });
+
 // WordPress's own posts: their feed moves below their permalink, `/blog/feed/`.
 export const posts = extend("posts", { feed: { size: 2 } });
+
+// Its feed uses the site's page size. Only an editor can see the internal date.
+export const bulletins = collection(
+  { title: f.text(), slug: f.slug({ source: "title" }).optional(), internalDate: f.date().access({ read: "editor" }) },
+  { title: "title", feed: { date: "internalDate" }, access: { read: "anyone", create: "editor" } },
+);

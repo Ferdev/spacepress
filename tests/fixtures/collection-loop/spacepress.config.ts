@@ -5,5 +5,17 @@ import { defineConfig } from "spacepress";
 
 export default defineConfig({
   name: "loopy",
-  permalinks: { changes: "/whats-new/[slug]", tags: "/whats-new/tags/[slug]", teams: "/whats-new/teams/[slug]", areas: "/whats-new/areas/[...path]", posts: "/blog/[slug]", notes: "/notes/[slug]", reports: "/reports/[slug]" },
+  permalinks: {
+    changes: "/whats-new/[slug]",
+    tags: "/whats-new/tags/[slug]",
+    teams: "/whats-new/teams/[slug]",
+    areas: "/whats-new/areas/[...path]",
+    posts: "/blog/[slug]",
+    notes: "/notes/[slug]",
+    reports: "/reports/[slug]",
+    digest: "/digest/[slug]",
+    briefs: "/digest/feed/feed/[slug]",
+    editions: "/digest/feed/[slug]",
+    bulletins: "/bulletins/[slug]",
+  },
 });

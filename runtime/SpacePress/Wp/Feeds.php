@@ -181,6 +181,10 @@ final class Feeds {
 				$out[ $name ] = $kind['base'];
 			}
 		}
+		// WordPress uses the first matching rule. Sort each base before its prefixes so
+		// /news/feed/feed/ serves the collection under /news/feed, ahead of the parent's
+		// redundant "feed" format alias. The rewrite digest includes this order.
+		arsort( $out, SORT_STRING );
 
 		return $out;
 	}
@@ -255,7 +259,9 @@ final class Feeds {
 		if ( null === $base ) {
 			return null;
 		}
-		$format = '' === $format || get_default_feed() === $format ? '' : $format;
+		// WordPress uses "feed" for the default format. Its literal suffix can belong
+		// to a collection one level below this one.
+		$format = '' === $format || 'feed' === $format || get_default_feed() === $format ? '' : $format;
 		// `<permalink>/feed/` is an item's: the feed's own address names its format.
 		if ( '' === $format && isset( $self->claimed()[ $name ] ) ) {
 			$format = get_default_feed();
@@ -553,14 +559,11 @@ final class Feeds {
 				}
 				$etag = '"' . md5( $body ) . '"';
 				header( 'ETag: ' . $etag );
-				foreach ( null === $match ? array() : explode( ',', $match ) as $given ) {
-					$given = trim( $given );
-					if ( '*' === $given || $etag === $given || 'W/' . $etag === $given ) {
-						// WordPress's own: it replaces the status line core already set.
-						status_header( 304 );
+				if ( null !== $match && \SpacePress\Validator::matches_header( $etag, $match ) ) {
+					// WordPress's own: it replaces the status line core already set.
+					status_header( 304 );
 
-						return '';
-					}
+					return '';
 				}
 
 				return $head ? '' : $body;
@@ -608,15 +611,20 @@ final class Feeds {
 		}
 		[$kinds, $owner, $term] = $subject;
 		$this->serving          = null === $term ? $kinds[0] : null;
-		$size                   = 0;
-		foreach ( $kinds as $name ) {
-			$size = max( $size, (int) ( $this->kinds[ $name ]['feed']['size'] ?? get_option( 'posts_per_rss' ) ) );
-		}
-		$size = max( 1, $size );
+
 		// `?paged=2` is the next page of a feed, as core's own feeds answer it. Each page reads the
 		// ones before it, which is why there are MAX_PAGE of them.
-		\SpacePress\Render\Reads::during(
-			function () use ( $kinds, $owner, $term, $size, $paged, $past, $viewer ): void {
+		$size       = \SpacePress\Render\Reads::during(
+			function () use ( $kinds, $owner, $term, $paged, $past, $viewer ): int {
+				$size = 1;
+				foreach ( $kinds as $name ) {
+					$limit = $this->kinds[ $name ]['feed']['size'] ?? null;
+					if ( null === $limit ) {
+						\SpacePress\Render\Reads::option( 'posts_per_rss' );
+						$limit = get_option( 'posts_per_rss' );
+					}
+					$size = max( $size, (int) $limit );
+				}
 				// The feed is the term's, titled by it: the term's row is one this address depends
 				// on, whether or not an item has the term.
 				if ( null !== $term ) {
@@ -639,6 +647,8 @@ final class Feeds {
 					);
 				}
 				$this->names = $this->term_names( $viewer );
+
+				return $size;
 			},
 			$reads,
 			$also
@@ -698,9 +708,10 @@ final class Feeds {
 			$link = get_feed_link();
 		}
 
-		// What the purge would announce for that link: nothing for one on another host (an external
-		// front end's), which no purge reaches.
-		return is_string( $link ) && in_array( $uri, Purges::paths( array( $link ) ), true );
+		// The post hooks cover the canonical address. Core also uses the site's feed size.
+		return is_string( $link ) && in_array( $uri, Purges::paths( array( $link ) ), true )
+			&& $this->plugin->unavailable() === null
+			&& \SpacePress\Render\Cache::record( $uri, array(), array( 'option:posts_per_rss' ) );
 	}
 
 	/**
@@ -929,7 +940,7 @@ final class Feeds {
 		}
 		$pk    = (string) ( $spec['primaryKey'] ?? 'id' );
 		$date  = $this->kinds[ $name ]['feed']['date'] ?? null;
-		$date  = is_string( $date ) && isset( $spec['columns'][ $date ] ) ? $date : null;
+		$date  = is_string( $date ) && isset( $spec['columns'][ $date ] ) && ! \SpacePress\FieldAccess::mayHide( $spec['columns'][ $date ], $viewer ) ? $date : null;
 		$clock = $date ?? ( isset( $spec['columns']['publishedAt'] ) ? 'publishedAt' : 'createdAt' );
 		$and   = ( $spec['drafts'] ?? false ) ? array( array( 'status' => 'published' ) ) : array();
 		if ( null !== $where ) {

@@ -554,8 +554,12 @@ $public = array(
 );
 foreach ( array( array(), $editor ) as $headers ) {
 	foreach ( $public as $path => $expected ) {
-		$r      = fetch( $url . $path, array( ...$headers, 'X-Test-Suppress: 0', "X-Test-Widen: $report" ) );
-		$titles = array_column( feed( $r, $url )['items'], 'title' );
+		$r       = fetch( $url . $path, array( ...$headers, 'X-Test-Suppress: 0', "X-Test-Widen: $report" ) );
+		$channel = feed( $r, $url );
+		if ( 'application/rss+xml' !== $channel['type'] || ! isset( $channel['title'] ) ) {
+			throw new RuntimeException( "Expected an RSS channel at $path." );
+		}
+		$titles = array_column( $channel['items'], 'title' );
 		sort( $titles );
 		sort( $expected );
 		if ( $titles !== $expected || str_contains( $r['body'], 'editors-only-address' ) || str_contains( $r['body'], 'embargoed one' ) ) {
@@ -849,6 +853,7 @@ $out['validators']    = array(
 	'exited'  => array( $exited['status'], $exited['headers']['etag'][0] ?? null, '' !== $exited['body'] && strlen( $exited['body'] ) < strlen( $raw['body'] ) && str_starts_with( $raw['body'], $exited['body'] ), fetch( "$url/whats-new/feed/", array( 'X-Test-Flush: exit', 'If-None-Match: *' ) )['status'] ),
 	'list'    => fetch( "$url/whats-new/feed/", array( "If-None-Match: \"other\", W/$etag" ) )['status'],
 	'any'     => fetch( "$url/whats-new/feed/", array( 'If-None-Match: *' ) )['status'],
+	'quoted'  => fetch( "$url/whats-new/feed/", array( 'If-None-Match: "old,*,tag"' ) )['status'],
 	'stale'   => fetch( "$url/whats-new/feed/", array( 'If-None-Match: "other"' ) )['status'],
 	'head'    => array( $head['status'], ( $head['headers']['etag'][0] ?? '' ) === $etag, fetch( "$url/whats-new/feed/", array( "If-None-Match: $etag" ), 'HEAD' )['status'] ),
 );
@@ -977,7 +982,19 @@ $out['other build'] = seen( fetch( "$url/whats-new/" ), $url )['feeds'];
 // addresses below it.
 wp_set_current_user( 1 );
 $compiler = (int) $db->insert( 'areas', array( 'name' => 'Compiler' ), true )[0]['id'];
-$moved    = array();
+// A cached second page links the same feed as the first one.
+foreach ( array( 'First', 'Second' ) as $title ) {
+	$change(
+		array(
+			'title' => $title,
+			'date'  => '2026-10-12',
+			'areas' => array( $compiler ),
+		)
+	);
+}
+$compiler_page       = seen( fetch( "$url/whats-new/areas/compiler/?page=2" ), $url );
+$out['paged parent'] = array( $compiler_page['cache'], $compiler_page['feeds'] );
+$moved               = array();
 foreach ( array(
 	'deleted' => static fn () => wp_delete_term( $feed_child, 'sp_areas' ),
 	'created' => static fn () => wp_insert_term(
@@ -1068,10 +1085,63 @@ $out['category purges'] = array(
 	array_values( array_intersect( array( '/category/guides/feed/', '/category/guides/howto/feed/' ), array_merge( ...$GLOBALS['test_purges'] ) ) ),
 	array_column( feed( fetch( "$url/category/guides/feed/" ), $url )['items'] ?? array(), 'title' ),
 );
+// The internal dates run in the opposite order to publication. The public feed must use
+// publication for both its order and its dates, even when requested by an editor.
+wp_set_current_user( 1 );
+foreach ( array(
+	'Earlier' => '2021-01-02',
+	'Later'   => '2021-01-01',
+) as $title => $date ) {
+	$db->insert(
+		'bulletins',
+		array(
+			'title'        => $title,
+			'internalDate' => $date,
+			'publishedAt'  => ( 'Earlier' === $title ? '2025-01-01' : '2025-01-02' ) . 'T12:00:00.000Z',
+			'status'       => 'published',
+		),
+		true
+	);
+}
+wp_set_current_user( 0 );
+$bulletins                = feed( fetch( "$url/bulletins/feed/", $editor ), $url );
+$out['publication dates'] = array_column( $bulletins['items'], 'pubDate', 'title' );
+// Changing the site's feed size purges every served format that used it, including
+// the category feed above. The blog keeps its explicit size.
+fetch( "$url/bulletins/feed/atom/" );
+fetch( "$url/blog/feed/" );
+\SpacePress\Wp\Purges::flush();
+$GLOBALS['test_purges'] = array();
+update_option( 'posts_per_rss', 1 );
+\SpacePress\Wp\Purges::flush();
+$out['feed size'] = array(
+	array_values( array_intersect( array( '/bulletins/feed/', '/bulletins/feed/atom/', '/category/guides/feed/', '/blog/feed/' ), array_merge( ...$GLOBALS['test_purges'] ) ) ),
+	array_column( feed( fetch( "$url/bulletins/feed/" ), $url )['items'], 'title' ),
+);
 // The page cache's read index holds the loop's later pages and each feed address that answered, so
 // the edit reached them too. An address that doesn't answer is not in it.
 global $wpdb;
 $out['recorded'] = $wpdb->get_col( "SELECT DISTINCT url FROM {$wpdb->prefix}sp__app_reads WHERE kind = 'changes' AND item = '*' ORDER BY url" );
+
+// A child collection's default feed may also match a parent's explicit "feed" format.
+// Follow the advertised addresses in both declaration orders, including the parent's RSS2 URL.
+wp_set_current_user( 1 );
+$digests = array( 'digest', 'editions', 'briefs' );
+foreach ( $digests as $kind ) {
+	$db->insert( $kind, array( 'title' => ucfirst( $kind ), 'status' => 'published' ), true );
+}
+wp_set_current_user( 0 );
+foreach ( $digests as $kind ) {
+	$link                             = \SpacePress\Wp\Feeds::link( $kind );
+	$rss                              = feed( fetch( $link ), $url );
+	$out['collection feeds'][ $kind ] = array(
+		$local( $link ),
+		$local( \SpacePress\Wp\Feeds::link( $kind, 'feed' ) ),
+		$rss['self'],
+		array_column( $rss['items'], 'title' ),
+		array_column( feed( fetch( $link . 'rss2/' ), $url )['items'], 'title' ),
+	);
+}
 
 // WordPress stores non-Latin slugs as percent escapes. The links built from
 // those slugs and the UTF-8 paths both name the same rows for the page and feed.
@@ -1109,4 +1179,4 @@ $large                = seen( fetch( "$url/whats-new/tags/archive/" ), $url );
 $out['large archive'] = array( (int) explode( ',', $large['found'] )[0], $large['titles'] );
 
 echo json_encode( $out, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT ), "\n";
-$site->destroy();
+$site->stopServer();
