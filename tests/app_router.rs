@@ -4729,6 +4729,50 @@ fn collection_loops_and_feeds_answer_as_the_visitor() {
     }
 }
 
+/// Saved apps can be compiled again on a newer host. Only loop rows require a guard for
+/// a missing target of a required reference, including inside nested selections.
+#[test]
+fn required_query_fields_keep_their_types_when_loops_are_available() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let config = (
+        "spacepress.config.ts",
+        r#"import { collection, defineConfig, f } from "spacepress";
+export const books = collection({ title: f.text(), cover: f.media() });
+export const notes = collection({ title: f.text(), book: f.ref(books), photo: f.media() });
+export default defineConfig({ name: "books", permalinks: { notes: "/notes/[slug]" } });"#,
+    );
+    std::fs::create_dir_all(dir.join("sp/app")).unwrap();
+    std::fs::write(dir.join(config.0), config.1).unwrap();
+    std::fs::write(
+        dir.join("sp/app/page.tsx"),
+        r#"import { db } from "spacepress/server";
+export default async function Page() {
+  const rows = await db.notes.list({ with: { book: { with: { cover: true } }, photo: true } });
+  return <main>{rows.map(n => <p>{n.book.title}{n.book.cover.url}{n.photo.url}</p>)}</main>;
+}"#,
+    )
+    .unwrap();
+    let out = first().arg("check").arg(dir).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    for read in ["book.title", "book ? book.cover.url : \"\"", "n.photo.url"] {
+        let page = r#"import { CollectionLoop } from "spacepress/app";
+export default function Page() {
+  return <CollectionLoop kind="notes" with={{ book: { with: { cover: true } }, photo: true }}>
+    {n => { const book = n.book; return <p>{READ}</p>; }}
+  </CollectionLoop>;
+}"#
+        .replace("READ", read);
+        rejects(
+            &dir.join("loop"),
+            &[config, ("sp/app/page.tsx", &page)],
+            "this might be null",
+            "sp/app/page.tsx:4:",
+        );
+    }
+}
+
 /// `<CollectionLoop>` names a collection with a permalink, literally, sorts and filters by that
 /// kind's own fields, and takes one function that renders an item. Anything else is a build error
 /// at the prop, with the fix.

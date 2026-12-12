@@ -772,8 +772,9 @@ impl Compiler<'_, '_> {
         let Ty::Obj(selection) = with else {
             return err(span, "`KindRow` needs a relation selection like `{ tags: true }`");
         };
+        let source = RowSource::CollectionLoop;
         for (name, (opts, _)) in selection {
-            if let Some(loaded) = c.columns.get(name).and_then(types::loaded_column) {
+            if let Some(loaded) = c.columns.get(name).and_then(|col| source.loaded_column(col)) {
                 if let Ty::Obj(fields) = &mut row {
                     fields.insert(name.clone(), (loaded, false));
                 }
@@ -787,7 +788,7 @@ impl Compiler<'_, '_> {
                 _ => return err(span, "`with` values must be `true` or nested options"),
             };
             let nested = self.kind_row(target, columns, with, span)?;
-            row = types::with_relations(self.schema, &c.table, row, name, nested);
+            row = source.with_relation(self.schema, &c.table, row, name, nested);
         }
         Ok(row)
     }

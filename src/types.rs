@@ -1170,31 +1170,52 @@ pub fn file_row() -> Ty {
     ])
 }
 
-/// A media or file column populated in place by `with`.
-pub fn loaded_column(col: &Column) -> Option<Ty> {
-    let ty = match col.ty {
-        ColType::MediaList => Ty::Array(Box::new(media_row())),
-        // The id stays an id for a visitor the bucket's read rule refuses.
-        ColType::File => Ty::union([file_row(), Ty::Num]),
-        // An attachment can be missing even when its id is required.
-        ColType::Media => return Some(media_row().nullable()),
-        _ => return None,
-    };
-    Some(if col.not_null { ty } else { ty.nullable() })
+/// Saved API 1 apps rely on required IDs giving non-null targets in `db` queries.
+/// A loop must also account for a hidden target or a missing attachment.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowSource {
+    Database,
+    CollectionLoop,
 }
 
-/// A row with relations loaded by `with`.
-pub fn with_relations(schema: &Schema, table: &str, base: Ty, rel: &str, nested: Ty) -> Ty {
-    let Ty::Obj(mut fields) = base else { return base };
-    let r = &schema.collections[table].relations[rel];
-    let t = match r.kind {
-        // The visitor or a nested filter can exclude a required reference's target.
-        RelKind::One => nested.nullable(),
-        RelKind::Many => Ty::Array(Box::new(nested)),
-    };
-    fields.insert(rel.to_string(), (t, false));
-    Ty::Obj(fields)
+impl RowSource {
+    fn single(self, target: Ty, required: bool) -> Ty {
+        if self == Self::Database && required {
+            target
+        } else {
+            target.nullable()
+        }
+    }
+
+    /// A media or file column populated in place by `with`.
+    pub(crate) fn loaded_column(self, col: &Column) -> Option<Ty> {
+        let ty = match col.ty {
+            ColType::MediaList => Ty::Array(Box::new(media_row())),
+            // The id stays an id for a visitor the bucket's read rule refuses.
+            ColType::File => Ty::union([file_row(), Ty::Num]),
+            ColType::Media => return Some(self.single(media_row(), col.not_null)),
+            _ => return None,
+        };
+        Some(if col.not_null { ty } else { ty.nullable() })
+    }
+
+    pub(crate) fn with_relation(self, schema: &Schema, table: &str, base: Ty, rel: &str, nested: Ty) -> Ty {
+        let Ty::Obj(mut fields) = base else { return base };
+        let r = &schema.collections[table].relations[rel];
+        let t = match r.kind {
+            RelKind::One => self.single(nested, !r.optional),
+            RelKind::Many => Ty::Array(Box::new(nested)),
+        };
+        fields.insert(rel.to_string(), (t, false));
+        Ty::Obj(fields)
+    }
 }
+
+/// A database row with relations loaded by `with`.
+pub fn with_relations(schema: &Schema, table: &str, base: Ty, rel: &str, nested: Ty) -> Ty {
+    RowSource::Database.with_relation(schema, table, base, rel, nested)
+}
+
 fn wire_omits(t: &Ty) -> bool {
     match t {
         Ty::Undefined | Ty::Void | Ty::Fn(..) | Ty::Unknown | Ty::Dynamic => true,

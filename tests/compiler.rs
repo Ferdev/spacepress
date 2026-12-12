@@ -3715,14 +3715,9 @@ fn blog_example_matches_the_frozen_schema_and_builds_the_plugin() {
 
     let out = first().arg("build").arg(&project).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    // §3.5.1: post-backed columns that only postmeta can filter get a one-line hint.
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains(
-            "hint: \"posts.authorId\" is filtered through postmeta on WordPress; use table() for SQL data if this list grows large"
-        ),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    // Both the authorId reference and the unique email field have shadow indexes.
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("filtered through postmeta"), "{stderr}");
     let plugin = project.join("sp/dist/wp-content/plugins/spacepress-app-blog");
     for rel in ["spacepress-app-blog.php", "sp/app/functions.php", "sp/app/migrations"] {
         assert!(plugin.join(rel).exists(), "plugin is missing {rel}");

@@ -1099,19 +1099,24 @@ sp-play .sp-shared {
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
+sp-play .sp-hints,
 sp-play .sp-problems {
   margin: 0;
   padding: 0;
   list-style: none;
 }
+sp-play .sp-hints:not(:empty),
 sp-play .sp-problems:not(:empty) {
   padding: 12px 16px;
-  background: var(--rose-soft);
   border-bottom: 1px solid var(--border);
-  color: var(--rose);
+  color: var(--ink-secondary);
   font-size: 13px;
   display: grid;
   gap: 6px;
+}
+sp-play .sp-problems:not(:empty) {
+  background: var(--rose-soft);
+  color: var(--rose);
 }
 sp-play .sp-wordpress {
   padding: 16px;
