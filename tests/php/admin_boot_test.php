@@ -50,7 +50,7 @@ function loadedControllers(): array {
 }
 
 $site->actAs( 'editor' );
-eq( 'Standalone navigation uses the active viewer’s collection destinations', sp_admin_navigation(), array( 'articles' ) );
+eq( 'Standalone navigation uses the active viewer’s collection destinations', sp_admin_navigation(), array( 'events', 'articles' ) );
 $site->actAs( null );
 eq( 'A signed-out request cannot reuse editor navigation', sp_admin_navigation(), array() );
 eq( 'WordPress boots without loading admin REST controllers', loadedControllers(), array() );
