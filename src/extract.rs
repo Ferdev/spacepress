@@ -3265,32 +3265,18 @@ fn extract_global_ui(v: Option<&Value>, span: Span, ev: &Evaluator<'_>) -> Resul
 
 /// §3.5.1: a hint per post-backed column that only postmeta can filter.
 fn postmeta_hints(out: &mut Extracted) {
-    let mut hints = Vec::new();
-    for c in out.schema.collections.values() {
+    for c in out.schema.collections.values().filter(|c| c.editor) {
         for col in c.columns.values() {
-            if !c.editor || c.is_core_column(&col.name) {
+            if !col.unique && (col.references.is_none() || col.ty == ColType::RefList) {
                 continue;
             }
-            if col.unique || col.references.is_some() && col.ty != ColType::RefList {
-                hints.push((c.table.clone(), col.name.clone()));
+            if c.is_core_column(&col.name) || c.is_shadow_meta_column(col) {
+                continue;
             }
-        }
-        for col in c.columns.values() {
-            if let Some(r) = &col.references
-                && let Some(t) = out.schema.collections.get(&r.collection)
-                && t.editor
-                && !t.is_core_column(&r.column)
-            {
-                hints.push((t.table.clone(), r.column.clone()));
-            }
-        }
-    }
-    for (t, col) in hints {
-        let h = format!(
-            "\"{t}.{col}\" is filtered through postmeta on WordPress; use table() for SQL data if this list grows large"
-        );
-        if !out.hints.contains(&h) {
-            out.hints.push(h);
+            out.hints.push(format!(
+                "\"{}.{}\" is filtered through postmeta on WordPress; use table() for SQL data if this list grows large",
+                c.table, col.name
+            ));
         }
     }
 }

@@ -730,6 +730,30 @@ test("playground announces a syntax error with its source location", async (t) =
   assert.ok(location.line > 0 && location.column > 0);
 });
 
+test("playground keeps hints and migration warnings out of the error alert", async (t) => {
+  const page = await tasks(t);
+  const play = page.locator("sp-play");
+  const source = await play.evaluate((element) => element.files["sp/schema.ts"]);
+  // Only post_id collides with an internal shadow column and still needs postmeta.
+  const edited = source.replace("f.boolean().default(false)", 'f.boolean().default(false).column("finished")') + `
+    import { collection } from "spacepress";
+    export const notes = collection({
+      title: f.text(), code: f.integer().unique(), post_id: f.integer().unique(),
+    }, { title: "title" });
+  `;
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText(edited);
+  await play.locator('.sp-status[data-state="warn"]').waitFor();
+  assert.match(await play.locator(".sp-status").textContent(), /1 warning/);
+  assert.match(await play.locator(".sp-warnings").textContent(), /retiring column "tasks"\."done"/);
+  assert.match(await play.locator(".sp-hints li").textContent(), /"notes\.post_id" is filtered through postmeta/);
+  assert.equal(await play.locator('[role="alert"]').textContent(), "");
+
+  await play.getByRole("button", { name: "Reset" }).click();
+  assert.equal(await play.locator(".sp-status").getAttribute("data-state"), "ok");
+  assert.equal(await play.locator(".sp-hints li, .sp-warnings li").count(), 0);
+});
+
 test("seeded examples match the JSON API and open in the playground", async (t) => {
   const page = await open(t, "/examples/");
   const cards = page.locator("article.sp-card");
@@ -741,8 +765,18 @@ test("seeded examples match the JSON API and open in the playground", async (t) 
   assert.equal(await cards.first().getByRole("link", { name: /Source/ }).getAttribute("href"), examples[0].githubUrl);
   await cards.first().getByRole("link", { name: /Open in Playground/ }).click();
   await page.locator("sp-play[data-ready]").waitFor();
-  assert.equal(await page.getByLabel("Example", { exact: true }).inputValue(), "website");
-  assert.match(await page.locator("sp-play .sp-status").textContent(), /^Built in \d+ ms: \d+ files/);
+  const picker = page.getByLabel("Example", { exact: true });
+  assert.equal(await picker.inputValue(), "website");
+  const options = await picker.locator("option").evaluateAll((items) => items.map((item) => item.value));
+  assert.deepEqual(options, ["tasks", ...examples.map(({ name }) => name)]);
+  const play = page.locator("sp-play");
+  for (const name of options) {
+    await picker.selectOption(name);
+    assert.equal(new URL(page.url()).searchParams.get("example"), name);
+    assert.equal(await play.locator(".sp-status").getAttribute("data-state"), "ok", name);
+    assert.match(await play.locator(".sp-status").textContent(), /^Built in \d+ ms: [1-9]\d* files/, name);
+    assert.deepEqual(await play.locator(".sp-problems li, .sp-warnings li, .sp-hints li").allTextContents(), [], name);
+  }
 });
 
 test("the website opens in Playground with the original astronaut artwork", async (t) => {

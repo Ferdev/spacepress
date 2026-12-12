@@ -581,24 +581,27 @@ impl Collection {
             || self.excerpt.as_deref() == Some(col)
     }
 
-    /// Custom meta columns of a post-backed `collection()` indexed in `{prefix}sp__meta_<kind>`.
-    /// Excludes columns whose physical SQL name collides case-insensitively with internal shadow
-    /// columns (`post_id`, `_live`) so the 1:1 primary key and `_live` flag are never replaced.
+    /// Whether a post field is indexed in `{prefix}sp__meta_<kind>`. Physical names that
+    /// collide with the shadow table's primary key or live flag stay in postmeta only.
+    pub fn is_shadow_meta_column(&self, col: &Column) -> bool {
+        let phys = col.physical_name();
+        self.editor
+            && !self.runtime_added
+            && self.taxonomy.is_none()
+            && self.commerce.is_none()
+            && !self.auth
+            && !col.derived
+            && !col.runtime_added
+            && !self.is_core_column(&col.name)
+            && col.ty != ColType::RefList
+            && !phys.eq_ignore_ascii_case("post_id")
+            && !phys.eq_ignore_ascii_case("_live")
+    }
+
     pub fn shadow_meta_columns(&self) -> Vec<&Column> {
-        if !self.editor || self.runtime_added || self.taxonomy.is_some() || self.commerce.is_some() || self.auth {
-            return Vec::new();
-        }
         self.columns
             .values()
-            .filter(|col| {
-                let phys = col.physical_name();
-                !col.derived
-                    && !col.runtime_added
-                    && !self.is_core_column(&col.name)
-                    && col.ty != ColType::RefList
-                    && !phys.eq_ignore_ascii_case("post_id")
-                    && !phys.eq_ignore_ascii_case("_live")
-            })
+            .filter(|col| self.is_shadow_meta_column(col))
             .collect()
     }
 
