@@ -301,7 +301,7 @@ type ReactLinkProps = Omit<ReactAnchor, "href"> & Pick<NativeLinkProps, "href" |
  * for eligible links. React renders an ordinary anchor during SSR and hydration.
  */
 export declare const Link: NativeProps<NativeLinkProps> & ((
-  props: NativeLinkProps | ReactLinkProps
+  props: ReactLinkProps
 ) => JSX.Element & ([ReactLinkElement] extends [never] ? unknown : ReactLinkElement));
 
 /** A GET search form using the app's `q` query parameter. */

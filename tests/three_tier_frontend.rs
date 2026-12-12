@@ -570,7 +570,7 @@ export function Navigation() {
 }"#;
     let page = r#"import { Navigation } from "../components/Navigation";
 import { Link } from "spacepress/app";
-function NativeLink() { return <Link href="/">Home</Link>; }
+function NativeLink() { return <Link href="/" requireAuth>Home</Link>; }
 export default async function Home() { return <main><NativeLink /><Navigation /></main>; }"#;
     write(
         root,
@@ -599,6 +599,18 @@ export function Pulse() {
     };
     let valid = check();
     assert!(valid.status.success(), "{}", String::from_utf8_lossy(&valid.stdout));
+
+    write(root, component, &island.replace("id={id}", "requireAuth"));
+    let auth = check();
+    assert_eq!(auth.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&auth.stdout).unwrap();
+    let errors = report["typeDiagnostics"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0]["file"], component);
+    assert!(
+        errors[0]["message"].as_str().unwrap().contains("requireAuth"),
+        "{errors:?}"
+    );
 
     write(
         root,
