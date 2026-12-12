@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { releases } from "../sp/data/changelog.ts";
 import { releaseVersion } from "../../scripts/release/version.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -194,19 +195,21 @@ export async function generateAiAssets() {
   const changelogMd = [
     "# SpacePress Changelog",
     "",
-    "## 1.0.1",
-    "",
-    "- `spacepress check` type-checks apps without a tsconfig.json.",
-    "- Set `dir: \".\"` in defineConfig to put application files in the project root.",
-    "- Render public downloads with `FileList`.",
-    "",
-    "[Changes since 1.0.0](https://github.com/spacefast/spacepress/compare/v1.0.0...v1.0.1)",
-    "",
-    "## 1.0.0",
-    "",
-    "Use `f` for field builders and accept the context before the input in queries and mutations.",
-    "",
-    "[Release history](https://github.com/spacefast/spacepress/releases)",
+    ...releases.flatMap((release) => [
+      `## ${release.title}`,
+      "",
+      release.dateLabel,
+      "",
+      ...release.changes.flatMap(({ topic, href, text }) => [
+        `### [${topic}](${new URL(href, SITE_URL).href})`,
+        "",
+        text,
+        "",
+      ]),
+      `[Compare changes on GitHub](https://github.com/spacefast/spacepress/compare/${release.compare})`,
+      "",
+    ]),
+    "[All releases on GitHub](https://github.com/spacefast/spacepress/releases)",
     "",
   ].join("\n");
   writeOut("md/changelog.md", changelogMd);

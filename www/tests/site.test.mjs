@@ -114,6 +114,33 @@ test("search, navigation and Markdown cover the same published reference pages",
   await page.locator('.sp-search-results a[href="/docs/core/actions-jobs-routes/"]').waitFor();
 });
 
+test("the changelog matches its Markdown export and links to published documentation", async (t) => {
+  const page = await open(t, "/changelog/", { javaScriptEnabled: false, viewport: { width: 360, height: 800 } });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const markdown = await (await fetch(base + "/md/changelog.md")).text();
+  const full = await (await fetch(base + "/llms-full.txt")).text();
+  assert.ok(full.includes(markdown.trim()));
+  const releases = page.locator(".sp-release-entry");
+  const headings = await releases.locator("h2").allTextContents();
+  assert.deepEqual(headings, [...markdown.matchAll(/^## (.+)$/gm)].map((match) => match[1]));
+  assert.ok(headings.includes("1.0.1"));
+  const changes = await releases.locator("dd").allTextContents();
+  assert.deepEqual(changes, [...markdown.matchAll(/^### .+\n\n(.+)$/gm)].map((match) => match[1].replaceAll("`", "")));
+  const docs = await releases.locator("dt a").evaluateAll((links) =>
+    links.filter((link) => link.pathname.startsWith("/docs/")).map((link) => link.href));
+  assert.ok(docs.length > 0);
+  const pages = new Map();
+  for (const href of new Set(docs)) {
+    const { pathname, hash } = new URL(href);
+    if (!pages.has(pathname)) {
+      const response = await fetch(base + pathname);
+      assert.equal(response.status, 200, href);
+      pages.set(pathname, await response.text());
+    }
+    if (hash) assert.ok(pages.get(pathname).includes(`id="${hash.slice(1)}"`), href);
+  }
+});
+
 test("handbook renders readable source without JavaScript", async (t) => {
   const page = await open(t, "/handbook/", { javaScriptEnabled: false });
   assert.match(await page.locator("h1").textContent(), /SpacePress Handbook/);
