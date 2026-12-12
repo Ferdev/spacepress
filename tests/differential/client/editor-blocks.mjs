@@ -58,10 +58,14 @@ try {
   await sidebar.getByLabel("Label", { exact: true }).waitFor({ timeout: 30000 });
   out.badgeFields = await Promise.all(["Label", "Count"].map((name) => sidebar.getByLabel(name, { exact: true }).count()));
   // Clicked on the canvas, the label is typed in place; the preview follows once it is done.
-  await canvas().locator(`[data-block='${badge}'] [data-sp-edit='label']`).click();
-  await page.keyboard.press("ControlOrMeta+A");
-  await page.keyboard.type("Fresh");
-  await page.keyboard.press("Enter");
+  async function editText(field, value) {
+    await field.click();
+    // Opening the inspector can blur the field and end inline editing.
+    if (!(await field.evaluate((node) => node.isContentEditable))) await field.click();
+    await field.fill(value);
+    await field.press("Enter");
+  }
+  await editText(canvas().locator(`[data-block='${badge}'] [data-sp-edit='label']`), "Fresh");
   out.badgeTyped = await page.evaluate((id) => window.wp.data.select("core/block-editor").getBlockAttributes(id).label, badge);
   await sidebar.getByLabel("Count", { exact: true }).fill("4");
   await canvas().locator(`[data-block='${badge}'] .badge`, { hasText: "4" }).waitFor({ timeout: 30000 });
@@ -118,10 +122,7 @@ try {
   await plan("[data-sp-edit='tiers.1.name']").waitFor({ timeout: 30000 });
   out.plansMarked = await plan(".sp-inline-preview").evaluate((n) => [...n.querySelectorAll("[data-sp-edit], [data-sp-edit-item], [data-sp-edit-list], [data-sp-edit-link]")].map((e) => [e.tagName.toLowerCase(), ...["data-sp-edit", "data-sp-edit-item", "data-sp-edit-list", "data-sp-edit-link"].filter((a) => e.hasAttribute(a)).map((a) => e.getAttribute(a))]));
   // The second tier's name, typed in place.
-  await plan("[data-sp-edit='tiers.1.name']").click();
-  await page.keyboard.press("ControlOrMeta+A");
-  await page.keyboard.type("Team");
-  await page.keyboard.press("Enter");
+  await editText(plan("[data-sp-edit='tiers.1.name']"), "Team");
   // The tier's own controls: move it up.
   await page.locator(".sp-inline-item button[aria-label='Move up']").click();
   // The link: its URL in the popover.
