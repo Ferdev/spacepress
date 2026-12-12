@@ -57,6 +57,11 @@ final class Validator {
 		if ( function_exists( 'wp_unslash' ) ) {
 			$header = (string) wp_unslash( $header );
 		}
+		return self::matches_header( $etag, $header );
+	}
+
+	/** Match an already unslashed field, including one saved before WordPress sends its headers. */
+	public static function matches_header( string $etag, string $header ): bool {
 		$header = trim( $header, " \t" );
 		if ( '*' === $header ) {
 			return true;
