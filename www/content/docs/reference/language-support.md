@@ -381,6 +381,12 @@ Builds emit a compact PHP-to-TypeScript line map (sp/app/functions.map.php) alon
 
 [Test `js_primitives_width_subtyping_and_sourcemaps_work`](https://github.com/spacefast/spacepress/blob/main/tests/compiler_contracts.rs)
 
+### recursive-type-aliases
+
+A non-generic type alias may refer to itself through an object field, array element or map value, as a document tree's `children: Inline[]` does, and so may aliases that refer to each other. Reads through a recursive edge see the alias's members, assignments check co-inductively, and the generated client names the type. An alias that reaches itself with no object or array between (`type A = A | string`) is refused, as is a recursive action input, which has no checked JSON shape. `x.kind === "a"`, `!==`, and `switch (x.kind)` cases (fall-through included) narrow an object union to the members whose literal `kind` field can match, as TypeScript's discriminated unions do.
+
+[Test `recursive_aliases_and_discriminated_unions`](https://github.com/spacefast/spacepress/blob/main/tests/compiler.rs)
+
 ### response-streams
 
 Response.body exposes a WHATWG ReadableStream fed incrementally from libcurl's write callback (capped at 1 MiB in HTTP handlers, 16 MiB in jobs). text(), json(), arrayBuffer(), bytes() and blob() consume the body asynchronously.
@@ -1063,7 +1069,7 @@ Diagnostic `F1002`
 
 Diagnostic `F4001`
 
-Recursive types are refused by bounded expansion; type operations also have a step and finite-key budget.
+Generic recursive aliases (`type R<T> = { value: R<T> }`) are refused by bounded expansion; type operations also have a step and finite-key budget. Non-generic aliases may refer to themselves through an object field or array element (see recursive-type-aliases).
 
 [Test `tests/fixtures/reject-type-recursion`](https://github.com/spacefast/spacepress/tree/main/tests/fixtures/reject-type-recursion)
 
