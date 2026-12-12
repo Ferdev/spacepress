@@ -2,7 +2,7 @@
 // The native compiler lowers these helpers to PHP. Link also renders in React.
 /// <reference path="./assets.d.ts" />
 import type { AccessCtx, Action, KindOrderBy, KindRow, KindWhere, KindWith, LoopableKind, ReadOnlyDb, RouteRequest, RouteResponse, User } from "./index.d.ts";
-import type { JSX, NativeProps } from "./jsx-runtime.d.ts";
+import type { JSX, NativeProps, ReactChild } from "./jsx-runtime.d.ts";
 
 export type { RouteRequest, RouteResponse };
 
@@ -265,17 +265,14 @@ export declare function Image(props: {
   id?: string;
   style?: Record<string, string | number | undefined>;
 }): JSX.Element;
-// These interfaces merge with the application's React types, including React 18
-// versions before React.JSX. Native projects can use Link without installing React.
+// Merge with the host's ref types without requiring React in native projects.
 declare global {
   namespace React {
-    interface AnchorHTMLAttributes<T> {}
     interface RefAttributes<T> {}
   }
 }
 type AnchorElement = typeof globalThis extends { HTMLAnchorElement: { prototype: infer Anchor } } ? Anchor : never;
 type ReactAnchor = React.AnchorHTMLAttributes<AnchorElement> & React.RefAttributes<AnchorElement>;
-type ReactChild = ReactAnchor[Extract<"children", keyof ReactAnchor>];
 type ReactLinkElement = Extract<ReactChild, { type: unknown; props: unknown; key: unknown }>;
 
 interface NativeLinkProps {
@@ -294,7 +291,9 @@ interface NativeLinkProps {
   "aria-current"?: string;
 }
 
-type ReactLinkProps = Omit<ReactAnchor, "href"> & Pick<NativeLinkProps, "href" | "reloadDocument">;
+type ReactLinkProps = Omit<ReactAnchor, "href"> & Pick<NativeLinkProps, "href" | "reloadDocument"> & {
+  requireAuth?: never;
+};
 
 /**
  * Link to a route in native pages or React. Native pages use the WordPress router

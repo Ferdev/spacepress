@@ -5,11 +5,20 @@
 declare const nativeProps: unique symbol;
 export interface NativeProps<Props> { readonly [nativeProps]: Props }
 
+// Merge with the host's React types when installed. Without React the lookup
+// yields never, so native projects need no React dependency.
+declare global {
+  namespace React {
+    interface AnchorHTMLAttributes<T> {}
+  }
+}
+type Anchor = React.AnchorHTMLAttributes<unknown>;
+export type ReactChild = Anchor[Extract<"children", keyof Anchor>];
+
 export namespace JSX {
   type LibraryManagedAttributes<C, P> = C extends NativeProps<infer Props> ? Props : P;
-  // Server components render native markup. An imported React island returns a
-  // React element and is mounted by the compiler at that JSX call site.
-  type ComponentResult = Element | { type: unknown; props: unknown; key: unknown } | null;
+  // The compiler mounts React islands at the native JSX call site.
+  type ComponentResult = Children | ReactChild;
   type ElementType = keyof IntrinsicElements
     | ((...args: never[]) => ComponentResult | Promise<ComponentResult>)
     | (new (...args: never[]) => { render(): unknown });

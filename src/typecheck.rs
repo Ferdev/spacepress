@@ -65,14 +65,14 @@ impl std::fmt::Display for TypeDiagnostic {
 
 /// Type-checks `project` as `built` compiled it.
 pub fn check(project: &Path, built: &Built) -> Report {
-    let project = normalize_project(project);
+    let project = normalize_fs_path(project);
     let overlay = Overlay::new(&project, built);
     let roots = root_files(&project, &built.layout, &overlay);
     let browser_files: BTreeMap<_, _> = built
         .browser_files
         .iter()
-        .map(|(rel, runtime)| {
-            let path = tspath::combine_paths(&project, &[&tspath::normalize_slashes(&rel.to_string_lossy())]);
+        .map(|(file, runtime)| {
+            let path = tspath::combine_paths(&project, &[&normalize_fs_path(file)]);
             (overlay.key(&path), *runtime)
         })
         .collect();
@@ -89,11 +89,11 @@ pub fn check(project: &Path, built: &Built) -> Report {
         .expect("the type checker panicked")
 }
 
-/// Normalizes `project` for tsrs, stripping the Windows verbatim prefix (`\\?\`) that
+/// Normalizes a project or module path for tsrs, stripping the Windows verbatim prefix (`\\?\`) that
 /// `std::fs::canonicalize` adds so tsrs does not mistake `\\?\C:\...` for a `//` network path
 /// (`TS5116`).
-fn normalize_project(project: &Path) -> String {
-    let raw = project.to_string_lossy();
+fn normalize_fs_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
     let stripped = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
         std::borrow::Cow::Owned(format!(r"\\{rest}"))
     } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
@@ -548,17 +548,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalize_project_strips_windows_verbatim_prefix() {
-        let drive = normalize_project(Path::new(r"\\?\D:\a\spacepress\spacepress\examples\pantry"));
+    fn normalize_fs_path_strips_windows_verbatim_prefix() {
+        let drive = normalize_fs_path(Path::new(r"\\?\D:\a\spacepress\spacepress\examples\pantry"));
         assert_eq!(drive, "D:/a/spacepress/spacepress/examples/pantry");
         assert!(!tspath::is_network_path(&drive));
 
-        let unc = normalize_project(Path::new(r"\\?\UNC\server\share\app"));
+        let unc = normalize_fs_path(Path::new(r"\\?\UNC\server\share\app"));
         assert_eq!(unc, "//server/share/app");
 
-        assert_eq!(normalize_project(Path::new("/tmp/my-app/")), "/tmp/my-app");
-        assert_eq!(normalize_project(Path::new("/")), "/");
-        assert_eq!(normalize_project(Path::new(r"\\?\D:\")), "D:/");
+        assert_eq!(normalize_fs_path(Path::new("/tmp/my-app/")), "/tmp/my-app");
+        assert_eq!(normalize_fs_path(Path::new("/")), "/");
+        assert_eq!(normalize_fs_path(Path::new(r"\\?\D:\")), "D:/");
     }
 
     #[test]
@@ -625,7 +625,7 @@ mod tests {
             std::fs::write(path, body).unwrap();
         }
         let layout = crate::layout::Layout::new(".").unwrap();
-        let project_str = normalize_project(project);
+        let project_str = normalize_fs_path(project);
         let overlay = Overlay::from_parts(
             tsrs_vfs::osvfs::fs(),
             true,

@@ -696,14 +696,15 @@ pub fn build(
             .modules
             .iter()
             .filter(|m| m.is_browser_component())
-            .filter_map(|m| {
-                let path = m.path.strip_prefix(&program.root).ok()?;
+            .map(|m| {
+                // A workspace can hoist packages outside the project root.
+                let path = m.path.strip_prefix(&program.root).unwrap_or(&m.path);
                 let runtime = if m.react_island {
                     crate::typecheck::BrowserRuntime::React
                 } else {
                     crate::typecheck::BrowserRuntime::Interactivity
                 };
-                Some((path.to_owned(), runtime))
+                (path.to_owned(), runtime)
             })
             .collect(),
         references,

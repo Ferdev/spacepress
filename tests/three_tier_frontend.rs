@@ -554,7 +554,7 @@ fn check_uses_project_react_in_islands_and_native_jsx_on_pages() {
         "run npm ci --prefix tests/host-types"
     );
     let tmp = tempfile::tempdir_in(host).unwrap();
-    let root = tmp.path();
+    let root = &tmp.path().join("app");
     write(
         root,
         "spacepress.config.ts",
@@ -563,18 +563,26 @@ export default defineConfig({ name: "typed-links" });"#,
     );
     let island = r#""use client";
 import { Link } from "spacepress/app";
-import { useId } from "react";
-export function Navigation() {
+import { useId, type ReactNode } from "react";
+export function Navigation(): ReactNode {
   const id = useId();
   return <Link id={id} href="/docs" onClick={event => event.currentTarget.focus()}>Docs</Link>;
 }"#;
     let page = r#"import { Navigation } from "../components/Navigation";
 import { Link } from "spacepress/app";
+import { Pulse } from "@acme/pulse";
 function NativeLink() { return <Link href="/" requireAuth>Home</Link>; }
-export default async function Home() { return <main><NativeLink /><Navigation /></main>; }"#;
+export default async function Home() { return <main><NativeLink /><Navigation /><Pulse /></main>; }"#;
+    // A hoisted Interactivity component still needs the shim's zero-argument useRef.
+    let package = tmp.path().join("node_modules/@acme/pulse");
     write(
-        root,
-        "sp/components/Pulse.tsx",
+        &package,
+        "package.json",
+        r#"{"name":"@acme/pulse","exports":"./index.tsx"}"#,
+    );
+    write(
+        &package,
+        "index.tsx",
         r#""use client";
 import { useRef } from "react";
 export function Pulse() {
@@ -600,13 +608,25 @@ export function Pulse() {
     let valid = check();
     assert!(valid.status.success(), "{}", String::from_utf8_lossy(&valid.stdout));
 
-    write(root, component, &island.replace("id={id}", "requireAuth"));
+    write(
+        root,
+        component,
+        r#""use client";
+import { Link } from "spacepress/app";
+export function Navigation() {
+  const props = { href: "/docs", requireAuth: true } as const;
+  return <><Link {...props} /><Link href="/docs" requireAuth /></>;
+}"#,
+    );
     let auth = check();
     assert_eq!(auth.status.code(), Some(1));
     let report: serde_json::Value = serde_json::from_slice(&auth.stdout).unwrap();
     let errors = report["typeDiagnostics"].as_array().unwrap();
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(errors[0]["file"], component);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    for error in errors {
+        assert_eq!(error["file"], component);
+        assert_eq!(error["code"], "TS2322");
+    }
     assert!(
         errors[0]["message"].as_str().unwrap().contains("requireAuth"),
         "{errors:?}"
@@ -643,7 +663,7 @@ export function Pulse() {
     assert_eq!(
         locations,
         [
-            ("sp/app/page.tsx", 3, 47, "TS2322"),
+            ("sp/app/page.tsx", 4, 47, "TS2322"),
             (component, 6, 24, "TS2322"),
             (component, 6, 75, "TS2339")
         ],
