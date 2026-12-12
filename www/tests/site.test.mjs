@@ -255,6 +255,38 @@ test("the homepage reserves the mobile landscape before the images arrive", asyn
   assert.deepEqual(await bounds(), before);
 });
 
+test("the homepage keeps each early reaction with its author on wide and narrow screens", async (t) => {
+  const page = await open(t, "/", { reducedMotion: "reduce" });
+  const reactions = page.getByRole("region", { name: "Early reactions" });
+  const quotes = reactions.locator("figure");
+  assert.equal(await quotes.count(), 2);
+  const authors = [
+    {
+      name: "Seth Rubenstein", handle: "SethRubenstein", profile: "srubenstein",
+      role: "Head of Engineering, Pew Research Center",
+      quote: "“This is wildddddd”",
+    },
+    {
+      name: "James LePage", handle: "jameswlepage", profile: "jameswlepage576d19b1f7",
+      role: "Co-founder, Parisi Labs · ex-Head of AI, Automattic",
+      quote: "“duuuude no fucking way [..] This is so exciting. [..] it's going to be a literally absurd”",
+    },
+  ];
+  for (const [index, { name, handle, profile, role, quote }] of authors.entries()) {
+    const figure = quotes.nth(index);
+    assert.equal(await figure.locator("blockquote").innerText(), quote);
+    assert.ok(await figure.getByText(role, { exact: true }).isVisible());
+    assert.equal(await figure.getByRole("link", { name, exact: true }).getAttribute("href"), "https://gravatar.com/" + profile);
+    assert.equal(await figure.getByRole("link", { name: "@" + handle }).getAttribute("href"), "https://x.com/" + handle);
+  }
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const [first, second] = await quotes.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().toJSON()));
+    assert.ok(width === 1280 ? second.left >= first.right : second.top >= first.bottom);
+    assert.ok(await reactions.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  }
+});
+
 test("the homepage fits with a star count and respects reduced motion", async (t) => {
   const page = await open(t, "/", { reducedMotion: "no-preference" });
   const search = page.getByRole("button", { name: "Search documentation" });
