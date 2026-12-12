@@ -153,7 +153,22 @@ fn app_router_serves_pages_on_wordpress() {
             "</ul>",
         )
     );
-    assert!(downloads.contains(&expected_downloads), "{downloads}");
+    let tiles = downloads
+        .split_once(r#"<div class="sp-file-list">"#)
+        .and_then(|(_, rest)| rest.split_once("</div>"))
+        .expect("authored FileList")
+        .0;
+    let pdf = r#"<span aria-hidden="true"><span>pdf</span></span>"#;
+    let csv = r#"<span aria-hidden="true"><span>csv</span></span>"#;
+    assert_eq!(
+        tiles,
+        expected_downloads
+            .replace(">résumé", &format!(">{pdf}résumé"))
+            .replace(">price", &format!(">{csv}price"))
+    );
+    assert!(downloads.contains(r#"<span aria-hidden="true"></span>README</a>"#));
+    assert!(downloads.contains(r#"<ul><li><a href="/about/">About</a></li></ul>"#));
+    assert_eq!(seen["file list styles"], serde_json::json!({"downloads": 1, "home": 0}));
     let access = &seen["page access"];
     for (link, path) in [
         ("Office", "/office/?view=todo#queue"),
@@ -450,6 +465,9 @@ fn app_router_serves_pages_on_wordpress() {
     // route.ts, and a page's own POST handler.
     assert_eq!(seen["api"], serde_json::json!([200, "[\"Hello\"]"]));
     assert_eq!(seen["api method"], 405);
+    assert_eq!(seen["home POST"], serde_json::json!([405, "method_not_allowed"]));
+    assert_eq!(seen["query REST POST"], serde_json::json!([401, "rest_cannot_create"]));
+    assert_eq!(seen["body REST POST"], serde_json::json!([401, "rest_cannot_create"]));
     assert_eq!(seen["page POST"], serde_json::json!([303, "/notes/hello?sent=1"]));
     assert_eq!(seen["page POST anonymous"], 401, "a page's handlers follow their guard");
     // A signed webhook route: refused without a valid HMAC, run as the system with one (it reads
@@ -505,6 +523,21 @@ fn app_router_serves_pages_on_wordpress() {
     assert_eq!(seen["rest"], 200);
     assert_eq!(seen["feed"], 200);
     assert_eq!(seen["reserved"], false);
+    assert_eq!(
+        seen["head hygiene"],
+        serde_json::json!({
+            "home has wp feed": false,
+            "home has comments feed": false,
+            "home has rsd": false,
+            "home has shortlink": false,
+            "note has wp feed": false,
+            "note has comments feed": false,
+            "note has rsd": false,
+            "note has shortlink": false,
+        }),
+        "{}",
+        seen["head hygiene"]
+    );
     // A page's head carries WordPress's styles: the theme's presets as `--wp--preset--*` variables,
     // the owner's Global Styles over them, Additional CSS and the site icon (docs/pages.md, "Styles").
     assert_eq!(
@@ -2852,6 +2885,34 @@ fn refuses_client_code_outside_the_subset() {
             "{xs.length > 0 && <><li/><li/></>}",
             "a reactive `&&` renders one element",
         ),
+        (
+            "{xs.length > 0 && xs.map((x) => <li key={x.id}>{x.t}</li>)}",
+            "a reactive `&&` renders one element",
+        ),
+        (
+            "{xs.map((Item) => <li key={Item.id}>{Item.t}</li>)}",
+            "must start with a lowercase letter",
+        ),
+        (
+            "{xs.map((row$) => <li key={row$.id}>{row$.t}</li>)}",
+            "may only use ASCII letters, digits, and `_`",
+        ),
+        (
+            "{xs.map((spShown) => <li key={spShown.id}>{spShown.t}</li>)}",
+            "`spShown` is reserved",
+        ),
+        (
+            "{xs.map((x) => <li key={x.id} {...{ title: x.t }}>{x.t}</li>)}",
+            "spreading reactive attributes isn't supported",
+        ),
+        (
+            "{xs.map((x) => <li key={x.id} style={{ ...{ color: x.t } }}>{x.t}</li>)}",
+            "spreading reactive styles isn't supported",
+        ),
+        (
+            "{xs.map((x) => <li key={x.id}>{x.t ?? <em>empty</em>}</li>)}",
+            "`x` is a reactive list item and can't be evaluated on the server inside a reactive template",
+        ),
     ] {
         rejects(
             &dir,
@@ -2860,6 +2921,97 @@ fn refuses_client_code_outside_the_subset() {
             "sp/components/A.tsx:3:",
         );
     }
+    rejects(
+        &dir,
+        &[(
+            "sp/components/A.tsx",
+            &component(
+                "export function A() { const [on] = useState(false); const box = { color: on ? \"red\" : \"blue\" }; return <div style={box} />; }",
+            ),
+        )],
+        "reactive `style` must be an object literal",
+        "sp/components/A.tsx:3:",
+    );
+    // Non-reactive expressions inside a reactive `<template>` (server child components,
+    // module helpers called from a reactive callback) are refused at build time instead of
+    // crashing PHP with null at render time.
+    rejects(
+        &dir,
+        &[(
+            "sp/components/A.tsx",
+            &component(
+                "function Badge({ label }: { label: string }) { return <span>{label}</span>; }\nexport function A() { const [xs] = useState([{ id: 1, t: \"a\" }]); return <ul>{xs.map((x) => <li key={x.id}><Badge label={x.t} /></li>)}</ul>; }",
+            ),
+        )],
+        "`x` is a reactive list item and can't be evaluated on the server inside a reactive template",
+        "sp/components/A.tsx:4:",
+    );
+    rejects(
+        &dir,
+        &[(
+            "sp/components/A.tsx",
+            &component(
+                "function Badge({ label }: { label: string }) { return <span>{label}</span>; }\nexport function A({ initial }: { initial: { name: string } | null }) { const [user] = useState(initial); return <div>{user && <p><Badge label={user?.name ?? \"\"} /></p>}</div>; }",
+            ),
+        )],
+        "`user` can't be evaluated on the server inside a reactive template",
+        "sp/components/A.tsx:4:",
+    );
+    rejects(
+        &dir,
+        &[(
+            "sp/components/A.tsx",
+            &component(
+                "const check = (s: string) => s.length > 0;\nexport function A() { const [xs] = useState([{ id: 1, tags: [\"a\"] }]); return <ul>{xs.map((x) => <li key={x.id}>{x.tags.filter((t) => check(t)).length}</li>)}</ul>; }",
+            ),
+        )],
+        "`check` isn't available in the browser",
+        "sp/components/A.tsx:4:",
+    );
+    rejects(
+        &dir,
+        &[(
+            "sp/components/A.tsx",
+            &component(
+                "const C = \"base\";\nexport function A() { const [xs] = useState([{ id: 1, on: true }]); return <ul>{xs.map((x) => <li key={x.id} className={{ [C]: true, active: x.on }}>{x.id}</li>)}</ul>; }",
+            ),
+        )],
+        "computed keys in an object `className` aren't supported",
+        "sp/components/A.tsx:4:",
+    );
+    rejects(
+        &dir,
+        &[(
+            "sp/components/A.tsx",
+            &component(
+                "const B = { base: true };\nexport function A() { const [xs] = useState([{ id: 1, on: true }]); return <ul>{xs.map((x) => <li key={x.id} className={{ ...B, active: x.on }}>{x.id}</li>)}</ul>; }",
+            ),
+        )],
+        "spreading into an object `className` isn't supported",
+        "sp/components/A.tsx:4:",
+    );
+    rejects(
+        &dir,
+        &[(
+            "sp/components/A.tsx",
+            &component(
+                "const renderRow = (x: { id: number; t: string }) => <li key={x.id}>{x.t}</li>;\nexport function A() { const [xs] = useState([{ id: 1, t: \"a\" }]); return <ul>{xs.map(renderRow)}</ul>; }",
+            ),
+        )],
+        "a list's `map` callback is an arrow written in place",
+        "sp/components/A.tsx:4:",
+    );
+    rejects(
+        &dir,
+        &[(
+            "sp/components/A.tsx",
+            &component(
+                "import { sharedState } from \"spacepress/react\";\nexport const settings = sharedState({ label: \"hi\" });\nfunction Badge({ label }: { label: string }) { return <span>{label}</span>; }\nexport function A() { const [on] = useState(false); return <div>{on && <p><Badge label={settings.label} /></p>}</div>; }",
+            ),
+        )],
+        "`settings` can't be evaluated on the server inside a reactive template",
+        "sp/components/A.tsx:6:",
+    );
     // `useLive` / `useQuery`: typed queries from `_generated/api` (no function/await in args, no string kind, no `seed`).
     let live = |body: &str| {
         component(&format!(
@@ -7431,9 +7583,18 @@ fn static_routes_have_code_owned_pages() {
     };
     // One Page per static page.tsx route: `page.md` routes own their own, parameterised routes none.
     let routes: Vec<&String> = seen["pages"].as_object().unwrap().keys().collect();
-    assert_eq!(routes, ["(site)/about", "/", "account", "broken", "notes"], "{seen}");
+    assert_eq!(
+        routes,
+        ["(site)/about", "/", "account", "broken", "downloads", "notes"],
+        "{seen}"
+    );
     // Each Page's permalink is its route's one address (`/about/`).
-    for (route, path) in [("(site)/about", "/about/"), ("/", "/"), ("notes", "/notes/")] {
+    for (route, path) in [
+        ("(site)/about", "/about/"),
+        ("/", "/"),
+        ("downloads", "/downloads/"),
+        ("notes", "/notes/"),
+    ] {
         let page = &seen["pages"][route];
         assert_eq!(
             (page["status"].as_str(), page["link"].as_str(), page["meta"].as_str()),
@@ -7447,7 +7608,7 @@ fn static_routes_have_code_owned_pages() {
     assert_eq!(seen["front"], serde_json::json!(["page", true]));
     assert_eq!(seen["canonical"], url("/notes/"));
     // Hidden from wp-admin, its counts and REST edit lists; a public REST list has them like any page.
-    for title in ["Home", "Notes", "About", "Account", "Broken"] {
+    for title in ["Home", "Notes", "About", "Account", "Broken", "Downloads"] {
         assert!(
             !seen["admin list"].as_array().unwrap().iter().any(|t| t == title),
             "{title}: {seen}"
@@ -7486,7 +7647,7 @@ fn static_routes_have_code_owned_pages() {
     // The sitemap lists the route once, from the app's pages; core's page sitemap leaves code Pages out.
     assert_eq!(
         (&seen["sitemap pages"], &seen["sitemap app"]),
-        (&serde_json::json!(4), &serde_json::json!(3))
+        (&serde_json::json!(4), &serde_json::json!(4))
     );
 }
 
@@ -8914,4 +9075,298 @@ export default defineConfig({ name: "legacyassets", admin: false });"#,
             "missingBody": true,
         })
     );
+}
+
+#[test]
+fn app_router_feed_reservation_depends_on_native_posts() {
+    let write_project = |files: &[(&str, &str)]| {
+        let dir = tempfile::tempdir().unwrap();
+        for (rel, content) in files {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        }
+        dir
+    };
+
+    // Custom collections only: sp/app/feed/route.ts and sp/app/feed/page.tsx are both allowed,
+    // and app.reserved omits "feed" while keeping genuine WordPress/SpacePress boundaries.
+    let custom_route = write_project(&[
+        (
+            "spacepress.config.ts",
+            r#"import { collection, defineConfig, f } from "spacepress";
+export const notes = collection({ title: f.text() });
+export default defineConfig({ name: "customfeed", admin: false });"#,
+        ),
+        (
+            "sp/app/page.tsx",
+            r#"export default function Home() { return <main>Home</main>; }"#,
+        ),
+        (
+            "sp/app/feed/route.ts",
+            r#"export const access = "anyone";
+export async function GET() {
+  return { status: 200, headers: { "Content-Type": "application/rss+xml" }, body: "<rss/>" };
+}"#,
+        ),
+    ]);
+    build(custom_route.path());
+    let schema = Command::new("php")
+        .args(["-r", "echo json_encode(require $argv[1]);"])
+        .arg(
+            custom_route
+                .path()
+                .join("sp/dist/wp-content/plugins/spacepress-app-customfeed/sp/app/schema.php"),
+        )
+        .output()
+        .unwrap();
+    assert!(schema.status.success(), "{}", String::from_utf8_lossy(&schema.stderr));
+    let schema: serde_json::Value = serde_json::from_slice(&schema.stdout).unwrap();
+    let reserved: Vec<&str> = schema["app"]["reserved"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(!reserved.contains(&"feed"), "{reserved:?}");
+    for boundary in [
+        "wp-admin",
+        "wp-json",
+        "wp-login.php",
+        "identity",
+        "wp-content",
+        "wp-includes",
+    ] {
+        assert!(reserved.contains(&boundary), "missing {boundary} in {reserved:?}");
+    }
+
+    let custom_page = write_project(&[
+        (
+            "spacepress.config.ts",
+            r#"import { collection, defineConfig, f } from "spacepress";
+export const notes = collection({ title: f.text() });
+export default defineConfig({ name: "customfeedpage", admin: false });"#,
+        ),
+        (
+            "sp/app/feed/page.tsx",
+            r#"export default function FeedPage() { return <main>Custom feed page</main>; }"#,
+        ),
+    ]);
+    build(custom_page.path());
+
+    // Explicit native posts (`extend("posts", ...)`): sp/app/feed/route.ts is rejected.
+    let native_explicit = write_project(&[
+        (
+            "spacepress.config.ts",
+            r#"import { defineConfig, extend } from "spacepress";
+export const posts = extend("posts", {});
+export default defineConfig({ name: "nativefeed", admin: false });"#,
+        ),
+        (
+            "sp/app/feed/route.ts",
+            r#"export const access = "anyone";
+export async function GET() { return { status: 200, body: "<rss/>" }; }"#,
+        ),
+    ]);
+    let out = first().arg("build").arg(native_explicit.path()).output().unwrap();
+    assert!(
+        !out.status.success(),
+        "expected sp/app/feed/route.ts to fail with native posts"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("would shadow /feed") && stderr.contains("native posts"),
+        "{stderr}"
+    );
+
+    // Implicit native posts (`db.posts` in a page): sp/app/feed/page.tsx is also rejected.
+    let native_implicit = write_project(&[
+        (
+            "spacepress.config.ts",
+            r#"import { defineConfig } from "spacepress";
+export default defineConfig({ name: "implicitfeed", admin: false });"#,
+        ),
+        (
+            "sp/app/page.tsx",
+            r#"import { db } from "spacepress/server";
+export default async function Home() {
+  const { rows } = await db.posts.list({ limit: 5 });
+  return <main>{rows.length}</main>;
+}"#,
+        ),
+        (
+            "sp/app/feed/page.tsx",
+            r#"export default function FeedPage() { return <main>Feed</main>; }"#,
+        ),
+    ]);
+    let out = first().arg("build").arg(native_implicit.path()).output().unwrap();
+    assert!(
+        !out.status.success(),
+        "expected sp/app/feed/page.tsx to fail with implicit db.posts"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("would shadow /feed") && stderr.contains("native posts"),
+        "{stderr}"
+    );
+
+    // Genuine control boundaries (e.g. wp-admin) stay refused even without native posts.
+    let boundary = write_project(&[
+        (
+            "spacepress.config.ts",
+            r#"import { defineConfig } from "spacepress";
+export default defineConfig({ name: "boundary", admin: false });"#,
+        ),
+        (
+            "sp/app/wp-admin/route.ts",
+            r#"export const access = "anyone";
+export async function GET() { return { status: 200, body: "nope" }; }"#,
+        ),
+    ]);
+    let out = first().arg("build").arg(boundary.path()).output().unwrap();
+    assert!(!out.status.success(), "expected sp/app/wp-admin to be refused");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("would shadow /wp-admin"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn app_router_head_hygiene_and_custom_feed_on_wordpress() {
+    let run_case = |files: &[(&str, &str)]| -> serde_json::Value {
+        let project = tempfile::tempdir().unwrap();
+        for (rel, content) in files {
+            let path = project.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        }
+        build(project.path());
+        let out = Command::new("php")
+            .args(["-d", "memory_limit=512M"])
+            .arg(root().join("tests/php/app_router.php"))
+            .arg(project.path().join("sp/dist/wp-content"))
+            .arg("head-hygiene")
+            .env("SP_WP_THEMES", "1")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stdout)))
+    };
+
+    // 1. Custom collections only (no native posts, no comments) + custom sp/app/feed/route.ts.
+    let custom_route = run_case(&[
+        (
+            "spacepress.config.ts",
+            r#"import { collection, defineConfig, f } from "spacepress";
+export const notes = collection({ title: f.text() });
+export default defineConfig({ name: "headcustom", admin: false });"#,
+        ),
+        (
+            "sp/app/page.tsx",
+            r#"export default function Home() { return <main><h1>Custom Home</h1></main>; }"#,
+        ),
+        (
+            "sp/app/feed/route.ts",
+            r#"export const access = "anyone";
+export async function GET() {
+  return {
+    status: 200,
+    headers: { "Content-Type": "application/rss+xml; charset=utf-8" },
+    body: "<rss><channel><title>Custom Notes Feed</title></channel></rss>",
+  };
+}"#,
+        ),
+    ]);
+    assert_eq!(custom_route["homeStatus"], 200, "{custom_route}");
+    assert_eq!(custom_route["rssHrefs"], serde_json::json!([]), "{custom_route}");
+    assert_eq!(custom_route["hasRsd"], false, "{custom_route}");
+    assert_eq!(custom_route["hasShortlink"], false, "{custom_route}");
+    assert_eq!(custom_route["feedSlash"]["status"], 200, "{custom_route}");
+    assert_eq!(
+        custom_route["feedSlash"]["body"], "<rss><channel><title>Custom Notes Feed</title></channel></rss>",
+        "{custom_route}"
+    );
+    assert_eq!(custom_route["feedBare"]["status"], 200, "{custom_route}");
+    assert_eq!(
+        custom_route["feedBare"]["body"], "<rss><channel><title>Custom Notes Feed</title></channel></rss>",
+        "{custom_route}"
+    );
+
+    // 2. Custom collections only + custom sp/app/feed/page.tsx.
+    let custom_page = run_case(&[
+        (
+            "spacepress.config.ts",
+            r#"import { collection, defineConfig, f } from "spacepress";
+export const notes = collection({ title: f.text() });
+export default defineConfig({ name: "headfeedpage", admin: false });"#,
+        ),
+        (
+            "sp/app/page.tsx",
+            r#"export default function Home() { return <main><h1>Home</h1></main>; }"#,
+        ),
+        (
+            "sp/app/feed/page.tsx",
+            r#"export default function FeedPage() { return <main><h1>Author Feed Page</h1></main>; }"#,
+        ),
+    ]);
+    assert_eq!(custom_page["homeStatus"], 200, "{custom_page}");
+    assert_eq!(custom_page["rssHrefs"], serde_json::json!([]), "{custom_page}");
+    assert_eq!(custom_page["feedSlash"]["status"], 200, "{custom_page}");
+    assert!(
+        custom_page["feedSlash"]["body"]
+            .as_str()
+            .unwrap()
+            .contains("Author Feed Page"),
+        "{custom_page}"
+    );
+
+    // 3. Native posts with comments disabled: emits /feed/ and NO /comments/feed/.
+    let posts_no_comments = run_case(&[
+        (
+            "spacepress.config.ts",
+            r#"import { defineConfig, extend } from "spacepress";
+export const posts = extend("posts", { comments: false });
+export default defineConfig({ name: "headposts", admin: false });"#,
+        ),
+        (
+            "sp/app/page.tsx",
+            r#"export default function Home() { return <main><h1>Blog</h1></main>; }"#,
+        ),
+    ]);
+    assert_eq!(posts_no_comments["homeStatus"], 200, "{posts_no_comments}");
+    assert_eq!(
+        posts_no_comments["rssHrefs"],
+        serde_json::json!(["/feed/"]),
+        "{posts_no_comments}"
+    );
+    assert_eq!(posts_no_comments["hasRsd"], false, "{posts_no_comments}");
+    assert_eq!(posts_no_comments["hasShortlink"], false, "{posts_no_comments}");
+
+    // 4. Native posts with comments enabled: emits both /feed/ and /comments/feed/.
+    let posts_with_comments = run_case(&[
+        (
+            "spacepress.config.ts",
+            r#"import { defineConfig, extend } from "spacepress";
+export const posts = extend("posts", { comments: true });
+export default defineConfig({ name: "headpostscomments", admin: false });"#,
+        ),
+        (
+            "sp/app/page.tsx",
+            r#"export default function Home() { return <main><h1>Blog With Comments</h1></main>; }"#,
+        ),
+    ]);
+    assert_eq!(posts_with_comments["homeStatus"], 200, "{posts_with_comments}");
+    assert_eq!(
+        posts_with_comments["rssHrefs"],
+        serde_json::json!(["/feed/", "/comments/feed/"]),
+        "{posts_with_comments}"
+    );
+    assert_eq!(posts_with_comments["hasRsd"], false, "{posts_with_comments}");
+    assert_eq!(posts_with_comments["hasShortlink"], false, "{posts_with_comments}");
 }

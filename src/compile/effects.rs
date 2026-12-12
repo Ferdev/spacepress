@@ -86,25 +86,14 @@ type Id = u32;
 
 /// An insertion-ordered set of place numbers: the order for the solver's read cursors, and one
 /// bit per place number for membership.
-///
-/// A write event's set can also hold hidden members: places its readers can't name (see
-/// `Visibility`). They take part in the solve like any member (alias expansion goes through
-/// them, the external-value and widening rules see them), but `order`, the list readers get,
-/// leaves them out. They are listed in `hidden` instead, in the order they were added.
 #[derive(Clone, Default)]
 struct IdSet {
     order: Vec<Id>,
     bits: Vec<u64>,
-    hidden: Vec<Id>,
 }
 
 impl IdSet {
     fn insert(&mut self, id: Id) -> bool {
-        self.add(id, true)
-    }
-    /// Adds a member, listed in `order` when `listed` and in `hidden` otherwise. Returns
-    /// whether it is new.
-    fn add(&mut self, id: Id, listed: bool) -> bool {
         let (word, bit) = (id as usize / 64, 1u64 << (id % 64));
         if word >= self.bits.len() {
             self.bits.resize(word + 1, 0);
@@ -113,24 +102,15 @@ impl IdSet {
             return false;
         }
         self.bits[word] |= bit;
-        if listed {
-            self.order.push(id);
-        } else {
-            self.hidden.push(id);
-        }
+        self.order.push(id);
         true
     }
     fn contains(&self, id: Id) -> bool {
-        self.bits
-            .get(id as usize / 64)
-            .is_some_and(|word| word & (1u64 << (id % 64)) != 0)
+        let (word, bit) = (id as usize / 64, 1u64 << (id % 64));
+        self.bits.get(word).is_some_and(|w| w & bit != 0)
     }
     fn len(&self) -> usize {
         self.order.len()
-    }
-    /// How many members, listed or hidden.
-    fn members(&self) -> usize {
-        self.order.len() + self.hidden.len()
     }
     /// The numbers from position `from` up to `to`, in insertion order.
     fn unread(&self, from: usize, to: usize) -> &[Id] {
@@ -771,24 +751,42 @@ struct Solved {
     numeric_from: IndexMap<Span, usize>,
     writes_from: IndexMap<Span, usize>,
     numeric_incoming: usize,
-    /// Escaped places already indexed into `escaped_by_owner`.
+    /// Escaped places already indexed into `escaped_by_owner` / `global_escaped`.
     escaped_indexed: usize,
-    /// Escaped `Descendants` place IDs grouped by `binding_owner` (`None` = global/module data).
+    /// Indices into `Graph::escaped` grouped by binding, maintained up to `escaped_indexed`.
+    escaped_by_binding: IndexMap<Span, Vec<usize>>,
+    /// `Graph::escaped.len()` at the end of the previous pass.
+    prev_escaped_len: usize,
+    /// Alias closure of ownerless (`None`) escaped `Descendants` places, computed once globally.
+    global_escaped: IdSet,
+    /// Entries of `global_escaped` already bucketed into `escaped_by_owner`.
+    global_escaped_indexed: usize,
+    /// Escaped `Descendants` place IDs grouped by visible owner (`None` = global/module data or captured).
     escaped_by_owner: IndexMap<Option<Span>, Vec<Id>>,
     /// How many entries of `escaped_by_owner[Some(owner)]` and `escaped_by_owner[None]`
     /// each call event has already received.
     invalidated_events: IndexMap<Span, (usize, usize)>,
     /// Write events that already received their owner's external `Descendants` places.
     external_added: IndexSet<Span>,
-    /// Listed and hidden places and escapes a write event was checked against without changing
-    /// an external value.
-    external_checked: IndexMap<Span, (usize, usize, usize)>,
+    /// Write events known to touch an external binding through a non-local alias.
+    external_touched: IndexSet<Span>,
+    /// Write events that visited a hidden non-empty-path alias not yet known to be external or escaped.
+    has_hidden_alias: IndexSet<Span>,
+    /// Functions whose `function_writes` contains an external or escaped write.
+    function_writes_external: IndexSet<Span>,
+    /// Places and escapes a function's `function_writes` was checked against without changing an external value.
+    function_external_checked: IndexMap<Span, (usize, usize)>,
+    /// Places and escapes a write event was checked against without changing an external value.
+    external_checked: IndexMap<Span, (usize, usize)>,
+    /// Scratch visited set reused across owner-filtered `expand_aliases` calls.
+    scratch_visited: IdSet,
     /// Reachable copies already in `aliases`, by position in `copies`.
     aliased: IndexSet<usize>,
     aliases: IndexMap<Span, Vec<(Place, Place)>>,
-    /// Listed and hidden places of each numbered set already closed under aliases, by
-    /// `EffectSet` and key.
-    expanded: [IndexMap<Span, (usize, usize)>; 4],
+    /// Places of `function_numeric` / `function_writes` already bridged for self-recursive or captured-owner edges.
+    bridged_read: [IndexMap<(usize, Span), usize>; 2],
+    /// Places of each numbered set already closed under aliases, by `EffectSet` and key.
+    expanded: [IndexMap<Span, usize>; 4],
     edges: IndexMap<(usize, Span), EdgeRead>,
     /// `events` and `write_events`, each event's places by binding.
     event_bindings: [IndexMap<Span, ByBinding>; 2],
@@ -801,12 +799,10 @@ struct Solved {
     plain_groups: [Groups; 4],
 }
 
-/// The size of each group in one set, counted up to position `read` (and `hidden_read` of its
-/// set's hidden members that count).
+/// The size of each group in one set, counted up to position `read`.
 #[derive(Default)]
 struct Groups {
     read: usize,
-    hidden_read: usize,
     sizes: IndexMap<Span, usize>,
 }
 
@@ -981,109 +977,6 @@ struct Graph {
     /// that alias expansion adds a binding whose group runs away within a pass (`RUNAWAY_ABOVE`);
     /// that solve then ends with the binding among those to widen.
     widened: IndexMap<Span, Widening>,
-    /// Which places each write event lists, fixed for one solve. See `Visibility`.
-    visibility: Visibility,
-}
-
-/// What a write event's readers can name. The compiler reads an event's set (`invalidate`,
-/// `write_type`) for the locals in scope where the event is: its owner's bindings and those of
-/// the functions lexically around it. A call that precedes it reads the event's places below
-/// the call's arguments (`call_summaries`), and a loop, expression or closure reads the union of
-/// its events' sets in the same scope. Module data, classes and other bindings without an owner
-/// are visible everywhere. A place of any other function's binding is never read through this
-/// event, yet aliases through a shared helper put one in nearly every event, so on a large app
-/// they were 97% of every set and the sets outgrew wasm32's 4 GiB.
-/// A captured binding stays visible: a closure's `capture_writes` take the write sets of events
-/// in other functions that run before it. Such a place is a hidden member: it still joins the
-/// set, so alias expansion goes through it and the external-value and widening rules count it,
-/// but no reader is given it.
-#[derive(Clone, Default)]
-struct Visibility {
-    /// Per event, the bindings of other functions its readers can name: captured bindings and
-    /// the arguments and receivers of the calls it precedes.
-    named: IndexMap<Span, IndexSet<Span>>,
-    /// The functions lexically around each event's owner, itself included, by event. An event
-    /// missing here (none in practice) lists every place.
-    scopes: IndexMap<Span, Rc<IndexSet<Span>>>,
-    /// The function each binding belongs to, by binding.
-    owners: IndexMap<Span, Span>,
-    /// The function each nested function is created in, by function.
-    creators: IndexMap<Span, Span>,
-    /// Every function, by span. A function's span is the binding of its value and result.
-    functions: IndexSet<Span>,
-    /// Bindings a nested function reads.
-    captured: IndexSet<Span>,
-    /// Per place number: whether every reader can name it, and otherwise its binding's owner
-    /// (`None` when no compiled local can hold it), looked up once.
-    place_owner: Vec<Option<(bool, Option<Span>)>>,
-}
-
-impl Visibility {
-    fn new(graph: &Graph) -> Self {
-        let mut around: IndexMap<Span, Rc<IndexSet<Span>>> = IndexMap::new();
-        for function in graph.functions.keys() {
-            let mut chain = IndexSet::new();
-            let mut current = Some(*function);
-            while let Some(f) = current {
-                if !chain.insert(f) {
-                    break;
-                }
-                current = graph.created_by.get(&f).copied();
-            }
-            around.insert(*function, Rc::new(chain));
-        }
-        let mut scopes = IndexMap::new();
-        for (owner, events) in &graph.history {
-            let chain = around
-                .get(owner)
-                .cloned()
-                .unwrap_or_else(|| Rc::new(IndexSet::from([*owner])));
-            for event in events {
-                scopes.insert(*event, chain.clone());
-            }
-        }
-        let mut named: IndexMap<Span, IndexSet<Span>> = IndexMap::new();
-        for call in &graph.calls {
-            let read = call.args.iter().flatten().chain(&call.receiver).map(|p| p.binding);
-            for event in &call.prior {
-                named.entry(*event).or_default().extend(read.clone());
-            }
-        }
-        Self {
-            named,
-            scopes,
-            owners: graph.bindings.clone(),
-            creators: graph.created_by.clone(),
-            functions: graph.functions.keys().copied().collect(),
-            captured: graph.captured.clone(),
-            place_owner: Vec::new(),
-        }
-    }
-
-    /// Whether a reader of `event` can name `place`. A place with no path is always listed:
-    /// `Effects::reassigned` reads those from every set. A function's value belongs to the
-    /// function it is created in; a function created in none (a module-level function or a
-    /// route) is never a compiled local, so only a call that passes it names it.
-    fn visible(&mut self, event: Span, place: Id, places: &IndexSet<Place>) -> bool {
-        let index = place as usize;
-        if self.place_owner.len() <= index {
-            self.place_owner.resize(places.len().max(index + 1), None);
-        }
-        let (everyone, owner) = *self.place_owner[index].get_or_insert_with(|| {
-            let p = &places[index];
-            let owner = self.owners.get(&p.binding).or_else(|| self.creators.get(&p.binding));
-            let everyone = p.path.is_empty()
-                || self.captured.contains(&p.binding)
-                || owner.is_none() && !self.functions.contains(&p.binding);
-            (everyone, owner.copied())
-        });
-        everyone
-            || owner.is_some_and(|owner| self.scopes.get(&event).is_none_or(|around| around.contains(&owner)))
-            || self
-                .named
-                .get(&event)
-                .is_some_and(|named| named.contains(&places[index].binding))
-    }
 }
 
 /// What a callee's summary place means to a caller.
@@ -2526,28 +2419,87 @@ impl Graph {
         targets
     }
 
-    /// Closes one set under aliases, starting from `pending`. A binding whose group
-    /// in this set grows past `RUNAWAY_ABOVE` here is widened on the spot, so one pass can't run away
-    /// before the end-of-pass check sees it. The places it already added stay, and the solve ends
-    /// with the binding among those to widen, so the restart computes the result without them.
-    /// `event` is the write event the set belongs to, whose readers' visibility decides which
-    /// new members are listed; other sets list every member.
+    /// Whether `place` can be queried from `owner` (local to `owner`, captured, or module-level data,
+    /// excluding internal `Step::Result` return-slot bridges).
+    fn visible_to_owner(&self, id: Id, owner: Span) -> bool {
+        let place = &self.places[id as usize];
+        if matches!(place.path.first(), Some(Step::Result)) {
+            return false;
+        }
+        self.bindings.get(&place.binding).is_none_or(|&b| b == owner) || self.captured.contains(&place.binding)
+    }
+
+    /// Closes one set under aliases, starting from `pending`. When `owner_filter` is `Some(owner)`,
+    /// traversal still walks the full alias graph so transitive paths through other functions are
+    /// preserved, but only places visible to `owner` are stored in `set`. When `check_hidden_escapes`
+    /// is true, returns `(touched_external, saw_hidden)` for non-visible non-empty-path aliases.
     fn expand_aliases(
         &mut self,
         set: &mut IdSet,
-        event: Option<Span>,
         mut pending: Vec<Id>,
+        owner_filter: Option<Span>,
+        check_hidden_escapes: bool,
         solved: &mut Solved,
         runaway: &mut IndexMap<Span, Widening>,
-    ) {
+    ) -> (bool, bool) {
         let mut groups: IndexMap<Span, usize> = IndexMap::new();
+        let mut touched_external = false;
+        let mut saw_hidden = false;
+        if let Some(owner) = owner_filter {
+            let mut visited = std::mem::take(&mut solved.scratch_visited);
+            for &id in &pending {
+                visited.insert(id);
+            }
+            while let Some(place) = pending.pop() {
+                for &alias in self.alias_targets(place, solved).iter() {
+                    if !visited.insert(alias) {
+                        continue;
+                    }
+                    pending.push(alias);
+                    let p = &self.places[alias as usize];
+                    if self.visible_to_owner(alias, owner) {
+                        set.insert(alias);
+                    } else if check_hidden_escapes && !p.path.is_empty() {
+                        let is_escaped = solved.escaped_by_binding.get(&p.binding).is_some_and(|escapes| {
+                            escapes
+                                .iter()
+                                .any(|&index| projected_suffix(&p.path, &self.escaped[index].path).is_some())
+                        });
+                        if self.external.contains(&p.binding) || is_escaped {
+                            touched_external = true;
+                        } else {
+                            saw_hidden = true;
+                        }
+                    }
+                    if p.path.len() > 1 && !self.widened.contains_key(&p.binding) {
+                        let size = groups.entry(p.binding).or_default();
+                        *size += 1;
+                        if *size > RUNAWAY_ABOVE {
+                            let binding = p.binding;
+                            let widening = if self.javascript_owned(binding) {
+                                Widening::Dynamic
+                            } else {
+                                Widening::Typed
+                            };
+                            self.widened.insert(binding, widening);
+                            runaway.insert(binding, widening);
+                            solved.alias_targets.clear();
+                        }
+                    }
+                }
+            }
+            for &id in &visited.order {
+                visited.bits[id as usize / 64] = 0;
+            }
+            visited.order.clear();
+            solved.scratch_visited = visited;
+            return (touched_external, saw_hidden);
+        }
         while let Some(place) = pending.pop() {
             for &alias in self.alias_targets(place, solved).iter() {
-                if set.contains(alias) {
+                if !set.insert(alias) {
                     continue;
                 }
-                let listed = event.is_none_or(|event| self.visibility.visible(event, alias, &self.places));
-                set.add(alias, listed);
                 pending.push(alias);
                 let p = &self.places[alias as usize];
                 if p.path.len() > 1 && !self.widened.contains_key(&p.binding) {
@@ -2568,6 +2520,7 @@ impl Graph {
                 }
             }
         }
+        (touched_external, saw_hidden)
     }
 
     /// A binding owned by imported JavaScript, or the span of such a function.
@@ -2802,21 +2755,30 @@ impl Graph {
             let numeric: Vec<Id> = numeric.into_iter().map(&mut number).collect();
             let writes: Vec<Id> = writes.into_iter().map(&mut number).collect();
             for id in numeric {
-                self.events.entry(span).or_default().insert(id);
+                if self.visible_to_owner(id, owner) {
+                    self.events.entry(span).or_default().insert(id);
+                }
                 self.function_numeric.entry(owner).or_default().insert(id);
                 self.numeric.insert(self.places[id as usize].clone());
             }
             for id in writes {
-                let listed = self.visibility.visible(span, id, &self.places);
-                self.write_events.entry(span).or_default().add(id, listed);
+                if self.visible_to_owner(id, owner) {
+                    self.write_events.entry(span).or_default().insert(id);
+                } else {
+                    let p = &self.places[id as usize];
+                    if !p.path.is_empty() && (self.external.contains(&p.binding) || solved.global_escaped.contains(id))
+                    {
+                        self.write_events.entry(span).or_default();
+                        solved.external_touched.insert(span);
+                    }
+                }
                 self.function_writes.entry(owner).or_default().insert(id);
             }
         }
     }
 
     fn sizes(&self) -> [usize; 14] {
-        // Hidden members count: a pass that only adds them has still changed the solve.
-        let total = |sets: &IndexMap<Span, IdSet>| sets.values().map(IdSet::members).sum::<usize>();
+        let total = |sets: &IndexMap<Span, IdSet>| sets.values().map(IdSet::len).sum::<usize>();
         [
             self.reachable.len(),
             self.incoming.len(),
@@ -2862,16 +2824,11 @@ impl Graph {
         {
             for (key, set) in sets {
                 let groups = solved.groups.entry((kind, *key)).or_default();
-                let (read, hidden_read) = (groups.read, groups.hidden_read);
+                let read = groups.read;
                 groups.read = set.len();
-                groups.hidden_read = set.hidden.len();
                 count(
                     groups,
-                    &mut set
-                        .unread(read, set.len())
-                        .iter()
-                        .chain(&set.hidden[hidden_read..])
-                        .map(|id| &self.places[*id as usize]),
+                    &mut set.unread(read, set.len()).iter().map(|id| &self.places[*id as usize]),
                 );
             }
         }
@@ -2935,7 +2892,6 @@ impl Graph {
                 coarsen(set);
             }
         }
-        self.visibility = Visibility::new(&self);
         // `numeric` is the reachable functions' numeric places plus the incoming views, rebuilt
         // below. Construction also put every place it holds in its function's `function_numeric`.
         self.numeric.clear();
@@ -3161,71 +3117,6 @@ impl Graph {
                 }
             }
             self.escaped.extend(escaped);
-            let end = self.escaped.len();
-            for p in unread(&self.escaped, solved.escaped_indexed, end) {
-                let binding_owner = self.bindings.get(&p.binding).copied();
-                let id = intern(&mut self.places, coarsened(p.at(Step::Descendants), &self.widened));
-                solved.escaped_by_owner.entry(binding_owner).or_default().push(id);
-            }
-            solved.escaped_indexed = end;
-            for (&event, &owner) in &self.call_events {
-                let (local_seen, global_seen) = solved.invalidated_events.entry(event).or_default();
-                let set = self.write_events.entry(event).or_default();
-                let local_ids = solved.escaped_by_owner.get(&Some(owner)).map_or(&[][..], Vec::as_slice);
-                let global_ids = solved.escaped_by_owner.get(&None).map_or(&[][..], Vec::as_slice);
-                for &id in local_ids[*local_seen..].iter().chain(&global_ids[*global_seen..]) {
-                    let listed = self.visibility.visible(event, id, &self.places);
-                    set.add(id, listed);
-                }
-                *local_seen = local_ids.len();
-                *global_seen = global_ids.len();
-            }
-            let mut by_binding: IndexMap<Span, Vec<(usize, &Place)>> = IndexMap::new();
-            for (index, e) in self.escaped.iter().enumerate() {
-                by_binding.entry(e.binding).or_default().push((index, e));
-            }
-            let escaped = |p: &Place, from: usize| {
-                by_binding.get(&p.binding).is_some_and(|escapes| {
-                    escapes
-                        .iter()
-                        .any(|(index, e)| *index >= from && projected_suffix(&p.path, &e.path).is_some())
-                })
-            };
-            let places = &mut self.places;
-            for (event, paths) in &mut self.write_events {
-                if solved.external_added.contains(event) {
-                    continue;
-                }
-                // Earlier passes checked the members they saw, listed and hidden, against the
-                // escapes they saw.
-                let (listed_seen, hidden_seen, escapes_seen) =
-                    solved.external_checked.get(event).copied().unwrap_or_default();
-                let place = |id: &Id| &places[*id as usize];
-                let new = paths
-                    .unread(listed_seen, paths.len())
-                    .iter()
-                    .chain(&paths.hidden[hidden_seen..]);
-                let old = paths.unread(0, listed_seen).iter().chain(&paths.hidden[..hidden_seen]);
-                let changes_external = new
-                    .map(place)
-                    .any(|p| !p.path.is_empty() && (self.external.contains(&p.binding) || escaped(p, 0)))
-                    || old.map(place).any(|p| !p.path.is_empty() && escaped(p, escapes_seen));
-                if changes_external {
-                    // The event's own external values: visible to its readers, so listed.
-                    if let Some(owner) = self.event_owners.get(event)
-                        && let Some(bindings) = external_by_owner.get(owner)
-                    {
-                        for &binding in bindings {
-                            paths.insert(intern(places, Place::new(binding).at(Step::Descendants)));
-                        }
-                    }
-                    solved.external_added.insert(*event);
-                } else {
-                    solved
-                        .external_checked
-                        .insert(*event, (paths.len(), paths.hidden.len(), end));
-                }
-            }
             let mut aliased = IndexSet::new();
             for (index, (a, b, owner)) in self.copies.iter().enumerate() {
                 if self.reachable.contains(owner) && solved.aliased.insert(index) {
@@ -3247,6 +3138,153 @@ impl Graph {
                 solved.alias_targets.clear();
             }
             let mut runaway = IndexMap::new();
+            let end = self.escaped.len();
+            let escapes_grew = end > solved.prev_escaped_len;
+            let mut global_pending: Vec<Id> = if !aliased.is_empty() {
+                solved
+                    .global_escaped
+                    .order
+                    .iter()
+                    .copied()
+                    .filter(|id| aliased.contains(&self.places[*id as usize].binding))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            for (offset, p) in unread(&self.escaped, solved.escaped_indexed, end).enumerate() {
+                let index = solved.escaped_indexed + offset;
+                solved.escaped_by_binding.entry(p.binding).or_default().push(index);
+                let binding_owner = self.bindings.get(&p.binding).copied();
+                let id = intern(&mut self.places, coarsened(p.at(Step::Descendants), &self.widened));
+                if let Some(owner) = binding_owner {
+                    solved.escaped_by_owner.entry(Some(owner)).or_default().push(id);
+                } else if solved.global_escaped.insert(id) {
+                    global_pending.push(id);
+                }
+            }
+            solved.escaped_indexed = end;
+            if !global_pending.is_empty() {
+                let mut global_escaped = std::mem::take(&mut solved.global_escaped);
+                self.expand_aliases(
+                    &mut global_escaped,
+                    global_pending,
+                    None,
+                    false,
+                    &mut solved,
+                    &mut runaway,
+                );
+                solved.global_escaped = global_escaped;
+            }
+            let global_end = solved.global_escaped.len();
+            for &id in solved.global_escaped.unread(solved.global_escaped_indexed, global_end) {
+                let p = &self.places[id as usize];
+                if matches!(p.path.first(), Some(Step::Result)) {
+                    continue;
+                }
+                if let Some(&binding_owner) = self.bindings.get(&p.binding) {
+                    solved.escaped_by_owner.entry(Some(binding_owner)).or_default().push(id);
+                    if self.captured.contains(&p.binding) {
+                        solved.escaped_by_owner.entry(None).or_default().push(id);
+                    }
+                } else {
+                    solved.escaped_by_owner.entry(None).or_default().push(id);
+                }
+            }
+            solved.global_escaped_indexed = global_end;
+            for (&event, &owner) in &self.call_events {
+                let (local_seen, global_seen) = solved.invalidated_events.entry(event).or_default();
+                let set = self.write_events.entry(event).or_default();
+                if let Some(local_ids) = solved.escaped_by_owner.get(&Some(owner)) {
+                    for &id in local_ids.get(*local_seen..).unwrap_or_default() {
+                        set.insert(id);
+                    }
+                    *local_seen = local_ids.len();
+                }
+                if let Some(global_ids) = solved.escaped_by_owner.get(&None) {
+                    for &id in global_ids.get(*global_seen..).unwrap_or_default() {
+                        set.insert(id);
+                    }
+                    *global_seen = global_ids.len();
+                }
+                if !solved.global_escaped.order.is_empty() {
+                    solved.external_touched.insert(event);
+                }
+            }
+            let escaped = |p: &Place, from: usize| {
+                solved.escaped_by_binding.get(&p.binding).is_some_and(|escapes| {
+                    escapes
+                        .iter()
+                        .any(|&index| index >= from && projected_suffix(&p.path, &self.escaped[index].path).is_some())
+                })
+            };
+            for (function, paths) in &self.function_writes {
+                if solved.function_writes_external.contains(function) {
+                    continue;
+                }
+                let (places_seen, escapes_seen) = solved
+                    .function_external_checked
+                    .get(function)
+                    .copied()
+                    .unwrap_or_default();
+                let place = |id: &Id| &self.places[*id as usize];
+                let changes_external = paths
+                    .unread(places_seen, paths.len())
+                    .iter()
+                    .map(place)
+                    .any(|p| !p.path.is_empty() && (self.external.contains(&p.binding) || escaped(p, 0)))
+                    || paths
+                        .unread(0, places_seen)
+                        .iter()
+                        .map(place)
+                        .any(|p| !p.path.is_empty() && escaped(p, escapes_seen));
+                if changes_external {
+                    solved.function_writes_external.insert(*function);
+                } else {
+                    solved.function_external_checked.insert(*function, (paths.len(), end));
+                }
+            }
+            for &(index, function) in solved.edges.keys() {
+                if solved.function_writes_external.contains(&function) {
+                    let span = self.calls[index].span;
+                    if !solved.external_added.contains(&span) {
+                        self.write_events.entry(span).or_default();
+                        solved.external_touched.insert(span);
+                    }
+                }
+            }
+            let places = &mut self.places;
+            for (event, paths) in &mut self.write_events {
+                if solved.external_added.contains(event) {
+                    continue;
+                }
+                // Earlier passes checked the places they saw against the escapes they saw.
+                let (places_seen, escapes_seen) = solved.external_checked.get(event).copied().unwrap_or_default();
+                let place = |id: &Id| &places[*id as usize];
+                let changes_external = solved.external_touched.contains(event)
+                    || paths
+                        .unread(places_seen, paths.len())
+                        .iter()
+                        .map(place)
+                        .any(|p| !p.path.is_empty() && (self.external.contains(&p.binding) || escaped(p, 0)))
+                    || paths
+                        .unread(0, places_seen)
+                        .iter()
+                        .map(place)
+                        .any(|p| !p.path.is_empty() && escaped(p, escapes_seen));
+                if changes_external {
+                    if let Some(owner) = self.event_owners.get(event)
+                        && let Some(bindings) = external_by_owner.get(owner)
+                    {
+                        for &binding in bindings {
+                            paths.insert(intern(places, Place::new(binding).at(Step::Descendants)));
+                        }
+                    }
+                    solved.external_added.insert(*event);
+                    solved.has_hidden_alias.swap_remove(event);
+                } else {
+                    solved.external_checked.insert(*event, (paths.len(), end));
+                }
+            }
             for set in [
                 EffectSet::FunctionNumeric,
                 EffectSet::FunctionWrites,
@@ -3260,22 +3298,65 @@ impl Graph {
                     EffectSet::WriteEvents => &mut self.write_events,
                 };
                 let mut taken = std::mem::take(sets);
+                let is_event_set = matches!(set, EffectSet::Events | EffectSet::WriteEvents);
+                let is_write_events = matches!(set, EffectSet::WriteEvents);
                 for (key, paths) in taken.iter_mut() {
-                    // Members seen before, listed or hidden, are closed under the aliases seen
-                    // before.
-                    let (seen, hidden_seen) = solved.expanded[set as usize].get(key).copied().unwrap_or_default();
-                    let new = paths
-                        .unread(seen, paths.len())
-                        .iter()
-                        .chain(&paths.hidden[hidden_seen..]);
-                    let old = paths.unread(0, seen).iter().chain(&paths.hidden[..hidden_seen]);
-                    let pending = new
-                        .chain(old.filter(|id| aliased.contains(&self.places[**id as usize].binding)))
-                        .copied()
-                        .collect();
-                    let event = matches!(set, EffectSet::WriteEvents).then_some(*key);
-                    self.expand_aliases(paths, event, pending, &mut solved, &mut runaway);
-                    solved.expanded[set as usize].insert(*key, (paths.len(), paths.hidden.len()));
+                    let owner_filter = if is_event_set {
+                        self.event_owners.get(key).copied()
+                    } else {
+                        None
+                    };
+                    // Places seen before are closed under the aliases seen before.
+                    let seen = solved.expanded[set as usize].get(key).copied().unwrap_or_default();
+                    let is_call_write_event = is_write_events && self.call_events.contains_key(key);
+                    let check_hidden_escapes = is_write_events && !solved.external_added.contains(key);
+                    let recheck_hidden = check_hidden_escapes && escapes_grew && solved.has_hidden_alias.contains(key);
+                    let pending: Vec<Id> = if owner_filter.is_some() && (!aliased.is_empty() || recheck_hidden) {
+                        paths
+                            .unread(0, paths.len())
+                            .iter()
+                            .copied()
+                            .filter(|&id| !(is_call_write_event && solved.global_escaped.contains(id)))
+                            .collect()
+                    } else {
+                        paths
+                            .unread(seen, paths.len())
+                            .iter()
+                            .chain(
+                                paths
+                                    .unread(0, seen)
+                                    .iter()
+                                    .filter(|id| aliased.contains(&self.places[**id as usize].binding)),
+                            )
+                            .copied()
+                            .filter(|&id| !(is_call_write_event && solved.global_escaped.contains(id)))
+                            .collect()
+                    };
+                    let (touched_external, saw_hidden) = self.expand_aliases(
+                        paths,
+                        pending,
+                        owner_filter,
+                        check_hidden_escapes,
+                        &mut solved,
+                        &mut runaway,
+                    );
+                    let expanded_len = paths.len();
+                    if check_hidden_escapes {
+                        if touched_external {
+                            if let Some(owner) = owner_filter
+                                && let Some(bindings) = external_by_owner.get(&owner)
+                            {
+                                for &binding in bindings {
+                                    paths.insert(intern(&mut self.places, Place::new(binding).at(Step::Descendants)));
+                                }
+                            }
+                            solved.external_added.insert(*key);
+                            solved.has_hidden_alias.swap_remove(key);
+                        } else if saw_hidden {
+                            solved.has_hidden_alias.insert(*key);
+                        }
+                    }
+                    solved.expanded[set as usize].insert(*key, expanded_len);
                 }
                 *match set {
                     EffectSet::FunctionNumeric => &mut self.function_numeric,
@@ -3283,7 +3364,75 @@ impl Graph {
                     EffectSet::Events => &mut self.events,
                     EffectSet::WriteEvents => &mut self.write_events,
                 } = taken;
+                if matches!(set, EffectSet::FunctionWrites) {
+                    // For self-recursive calls or closures calling an enclosing function that owns
+                    // captured bindings, `caller_effects` drops callee-owned places, but hidden
+                    // `CallerEffects::Same` entries in the callee summary can propagate forward
+                    // (including through depth clamping) to caller-visible callee bindings.
+                    let captured_owners: IndexSet<Span> = self
+                        .captured
+                        .iter()
+                        .filter_map(|binding| self.bindings.get(binding).copied())
+                        .collect();
+                    let edges: Vec<(usize, Span)> = solved.edges.keys().copied().collect();
+                    for edge @ (index, function) in edges {
+                        let (span, owner) = (self.calls[index].span, self.calls[index].owner);
+                        if owner != function && !captured_owners.contains(&function) {
+                            continue;
+                        }
+                        for (kind, is_writes) in [(0usize, false), (1usize, true)] {
+                            let (pending, new_len): (Vec<Id>, usize) = {
+                                let fn_sets = if is_writes {
+                                    &self.function_writes
+                                } else {
+                                    &self.function_numeric
+                                };
+                                let Some(summary) = fn_sets.get(&function) else {
+                                    continue;
+                                };
+                                let from = if !aliased.is_empty() {
+                                    0
+                                } else {
+                                    solved.bridged_read[kind].get(&edge).copied().unwrap_or_default()
+                                };
+                                let seeds = summary
+                                    .unread(from, summary.len())
+                                    .iter()
+                                    .copied()
+                                    .filter(|&id| {
+                                        self.bindings.get(&self.places[id as usize].binding) != Some(&function)
+                                            && !self.visible_to_owner(id, owner)
+                                    })
+                                    .collect();
+                                (seeds, summary.len())
+                            };
+                            solved.bridged_read[kind].insert(edge, new_len);
+                            if pending.is_empty() {
+                                continue;
+                            }
+                            let had_entry = if is_writes {
+                                self.write_events.contains_key(&span)
+                            } else {
+                                self.events.contains_key(&span)
+                            };
+                            let mut ev_set = if is_writes {
+                                self.write_events.get_mut(&span).map(std::mem::take).unwrap_or_default()
+                            } else {
+                                self.events.get_mut(&span).map(std::mem::take).unwrap_or_default()
+                            };
+                            self.expand_aliases(&mut ev_set, pending, Some(owner), false, &mut solved, &mut runaway);
+                            if had_entry || !ev_set.order.is_empty() {
+                                if is_writes {
+                                    self.write_events.insert(span, ev_set);
+                                } else {
+                                    self.events.insert(span, ev_set);
+                                }
+                            }
+                        }
+                    }
+                }
             }
+            solved.prev_escaped_len = end;
             // Entry views only flow from a caller's prior events into that
             // invocation. Expanding them back through callback aliases would
             // move writes performed inside a function before its own entry.

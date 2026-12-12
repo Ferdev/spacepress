@@ -249,6 +249,194 @@ fn a_declared_index_is_created_and_listed() {
 }
 
 #[test]
+fn unique_indexes_reject_unbounded_or_overlong_text_and_emit_when_bounded() {
+    let tmp = tempfile::tempdir().unwrap();
+    write_app(
+        tmp.path().join("spacepress.config.ts"),
+        "import { defineConfig } from \"spacepress\";\nexport default defineConfig({ name: \"bookings\" });\n",
+    )
+    .unwrap();
+
+    // Compound unique index on unbounded text fails with F3001 and points at `.index(...)`.
+    write_app(
+        tmp.path().join("sp/schema.ts"),
+        "import { table, f } from \"spacepress\";\nexport const bookings = table({ therapist: f.text(), startsAt: f.text() })\n  .index([\"therapist\", \"startsAt\"], { unique: true });\n",
+    )
+    .unwrap();
+    let (out, report) = checked(tmp.path());
+    assert!(!out.status.success(), "{report}");
+    let d = &report["diagnostics"][0];
+    assert_eq!(d["code"], "F3001", "{report}");
+    assert_eq!(d["location"]["file"], "sp/schema.ts", "{report}");
+    assert_eq!(d["location"]["endLine"], 3, "{report}");
+    assert!(
+        d["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("`therapist`") && m.contains("191")),
+        "{report}"
+    );
+    assert!(d["help"].as_str().is_some_and(|h| h.contains(".max(191)")), "{report}");
+
+    // Compound unique index with `.max(192)` (over MySQL's 191-char utf8mb4 limit) fails with F3001.
+    write_app(
+        tmp.path().join("sp/schema.ts"),
+        "import { table, f } from \"spacepress\";\nexport const bookings = table({ therapist: f.text().max(64), startsAt: f.text().max(192) })\n  .index([\"therapist\", \"startsAt\"], { unique: true });\n",
+    )
+    .unwrap();
+    let (out, report) = checked(tmp.path());
+    assert!(!out.status.success(), "{report}");
+    let d = &report["diagnostics"][0];
+    assert_eq!(d["code"], "F3001", "{report}");
+    assert_eq!(d["location"]["endLine"], 3, "{report}");
+    assert!(
+        d["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("`startsAt`") && m.contains("192")),
+        "{report}"
+    );
+    assert!(d["help"].as_str().is_some_and(|h| h.contains(".max(191)")), "{report}");
+
+    // Single-column `.index(..., { unique: true })` on unbounded text fails with F3001.
+    write_app(
+        tmp.path().join("sp/schema.ts"),
+        "import { table, f } from \"spacepress\";\nexport const codes = table({ code: f.text() }).index([\"code\"], { unique: true });\n",
+    )
+    .unwrap();
+    let (out, report) = checked(tmp.path());
+    assert!(!out.status.success(), "{report}");
+    assert_eq!(report["diagnostics"][0]["code"], "F3001", "{report}");
+
+    // Single-column `.unique()` on `.max(192)` also fails with F3001.
+    write_app(
+        tmp.path().join("sp/schema.ts"),
+        "import { table, f } from \"spacepress\";\nexport const codes = table({ code: f.text().max(192).unique() });\n",
+    )
+    .unwrap();
+    let (out, report) = checked(tmp.path());
+    assert!(!out.status.success(), "{report}");
+    assert_eq!(report["diagnostics"][0]["code"], "F3001", "{report}");
+
+    // Non-indexable column type (e.g. json) in a unique index fails with F3001 instead of silent omission.
+    write_app(
+        tmp.path().join("sp/schema.ts"),
+        "import { table, f } from \"spacepress\";\nexport const items = table({ key: f.text().max(64), meta: f.json() }).index([\"key\", \"meta\"], { unique: true });\n",
+    )
+    .unwrap();
+    let (out, report) = checked(tmp.path());
+    assert!(!out.status.success(), "{report}");
+    assert_eq!(report["diagnostics"][0]["code"], "F3001", "{report}");
+    assert!(
+        report["diagnostics"][0]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("`meta`") && m.contains("json")),
+        "{report}"
+    );
+
+    // Post-backed collection rejects unique index on unbounded text and on core post fields.
+    write_app(
+        tmp.path().join("sp/schema.ts"),
+        "import { collection, f } from \"spacepress\";\nexport const bookings = collection({ title: f.text(), therapist: f.text(), startsAt: f.text().max(64) }).index([\"therapist\", \"startsAt\"], { unique: true });\n",
+    )
+    .unwrap();
+    let (out, report) = checked(tmp.path());
+    assert!(!out.status.success(), "{report}");
+    assert_eq!(report["diagnostics"][0]["code"], "F3001", "{report}");
+
+    write_app(
+        tmp.path().join("sp/schema.ts"),
+        "import { collection, f } from \"spacepress\";\nexport const bookings = collection({ title: f.text().max(64), sku: f.text().max(64) }).index([\"title\", \"sku\"], { unique: true });\n",
+    )
+    .unwrap();
+    let (out, report) = checked(tmp.path());
+    assert!(!out.status.success(), "{report}");
+    assert_eq!(report["diagnostics"][0]["code"], "F3001", "{report}");
+
+    // Taxonomy collections also reject unique `.index()` instead of silently dropping it.
+    write_app(
+        tmp.path().join("sp/schema.ts"),
+        "import { taxonomy, f } from \"spacepress\";\nexport const topics = taxonomy({ code: f.text().max(64) }).index([\"code\"], { unique: true });\n",
+    )
+    .unwrap();
+    let (out, report) = checked(tmp.path());
+    assert!(!out.status.success(), "{report}");
+    assert_eq!(report["diagnostics"][0]["code"], "F3001", "{report}");
+    assert!(
+        report["diagnostics"][0]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("taxonomy")),
+        "{report}"
+    );
+
+    // `extend("users", ...)` auth projections reject unique `.index()` instead of silently dropping it.
+    write_app(
+        tmp.path().join("sp/schema.ts"),
+        "import { extend, f } from \"spacepress\";\nexport const users = extend(\"users\", { fields: { badge: f.integer().optional() } }).index([\"badge\"], { unique: true });\n",
+    )
+    .unwrap();
+    let (out, report) = checked(tmp.path());
+    assert!(!out.status.success(), "{report}");
+    assert_eq!(report["diagnostics"][0]["code"], "F3001", "{report}");
+    assert!(
+        report["diagnostics"][0]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("`users`")),
+        "{report}"
+    );
+
+    // An earlier non-unique `.index()` on the same columns cannot shadow a later unique `.index()`.
+    write_app(
+        tmp.path().join("sp/schema.ts"),
+        "import { table, f } from \"spacepress\";\nexport const pairs = table({ a: f.integer(), b: f.integer() }).index([\"a\", \"b\"]).index([\"a\", \"b\"], { unique: true });\n",
+    )
+    .unwrap();
+    let (out, report) = checked(tmp.path());
+    assert!(!out.status.success(), "{report}");
+    assert_eq!(report["diagnostics"][0]["code"], "F3001", "{report}");
+    assert!(
+        report["diagnostics"][0]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("conflicts with an earlier non-unique")),
+        "{report}"
+    );
+
+    // Valid bounded text (<= 191 chars) and single-select enum columns succeed and emit UNIQUE KEY DDL.
+    write_app(
+        tmp.path().join("sp/schema.ts"),
+        "import { table, f } from \"spacepress\";\nexport const bookings = table({ therapist: f.text().max(64), startsAt: f.text().max(191), kind: f.select([\"intake\", \"followup\"]) })\n  .index([\"therapist\", \"startsAt\"], { unique: true })\n  .index([\"therapist\", \"kind\"], { unique: true });\n",
+    )
+    .unwrap();
+    let (out, report) = checked(tmp.path());
+    assert!(out.status.success(), "{report}");
+    let indexes = report["indexes"].as_array().unwrap();
+    assert!(
+        indexes.contains(&json!({
+            "table": "bookings",
+            "name": "idx_therapist_startsAt",
+            "unique": true,
+            "columns": ["therapist", "startsAt", "_live"],
+            "reason": "declared with .index([\"therapist\", \"startsAt\"], { unique: true })"
+        })),
+        "{report}"
+    );
+    let built = first().args(["build", "--quiet"]).arg(tmp.path()).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let init_dir = std::fs::read_dir(tmp.path().join("sp/_generated/migrations"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.is_dir())
+        .expect("init migration folder");
+    let sql = std::fs::read_to_string(init_dir.join("migration.sql")).unwrap();
+    assert!(
+        sql.contains("UNIQUE KEY `idx_therapist_startsAt` (`therapist`, `startsAt`, `_live`)"),
+        "{sql}"
+    );
+    assert!(
+        sql.contains("UNIQUE KEY `idx_therapist_kind` (`therapist`, `kind`, `_live`)"),
+        "{sql}"
+    );
+}
+
+#[test]
 fn json_check_lists_each_index_with_its_reason() {
     let tmp = tempfile::tempdir().unwrap();
     copy_app(
@@ -4633,13 +4821,8 @@ echo \SpacePress\Js::jsonStringify($fn());
     assert_eq!(result, json!([["SpacePress", false], "SpacePress", true]));
 }
 
-/// Many routes that pass their own records through the same few helpers. Each helper's
-/// parameters alias every caller's arguments, so one alias group spans every route, and every
-/// write event used to list a place for every route's locals: the listed places grew with
-/// routes × group size, and a 170-route app needed 5.8 GB, past wasm32's 4 GiB. A write event
-/// now lists only places its own code can name (`Visibility` in src/compile/effects.rs), so
-/// doubling the routes about doubles the listed places. The PHP must still compute what Node
-/// computes, including a helper's write the caller sees through its argument.
+/// Shared helpers must not copy every route's locals into each write event.
+/// Also compare observable mutations through aliased records with Node.
 #[test]
 fn shared_helpers_keep_event_write_sets_linear_in_routes_and_php_equal_to_node() {
     let source = |routes: usize| {
@@ -4698,8 +4881,7 @@ function merge(a: Rec, b: Rec): Rec { for (const t of b.tags) a.tags.push(t); if
                 .sum()
         };
         let (small, large) = (listed(20), listed(40));
-        // Listing every place an alias reaches took 254,849 places at 20 routes and 982,269 at
-        // 40 (3.9×); listing what the event's code can name takes 11,738 and 23,438 (2.0×).
+        assert!(small > 0 && large > 0, "missing write events in the effects dump");
         assert!(
             large <= 5 * small / 2,
             "event write sets grow faster than routes: {small} places at 20 routes, {large} at 40"
@@ -5102,6 +5284,76 @@ export const run = mutation({ access: "admin" }, async (_ctx, { n }: { n: number
         assert!(
             single_facts_200 <= 3 * single_facts_100.max(1) && single_proj_200 <= 3 * single_proj_100.max(1),
             "single-owner chained calls grew superlinearly: 100=({single_proj_100}, {single_facts_100}) vs 200=({single_proj_200}, {single_facts_200})"
+        );
+    }
+
+    // Realistic app shape with classes, field writes, property reads, shared object helpers,
+    // and method calls must also scale linearly in solver facts (not quadratically across handlers).
+    let realistic = |num_handlers: usize, num_helpers: usize| -> String {
+        let mut source = String::from(
+            r#"import { defineConfig, mutation } from "spacepress";
+type Item = { id: number; label: string; count: number | null };
+class Logger { prefix = "app"; format(s: string) { return this.prefix + ":" + s; } }
+"#,
+        );
+        for h in 0..num_helpers {
+            source.push_str(&format!(
+                "function helper{h}(x: Item): Item {{ return {{ id: x.id + {h}, label: x.label, count: x.count }}; }}\n"
+            ));
+        }
+        for i in 0..num_handlers {
+            let h0 = i % num_helpers;
+            let h1 = (i + 1) % num_helpers;
+            source.push_str(&format!(
+                r#"export const action{i} = mutation({{ access: "admin" }}, async (_ctx, {{ id, label }}: {{ id: number; label: string }}) => {{
+  const logger = new Logger();
+  const base: Item = {{ id, label, count: 1 }};
+  const a = helper{h0}(base);
+  const b = helper{h1}(a);
+  b.count = 2;
+  const tag = logger.format(b.label);
+  return {{ id: b.id, tag, count: b.count }};
+}});
+"#
+            ));
+        }
+        source.push_str("export default defineConfig({ name: \"realistic-handlers\" });\n");
+        source
+    };
+    let measure_realistic = |num_handlers: usize| -> (u64, u64) {
+        let project = tempfile::tempdir().unwrap();
+        let work = project.path().join("work.txt");
+        write_app(project.path().join("spacepress.config.ts"), realistic(num_handlers, 10)).unwrap();
+        let out = first()
+            .args(["check", "--json"])
+            .arg(project.path())
+            .env("SP_DEBUG_EFFECTS_WORK", &work)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        if cfg!(debug_assertions) {
+            let text = std::fs::read_to_string(&work).expect("debug builds record solver work");
+            let field = |name: &str| -> u64 {
+                text.split_whitespace()
+                    .find_map(|part| part.strip_prefix(name)?.strip_prefix('='))
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or_else(|| panic!("{name} in {text:?}"))
+            };
+            (field("projections"), field("facts"))
+        } else {
+            (0, 0)
+        }
+    };
+    let (real_proj_50, real_facts_50) = measure_realistic(50);
+    let (real_proj_100, real_facts_100) = measure_realistic(100);
+    if cfg!(debug_assertions) {
+        assert!(
+            real_facts_100 < 100_000 && real_proj_100 < 100_000,
+            "realistic app blew up: 100 handlers used {real_proj_100} projections and {real_facts_100} facts"
+        );
+        assert!(
+            real_facts_100 <= 3 * real_facts_50.max(1) && real_proj_100 <= 3 * real_proj_50.max(1),
+            "realistic app grew superlinearly: 50=({real_proj_50}, {real_facts_50}) vs 100=({real_proj_100}, {real_facts_100})"
         );
     }
 
@@ -6034,6 +6286,135 @@ export default defineConfig({ name: "inv4" });
 "#,
         ),
         (
+            "escaped-callback-local-invalidates-map-alias",
+            None,
+            r#"import { defineConfig, mutation } from "spacepress";
+type Box = { v: number | null };
+export const m = mutation({ access: "admin" }, async (): Promise<number> => {
+  const map = new Map<string, Box>();
+  const arr = [0].map(() => {
+    const box: Box = { v: 1 };
+    map.set("k", box);
+    return box;
+  });
+  const b = map.get("k")!;
+  if (b.v !== null) {
+    arr[0]!.v = null;
+    return b.v;
+  }
+  return 0;
+});
+export default defineConfig({ name: "inv4b" });
+"#,
+        ),
+        (
+            "escaped-callback-local-module-map-loop-invalidates",
+            None,
+            r#"import { defineConfig, mutation } from "spacepress";
+type Box = { v: number | null };
+const map: Map<string, Box> = new Map([["init", { v: null }]]);
+export const m = mutation({ access: "admin" }, async (): Promise<number> => {
+  const arr = [0].map(() => {
+    const box: Box = { v: 1 };
+    map.set("k", box);
+    return box;
+  });
+  const b = map.get("k")!;
+  if (b.v !== null) {
+    for (let i = 0; i < 2; i++) {
+      if (i === 1) {
+        return b.v;
+      }
+      arr[0]!.v = null;
+    }
+  }
+  return 0;
+});
+export default defineConfig({ name: "inv4c" });
+"#,
+        ),
+        (
+            "callback-reentering-enclosing-function-invalidates-captured-box",
+            None,
+            r#"import { defineConfig, mutation } from "spacepress";
+type Box = { v: number | null };
+const boxes: Map<string, Box> = new Map([["k", { v: 1 }]]);
+function getBox(): Box {
+  return boxes.get("k")!;
+}
+function makeReader(): () => number {
+  const b = getBox();
+  b.v = null;
+  return (): number => {
+    if (b.v !== null) {
+      [0].forEach(makeReader);
+      return b.v;
+    }
+    return 0;
+  };
+}
+export const m = mutation({ access: "admin" }, async (): Promise<number> => {
+  const read = makeReader();
+  boxes.get("k")!.v = 1;
+  return read();
+});
+export default defineConfig({ name: "inv4d" });
+"#,
+        ),
+        (
+            "callback-reentering-enclosing-function-depth-clamped-wrapper",
+            None,
+            r#"import { defineConfig, mutation } from "spacepress";
+type Box = { v: number | null };
+const boxes: Map<string, Box> = new Map([["k", { v: 1 }]]);
+function getBox(): Box {
+  return boxes.get("k")!;
+}
+function makeReader(): () => number {
+  const leaf = getBox();
+  const t0 = { item: leaf };
+  const t1 = { item: t0 };
+  const b = { item: t1 };
+  leaf.v = null;
+  return (): number => {
+    if (b.item.item.item.v !== null) {
+      [0].forEach(makeReader);
+      return b.item.item.item.v;
+    }
+    return 0;
+  };
+}
+export const m = mutation({ access: "admin" }, async (): Promise<number> => {
+  const read = makeReader();
+  boxes.get("k")!.v = 1;
+  return read();
+});
+export default defineConfig({ name: "inv4e" });
+"#,
+        ),
+        (
+            "array-filter-callback-mutating-module-map-invalidates-narrowing",
+            None,
+            r#"import { defineConfig, mutation } from "spacepress";
+type Box = { v: number | null };
+const boxes: Map<string, Box> = new Map([["k", { v: 1 }]]);
+function clear() {
+  const box = boxes.get("k")!;
+  box.v = null;
+  return box;
+}
+export const m = mutation({ access: "admin" }, async (): Promise<number> => {
+  const b = boxes.get("k")!;
+  if (b.v !== null) {
+    [0].filter(clear);
+    return b.v;
+  }
+  return 0;
+});
+export default defineConfig({ name: "inv4f" });
+"#,
+        ),
+        (
             "getter-side-effect-invalidates-narrowed-field",
             None,
             r#"import { defineConfig, mutation } from "spacepress";
@@ -6610,7 +6991,11 @@ export default defineConfig({ name: "inv26" });
             .enumerate()
             .find_map(|(idx, line)| {
                 let trimmed = line.trim_start();
-                matches!(trimmed, "return b.v;" | "return b.v.n;" | "return b;").then_some((idx + 1) as u64)
+                matches!(
+                    trimmed,
+                    "return b.v;" | "return b.v.n;" | "return b.item.item.item.v;" | "return b;"
+                )
+                .then_some((idx + 1) as u64)
             })
             .unwrap_or_else(|| panic!("{label}: missing `return b.v` or `return b;` line"));
         let diagnostics = report["diagnostics"].as_array().unwrap();

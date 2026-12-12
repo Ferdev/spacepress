@@ -3313,6 +3313,12 @@ fn an_edit_in_wp_admin_reaches_a_pull_request_and_a_merged_file_reaches_the_site
         ("SP_GITHUB_API_URL", api.as_str()),
         ("SP_GITHUB_DISPATCH_WINDOW", "0"),
     ]);
+    // Let only the fake GitHub server receive the background job's dispatch.
+    std::fs::copy(
+        root().join("tests/wp/mu-plugins/webhook-receiver.php"),
+        site.dir.join("content/mu-plugins/webhook-receiver.php"),
+    )
+    .unwrap();
     let origin = project.with_extension("origin.git");
     let _ = std::fs::remove_dir_all(&origin);
     assert!(
@@ -3383,6 +3389,7 @@ fn an_edit_in_wp_admin_reaches_a_pull_request_and_a_merged_file_reaches_the_site
                 ("SP_GITHUB_REPOSITORY", "acme/docs"),
                 ("SP_GITHUB_DISPATCH_TOKEN", "dispatch-token"),
                 ("SP_GITHUB_API_URL", api.as_str()),
+                ("SP_TEST_RECEIVER_URL", api.as_str()),
             ])
             .output()
             .unwrap();
@@ -4139,6 +4146,139 @@ fn a_markdown_export_lists_only_public_pages_with_digests() {
         assert_eq!(page["sha256"], sha256_hex(markdown.as_bytes()));
     }
     let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
+fn seeded_slug_references_and_iri_urls_land_on_wordpress() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path();
+    let config = r#"import { collection, defineConfig, f, taxonomy } from "spacepress";
+
+export const authors = collection({
+  name: f.text(),
+  slug: f.slug({ source: "name" }),
+  bio: f.richText().optional(),
+}, { title: "name", content: "bio", sync: "content/authors/*.md", access: { read: "anyone" } });
+
+export const tags = taxonomy({}, { sync: "content/tags/*.json", access: { read: "anyone" } });
+
+export const articles = collection({
+  title: f.text(),
+  slug: f.slug({ source: "title" }),
+  author: f.ref(authors),
+  reviewer: f.ref(authors).optional(),
+  tags: f.terms(tags),
+  website: f.url().optional(),
+  body: f.richText().optional(),
+}, { title: "title", content: "body", sync: "content/articles/*.md", access: { read: "anyone" } });
+
+export default defineConfig({ name: "slugrefs", seed: true });
+"#;
+    std::fs::write(project.join("spacepress.config.ts"), config).unwrap();
+    std::fs::create_dir_all(project.join("content/authors")).unwrap();
+    std::fs::create_dir_all(project.join("content/tags")).unwrap();
+    std::fs::create_dir_all(project.join("content/articles")).unwrap();
+
+    std::fs::write(
+        project.join("content/authors/ada.md"),
+        "---\nname: Ada Lovelace\nslug: ada\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("content/authors/grace.md"),
+        "---\nname: Grace Hopper\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("content/tags/rust.json"),
+        r#"{"name": "Rust", "slug": "rust"}"#,
+    )
+    .unwrap();
+
+    let article = project.join("content/articles/hello.md");
+
+    // Raw space in URL is refused by `spacepress check` with percent-encoding help.
+    std::fs::write(
+        &article,
+        "---\ntitle: Hello\nslug: hello\nauthor: ada\nwebsite: https://example.com/has space\n---\n",
+    )
+    .unwrap();
+    let bad_url = first().arg("check").arg(project).output().unwrap();
+    assert!(!bad_url.status.success());
+    let err = String::from_utf8_lossy(&bad_url.stderr);
+    assert!(err.contains("website must be an absolute http(s) URL"), "{err}");
+    assert!(err.contains("percent-encode spaces as %20"), "{err}");
+
+    // Typo slug in ref is refused with a suggestion.
+    std::fs::write(&article, "---\ntitle: Hello\nslug: hello\nauthor: adaa\n---\n").unwrap();
+    let bad_ref = first().arg("check").arg(project).output().unwrap();
+    assert!(!bad_ref.status.success());
+    let err = String::from_utf8_lossy(&bad_ref.stderr);
+    assert!(err.contains("no authors record has slug `adaa`"), "{err}");
+    assert!(err.contains("did you mean `ada`?"), "{err}");
+
+    // Valid slug refs (explicit + derived + taxonomy terms) and IRI URL with en-dash.
+    std::fs::write(
+        &article,
+        "---\ntitle: Hello\nslug: hello\nauthor: ada\nreviewer: grace-hopper\ntags:\n  - rust\nwebsite: https://example.com/2025–2026/café\n---\n",
+    )
+    .unwrap();
+
+    let built = first().arg("build").arg(project).output().unwrap();
+    assert!(
+        built.status.success(),
+        "build: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+
+    // Boot WordPress on SQLite and verify the compiled seed lands cleanly on the site.
+    let mut child = Command::new("php")
+        .args(["-d", "memory_limit=512M"])
+        .arg(root().join("tests/php/wp.php"))
+        .arg("serve")
+        .arg(project.join("sp/dist/wp-content"))
+        .args(["ed=editor"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("php");
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .expect("served site");
+    let served: serde_json::Value = serde_json::from_str(&line).unwrap_or_else(|_| panic!("serve: {line}"));
+    let port: u16 = served["url"]
+        .as_str()
+        .unwrap()
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let site = Site {
+        child,
+        port,
+        dir: PathBuf::from(served["dir"].as_str().unwrap()),
+        token: served["users"]["ed"]["appPassword"].as_str().unwrap().to_string(),
+        author: String::new(),
+        admin: String::new(),
+    };
+
+    let authors = site.rows("authors");
+    let ada_id = authors.iter().find(|r| r["slug"] == "ada").expect("ada")["id"].clone();
+    let grace_id = authors.iter().find(|r| r["slug"] == "grace-hopper").expect("grace")["id"].clone();
+    let tags = site.rows("tags");
+    let rust_id = tags.iter().find(|r| r["slug"] == "rust").expect("rust")["id"].clone();
+
+    let articles = site.rows("articles");
+    assert_eq!(articles.len(), 1, "{articles:?}");
+    assert_eq!(articles[0]["author"], ada_id, "{articles:?}");
+    assert_eq!(articles[0]["reviewer"], grace_id, "{articles:?}");
+    assert_eq!(articles[0]["tags"], serde_json::json!([rust_id]), "{articles:?}");
+    assert_eq!(
+        articles[0]["website"], "https://example.com/2025–2026/café",
+        "{articles:?}"
+    );
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
