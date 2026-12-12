@@ -35,10 +35,7 @@ impl Compiler<'_, '_> {
         }
         type_step(&mut self.annotation_steps, annotation_span(a))?;
         if self.annotation_depth >= 96 {
-            return err(
-                annotation_span(a),
-                "type expansion exceeds SpacePress's 96-level limit",
-            );
+            return err(annotation_span(a), "type expansion exceeds SpacePress's 96-level limit");
         }
         self.annotation_depth += 1;
         let result = self
