@@ -247,8 +247,17 @@ export function EditDocumentView(props: EditDocumentProps) {
   return <EditDocumentContent {...props} state={state} />;
 }
 
+type EditDocumentContentProps = EditDocumentProps & {
+  state: LoadState<{ row: Row; editable: boolean }>;
+};
+
 /** Hosts with a query cache can supply the record used to choose the editor. */
-export function EditDocumentContent({
+export function EditDocumentContent(props: EditDocumentContentProps) {
+  // Keep the form and its saved View link together when a host switches records mid-save.
+  return <RecordEditor key={JSON.stringify([props.collection.name, props.id])} {...props} />;
+}
+
+function RecordEditor({
   collection: c,
   id,
   onBack,
@@ -259,7 +268,7 @@ export function EditDocumentContent({
   onChangeState,
   headerActions,
   state,
-}: EditDocumentProps & { state: LoadState<{ row: Row; editable: boolean }> }) {
+}: EditDocumentContentProps) {
   const client = useAdminClient();
   const [saved, setSaved] = useState<{ initial: Row; row: Row }>();
   const initial = state.kind === "ready" ? state.value.row : undefined;
@@ -308,7 +317,6 @@ export function EditDocumentContent({
         group={publishingGroup(c)}
         collection={c}
         kindType={c.kindType}
-        key={`${c.name}/${id}`}
         fields={c.columns}
         initial={row}
         editing

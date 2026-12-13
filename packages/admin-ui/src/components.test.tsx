@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 
 import { SpacepressAdminClient, type AdminRequest, type AdminResponse } from "./client.js";
-import { CollectionList, CollectionListView, type CollectionListQuery } from "./components/CollectionList.js";
+import { CollectionList, collectionListOptions, CollectionListView, type CollectionListQuery } from "./components/CollectionList.js";
 import {
   CollectionOverview,
   EditDocumentView,
@@ -441,6 +441,46 @@ describe("@spacepress/admin-ui components", () => {
     ]));
   });
 
+  test("a late save from the previous note cannot revert the current View link", async () => {
+    let finishFirst: () => void;
+    const firstSave = new Promise<void>((resolve) => { finishFirst = resolve; });
+    const client = new SpacepressAdminClient({
+      role: "editor",
+      publicUrl: "https://example.test/",
+      transport: {
+        request: async ({ method, path }) => {
+          const id = path.includes("/notes/1?") ? 1 : 2;
+          const saving = method === "PATCH";
+          if (id === 1 && saving) await firstSave;
+          const title = `note-${id}${saving ? "-updated" : ""}`;
+          const data = { id, title, status: "published" };
+          return { status: 200, headers: {}, body: { data, viewPath: `/${title}/` } };
+        },
+      },
+    });
+    const saved: Row[] = [];
+    const note = (id: string) => (
+      <AdminClientProvider client={client}>
+        <EditDocumentView collection={NOTES} id={id} onRecordSaved={(row) => saved.push(row)} />
+      </AdminClientProvider>
+    );
+    const user = userEvent.setup();
+    const edit = async () => {
+      await user.type(await screen.findByRole("textbox", { name: "Title" }), "-updated");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+    };
+    const { rerender } = render(note("1"));
+    await edit();
+    rerender(note("2"));
+    await edit();
+    const currentLink = () => expect(screen.getByRole("link", { name: /^View/ }))
+      .toHaveAttribute("href", "https://example.test/note-2-updated/");
+    await waitFor(currentLink);
+    await act(async () => { finishFirst(); });
+    expect(saved.map((row) => row.id)).toEqual([2, 1]);
+    currentLink();
+  });
+
   test("new records allow server-generated slugs while unrelated text keeps its own rules", async () => {
     const sent: unknown[] = [];
     const client = makeClient((req) => {
@@ -643,6 +683,51 @@ describe("@spacepress/admin-ui components", () => {
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(deleted).toEqual(["2"]));
     await waitFor(() => expect(screen.queryByRole("link", { name: "Beta" })).not.toBeInTheDocument());
+  });
+
+  test("CollectionList ignores saved columns and filters unavailable to the current role", async () => {
+    const collection = {
+      ...SAMPLE_COLLECTION,
+      columns: columns({
+        id: { type: "integer", autoIncrement: true, label: "Number" },
+        title: { type: "text", access: { read: "admin" } },
+        slug: { type: "text", access: { read: false } },
+        status: { type: "text", enum: ["draft", "published"], access: { read: "admin" } },
+        summary: { type: "text", access: { read: "rule" } },
+      }),
+    };
+    const client = makeClient(({ path }) => {
+      const params = new URL(path, "https://example.test").searchParams;
+      if (params.has("where") || params.get("orderBy") !== "-id") {
+        return { status: 403, headers: {}, body: { message: "Field is unavailable" } };
+      }
+      return { status: 200, headers: {}, body: { data: [{ id: 8, summary: "Visible here" }] } };
+    }, { role: "editor" });
+    expect(collectionListOptions(client, collection, { orderBy: "constructor" }).orderBy).toBe("id");
+    const user = userEvent.setup();
+    render(
+      <AdminClientProvider client={client}>
+        <CollectionList
+          collection={collection}
+          query={{ search: "orchid", status: "draft", orderBy: "slug" }}
+          visibleColumns={["slug", "summary", "status"]}
+          onVisibleColumnsChange={() => {}}
+          onQueryChange={() => {}}
+          onCreate={() => {}}
+          onEdit={() => {}}
+        />
+      </AdminClientProvider>,
+    );
+    expect(await screen.findByText("Visible here")).toBeVisible();
+    expect(screen.getByRole("button", { name: "8" })).toBeVisible();
+    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Draft" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: /Slug|Status|Title/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Summary" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "View options" }));
+    const picker = within(screen.getByRole("dialog", { name: "View options" }));
+    expect(picker.queryByRole("button", { name: /Slug|Status|Title/ })).not.toBeInTheDocument();
+    expect(picker.getByRole("button", { name: "Summary" })).toHaveAttribute("aria-pressed", "true");
   });
 
   test("CollectionList hides New button when listing fails with 403", async () => {

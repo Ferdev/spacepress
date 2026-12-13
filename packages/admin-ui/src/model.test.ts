@@ -1,6 +1,7 @@
 import {
   EditingObjects,
   allowed,
+  collectionListColumns,
   columns,
   decodeHtmlEntities,
   defaultListColumns,
@@ -124,6 +125,9 @@ describe("@spacepress/admin-ui model", () => {
     notes.ui = { defaultColumns: ["slug", "publishedAt", "_modified"] };
     expect(defaultListColumns(notes, "title", true)).toEqual(["slug", "publishedAt", "_modified"]);
     expect(defaultListColumns(notes, "title")).toEqual(["slug", "publishedAt"]);
+    notes.columns.slug.read = "admin";
+    expect(collectionListColumns(notes, "editor", true).defaults).toEqual(["publishedAt", "_modified"]);
+    expect(collectionListColumns(notes, "admin", true).defaults).toEqual(["slug", "publishedAt", "_modified"]);
   });
 
   test("label, singularLabel, defaultListColumns, stripHtml, and decodeHtmlEntities", () => {

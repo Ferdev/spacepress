@@ -336,6 +336,26 @@ export function singularLabel(c: Collection): string {
   return words.join(" ");
 }
 
+/** A row-dependent field can be shown when returned, but can't filter or sort the list. */
+export function canQueryColumn(column: Column | undefined, role: string): boolean {
+  if (!column || !allowed(column.read, role)) return false;
+  return column.read !== "rule" && column.read !== "owner" && column.read !== "self";
+}
+
+export function collectionListColumns(c: Collection, role: string, isNative: boolean) {
+  const columns = Object.fromEntries(
+    Object.entries(c.columns).filter(([, column]) => allowed(column.read, role)),
+  );
+  const titleField = c.title && Object.hasOwn(columns, c.title) ? c.title : c.primaryKey;
+  const available = Object.keys(columns).filter((id) => id !== titleField);
+  if (isNative) available.push("_modified");
+  return {
+    titleField,
+    available,
+    defaults: defaultListColumns({ ...c, columns }, titleField, isNative),
+  };
+}
+
 const HEAVY_COLUMN_TYPES = new Set([
   "richText",
   "blocks",
@@ -354,7 +374,7 @@ const HEAVY_COLUMN_TYPES = new Set([
 export function defaultListColumns(c: Collection, titleField: string, isNative = false): string[] {
   if (c.ui?.defaultColumns?.length) {
     return c.ui.defaultColumns.filter(
-      (id) => id !== titleField && (id in c.columns || (isNative && id === "_modified")),
+      (id) => id !== titleField && (Object.hasOwn(c.columns, id) || (isNative && id === "_modified")),
     );
   }
   const candidates = Object.entries(c.columns).filter(([id, col]) => {

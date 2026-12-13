@@ -19,7 +19,8 @@ import { buttonProps } from "./buttonProps.js";
 import { formatErrorMessage, type ListResult, type SpacepressAdminClient } from "../client.js";
 import {
   allowed,
-  defaultListColumns,
+  canQueryColumn,
+  collectionListColumns,
   label as humanLabel,
   safeHref,
   singularLabel,
@@ -134,11 +135,12 @@ const COMMERCE_ORDER_SORTABLE = new Set([
   "currency",
 ]);
 
-function isSortableColumn(c: Collection, colId: string, isNative: boolean): boolean {
-  if (colId === "_modified" || colId === c.primaryKey) return true;
-  if (isNative) return colId === c.title;
+function isSortableColumn(c: Collection, colId: string, isNative: boolean, role: string): boolean {
+  if ((isNative && colId === "_modified") || colId === c.primaryKey) return true;
+  if (!Object.hasOwn(c.columns, colId)) return false;
   const col = c.columns[colId];
-  if (!col) return false;
+  if (!canQueryColumn(col, role)) return false;
+  if (isNative) return colId === c.title;
   if (col.multiple || NON_SORTABLE_COLUMN_TYPES.has(col.type)) return false;
   if (c.kindType === "post" && c.content === colId) return false;
   if (c.commerce === "order") {
@@ -219,15 +221,18 @@ export function collectionListOptions(
 ) {
   const page = Math.max(1, query.page ?? 1);
   const perPage = Math.min(100, Math.max(1, query.perPage ?? 20));
-  const search = query.search ?? "";
+  const canSearch = Boolean(c.title && canQueryColumn(c.columns[c.title], client.role));
+  const search = canSearch ? query.search ?? "" : "";
   const statuses = ["all", ...(c.columns.status?.options ?? [])];
   const statusFilter = query.status && statuses.includes(query.status) ? query.status : "all";
-  const orderBy = query.orderBy ?? c.primaryKey;
-  const direction = query.direction ?? "desc";
-
   const isNative = Boolean(client.nativeConfig(c.name));
+  const orderBy = query.orderBy && isSortableColumn(c, query.orderBy, isNative, client.role)
+    ? query.orderBy
+    : c.primaryKey;
+  const direction = query.direction ?? "desc";
   const canFilterStatus = Boolean(
     c.columns.status?.options?.length &&
+    canQueryColumn(c.columns.status, client.role) &&
     c.columns.status.options.length > 1 &&
     (!isNative ||
       (allowed(c.access.update, client.role) &&
@@ -456,17 +461,8 @@ export function CollectionListView({
   const canCreate = allowed(c.access.create, client.role);
   const canDelete = allowed(c.access.delete, client.role);
 
-  const titleField = c.title && c.title in c.columns ? c.title : c.primaryKey;
-  const defaultSecondaryColumns = useMemo(
-    () => defaultListColumns(c, titleField, isNative),
-    [c, titleField, isNative],
-  );
-
-  const availableSecondaryColumns = useMemo(() => {
-    const cols = Object.keys(c.columns).filter((id) => id !== titleField);
-    if (isNative) cols.push("_modified");
-    return cols;
-  }, [c, titleField, isNative]);
+  const { titleField, available: availableSecondaryColumns, defaults: defaultSecondaryColumns } =
+    useMemo(() => collectionListColumns(c, client.role, isNative), [c, client.role, isNative]);
 
   const secondaryColumns = useMemo(() => {
     if (visibleColumns) {
@@ -565,7 +561,7 @@ export function CollectionListView({
   const toolbar = (
     <>
       <div className="sp-ui-toolbar">
-        {c.title ? (
+        {c.title && canQueryColumn(c.columns[c.title], client.role) ? (
           <ListSearch
             key={searchKey}
             label={c.label}
@@ -744,7 +740,7 @@ export function CollectionListView({
                     </th>
                   ) : null}
                   {(() => {
-                    const titleSortable = isSortableColumn(c, titleField, isNative);
+                    const titleSortable = isSortableColumn(c, titleField, isNative, client.role);
                     const titleHeading = c.columns[titleField]?.label ?? humanLabel(titleField);
                     return (
                       <th
@@ -776,7 +772,7 @@ export function CollectionListView({
                   })()}
                   {secondaryColumns.map((colId) => {
                     const col = c.columns[colId];
-                    const sortable = isSortableColumn(c, colId, isNative);
+                    const sortable = isSortableColumn(c, colId, isNative, client.role);
                     const heading =
                       colId === "_modified" ? "Updated" : (col?.label ?? humanLabel(colId));
                     return (
@@ -1014,7 +1010,7 @@ export function CollectionListView({
           }
           description={
             deleteItems.length === 1
-              ? `Delete "${formatCellText(deleteItems[0]?.[c.title ?? c.primaryKey])}"?`
+              ? `Delete "${formatCellText(deleteItems[0]?.[titleField])}"?`
               : `Delete ${deleteItems.length} selected items?`
           }
           confirmButtonText="Delete"
