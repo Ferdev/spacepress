@@ -1271,6 +1271,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
     pub fn compile_roots(&mut self, roots: &[Root]) -> std::result::Result<Vec<(Slot, String)>, Vec<Diag>> {
         // Solve all roots together before emitting shared helper signatures.
         self.effects = effects::Effects::analyze(roots, self.schema, self.ev_program());
+        self.route_columns = projection::analyze_roots(roots, self.ev_program());
         let mut out = Vec::new();
         let mut errors = Vec::new();
         for i in 0..self.plugin_names.len() {
@@ -2010,10 +2011,12 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 self.route_effects.literal_markup.insert(name.to_string());
             }
         }
-        if matches!(slot, Some(Slot::AppPage { .. }))
-            && let Some((call, fields)) = projection::list_fields(&f)
-        {
-            self.route_columns.insert(call, fields);
+        if slot.is_none() {
+            for query in projection::analyze_function(closure, self.ev_program()) {
+                if let Some(fields) = query.fields {
+                    self.route_columns.entry(query.span).or_insert(fields);
+                }
+            }
         }
         let result = self.compile_function_body(&f, name, &param_tys, slot);
         self.form_scope = saved_form;
@@ -12990,25 +12993,78 @@ impl<'a, 'p> Compiler<'a, 'p> {
 
     // ---- database ---------------------------------------------------------------
 
-    fn projected_list(&self, table: &str, span: Span, options: Option<&Expr>, mut php: String) -> String {
-        let Some(fields) = self.route_columns.get(&span) else {
+    fn projected_query(
+        &self,
+        table: &str,
+        span: Span,
+        options: Option<&Expr>,
+        mut php: String,
+        include_pk: bool,
+        system: bool,
+    ) -> String {
+        let Some(proj_fields) = self.route_columns.get(&span) else {
             return php;
         };
-        if options.is_some_and(|opts| object_prop(opts, "columns").is_some() || object_prop(opts, "with").is_some()) {
+        if options.is_some_and(|opts| object_prop(opts, "columns").is_some()) {
             return php;
         }
+        // When `with` is specified, only project if `with` is a static object literal whose values
+        // are statically enabled (`true` or a nested options object). `Db::selected` and `Db::project`
+        // keep every enabled `with` key automatically, so exclude them from `columns`.
+        let mut with_keys = std::collections::BTreeSet::new();
+        if let Some(with_expr) = options.and_then(|opts| object_prop(opts, "with")) {
+            let ExprKind::Object(props) = &with_expr.kind else {
+                return php;
+            };
+            for prop in props {
+                let Prop::KV(PropKey::Static(key), value) = prop else {
+                    return php;
+                };
+                if !matches!(value.kind, ExprKind::Bool(true) | ExprKind::Object(_)) {
+                    return php;
+                }
+                with_keys.insert(key.clone());
+            }
+        }
         let spec = &self.schema.collections[table];
-        if !fields.iter().all(|field| {
-            spec.columns.get(field).is_some_and(|col| match col.access.get("read") {
-                None | Some(crate::schema::Access::Allow(true)) => true,
-                Some(crate::schema::Access::Role(role)) => role == "anyone",
-                _ => false,
+        // `Files::take_with` writes `$opts['columns'][$col] = true` before `FieldAccess::checkQuery`
+        // whenever `$opts['columns']` is set, so any `with` column with an explicit `access.read`
+        // rule could trigger 403 under `FieldAccess::checkQuery` / `AgentScope`. Bail out cleanly.
+        if !system
+            && with_keys.iter().any(|key| {
+                spec.columns
+                    .get(key)
+                    .is_some_and(|col| col.access.get("read").is_some())
             })
+        {
+            return php;
+        }
+        let mut cols: std::collections::BTreeSet<String> = proj_fields
+            .iter()
+            .filter(|field| !with_keys.contains(*field))
+            .cloned()
+            .collect();
+        if (include_pk || cols.is_empty())
+            && let Some(pk) = spec.primary_key()
+        {
+            cols.insert(pk.name.clone());
+        }
+        if cols.is_empty() {
+            return php;
+        }
+        // Any column with an explicit `access.read` rule is withheld from scoped `AgentScope`
+        // credentials (`AgentScope::restricted`) — including on `AppPage` renders via `/_live` —
+        // which makes `FieldAccess::checkQuery` throw 403 when listed in `columns`. Only project
+        // viewer-scoped reads when every projected column has `access.read == None`.
+        if !cols.iter().all(|field| {
+            spec.columns
+                .get(field)
+                .is_some_and(|col| system || col.access.get("read").is_none())
         }) {
             return php;
         }
         debug_assert!(php.starts_with('['));
-        let fields = fields
+        let fields = cols
             .iter()
             .map(|field| format!("{} => true", php_str(field)))
             .collect::<Vec<_>>()
@@ -13147,8 +13203,8 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     None => ("[]".to_string(), row),
                     Some(o) => self.kind_opts(table, o, true, m == "paginate")?,
                 };
+                let opts = self.projected_query(table, span, plain.first().copied(), opts, false, system);
                 if m == "list" {
-                    let opts = self.projected_list(table, span, plain.first().copied(), opts);
                     (
                         format!("\\SpacePress\\Seam::kindList({}, {opts}, {trusted})", php_str(table)),
                         Ty::Array(Box::new(row_ty)),
@@ -13216,6 +13272,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     None => ("[]".to_string(), row),
                     Some(o) => self.kind_opts(table, o, false, false)?,
                 };
+                let opts = self.projected_query(table, span, plain.get(1).copied(), opts, true, system);
                 (
                     format!(
                         "\\SpacePress\\Seam::kindGet({}, {selector}, {opts}, {trusted})",
