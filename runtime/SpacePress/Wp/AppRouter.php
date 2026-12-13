@@ -1711,9 +1711,10 @@ final class AppRouter {
 	 * @return array<string, mixed>
 	 */
 	public static function head( array $metadata ): array {
-		$template = null;
-		$title    = null;
-		$out      = array();
+		$link_canonical = null;
+		$template       = null;
+		$title          = null;
+		$out            = array();
 		// `defineConfig({ meta })` first, so the root layout and the page override it field by field.
 		foreach ( array( SiteMeta::defaults(), ...$metadata ) as $meta ) {
 			foreach ( $meta as $key => $value ) {
@@ -1748,6 +1749,19 @@ final class AppRouter {
 					$seen         = array();
 					$out['links'] = array();
 					foreach ( $links as $link ) {
+						// A generic canonical is a fallback for metadata.canonical. Keep other
+						// relations on the same link, then deduplicate what remains.
+						if ( is_string( $link['rel'] ?? null ) && false !== stripos( $link['rel'], 'canonical' ) && is_string( $link['href'] ?? null ) && '' !== $link['href'] ) {
+							$relations = preg_split( '/[\x09\x0a\x0c\x0d ]+/', $link['rel'], -1, PREG_SPLIT_NO_EMPTY );
+							$other     = array_filter( $relations, static fn ( string $rel ): bool => 'canonical' !== strtolower( $rel ) );
+							if ( $relations !== $other ) {
+								$link_canonical = $link['href'];
+								if ( array() === $other ) {
+									continue;
+								}
+								$link['rel'] = implode( ' ', $other );
+							}
+						}
 						$key = $link;
 						if ( is_array( $key ) ) {
 							if ( ( $key['rel'] ?? null ) === 'stylesheet' && ( $key['type'] ?? null ) === 'text/css' ) {
@@ -1776,6 +1790,9 @@ final class AppRouter {
 		}
 		if ( null !== $title && null !== $template && ! ( $out['titleIsDefault'] ?? false ) ) {
 			$title = str_replace( '%s', $title, (string) $template );
+		}
+		if ( null !== $link_canonical && ! isset( $out['canonical'] ) ) {
+			$out['canonical'] = $link_canonical;
 		}
 		unset( $out['titleIsDefault'] );
 		$out['title'] = $title ?? get_bloginfo( 'name' );
