@@ -15,10 +15,13 @@ interface FileStorage {
 	/** Null when uploads are safe; otherwise why not (answered as 503 files_unavailable). */
 	public function unavailable(): ?string;
 
-	/** Persist $tmpPath under private identity $rel (removed again if the transaction rolls back). */
-	public function store( string $tmpPath, string $rel ): void; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
+	/**
+	 * Persist the validated upload under its own private path and undo only that path on rollback.
+	 * @param array{path: string, mime: string, size: int, sha256: string} $row
+	 */
+	public function store( string $source, array $row ): void;
 
-	/** @param array{bucket: string, filename: string, mime: string, size: int, path: string, ownerId: ?int, createdAt: string} $row */
+	/** @param array{bucket: string, filename: string, mime: string, size: int, sha256: string, path: string, ownerId: ?int, createdAt: string} $row */
 	public function insert( array $row ): int;
 
 	/**

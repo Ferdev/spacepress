@@ -113,7 +113,7 @@ final class Files {
 
 	// ================================================================ rows
 
-	public static function upload( string $name, string $tmpPath, string $filename, ?Viewer $viewer ): array { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
+	public static function upload( string $name, string $tmpPath, string $filename, ?Viewer $viewer, ?string $expected_sha256 = null ): array { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
 		$bucket = self::bucket( $name );
 		self::require( $bucket, $name, 'create', $viewer, null );
 		$storage = self::storage();
@@ -135,19 +135,21 @@ final class Files {
 		if ( false === $digest ) {
 			throw new HttpError( 422, 'file_unreadable', 'Cannot read the uploaded file', '/file' );
 		}
-		$rel = $name . '/' . wp_generate_uuid4();
-		$storage->store( $tmpPath, $rel ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
+		if ( null !== $expected_sha256 && ! hash_equals( $expected_sha256, $digest ) ) {
+			throw new HttpError( 422, 'file_digest_mismatch', 'The uploaded file does not match the expected SHA-256', '/file' );
+		}
 		$row = array(
 			'bucket'    => $name,
 			'filename'  => self::filename( $filename ),
 			'mime'      => $mime,
 			'size'      => $size,
-			'path'      => $rel,
+			'path'      => $name . '/' . wp_generate_uuid4(),
 			'sha256'    => $digest,
 			'ownerId'   => isset( db()->actor()['id'] ) ? (int) db()->actor()['id'] : null,
 			'createdAt' => Js::iso( Js::now() ),
 		);
-		$id  = $storage->insert( $row );
+		$storage->store( $tmpPath, $row ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing parameter.
+		$id = $storage->insert( $row );
 
 		return self::present( array( 'id' => $id ) + $row );
 	}

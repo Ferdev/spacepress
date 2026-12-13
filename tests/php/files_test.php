@@ -10,6 +10,8 @@ declare(strict_types=1);
  */
 
 use SpacePress\App;
+use SpacePress\Media\Files;
+use SpacePress\Media\LocalBlobs;
 use SpacePress\Wp\WpFiles;
 
 require __DIR__ . '/wp.php';
@@ -288,6 +290,27 @@ check( 'the owner gets the row with a fresh signed url', 200 === $s && "Slide on
 isProblem( 'wrong bucket in the path', call( 'GET', "/files/shared/{$deck['id']}", 'alice' ), 404, 'not_found' );
 isProblem( 'owner rule on delete', call( 'DELETE', "/files/decks/{$deck['id']}", 'ed' ), 403, 'forbidden' );
 
+// Only committed, verified bytes are shared. Access and retention belong to each file id.
+[, $other] = $upload( 'decks', "Slide one\n", 'copy.txt', 'bob' );
+$other_file = array_values( array_diff( glob( "$private/*" ), array( $deckFile ) ) )[0];
+check( 'identical uploads have independent ids, names and owners', $other['id'] !== $deck['id'] && 'copy.txt' === $other['filename'] && $wp->userId( 'bob' ) === $other['ownerId'] );
+eq( 'the two private paths share a read-only inode', array( fileinode( $other_file ), fileperms( $other_file ) & 0222 ), array( fileinode( $deckFile ), 0 ) );
+isProblem( 'sharing bytes does not grant access to the second row', call( 'GET', "/files/decks/{$other['id']}", 'alice' ), 403, 'forbidden' );
+call( 'DELETE', "/files/decks/{$other['id']}", 'bob' );
+eq( 'retiring one copy revokes only its signed URL', array( $download( $other['url'] )[0], $download( $deck['url'] )[2] ), array( 404, "Slide one\n" ) );
+
+$tmp = tempnam( sys_get_temp_dir(), 'sp' );
+file_put_contents( $tmp, "Slide two\n" );
+problem( 'a digest bound to different bytes fails before storage', static fn () => Files::upload( 'decks', $tmp, 'two.txt', null, $deck['sha256'] ), 422, 'file_digest_mismatch', '/file' );
+eq( 'no private path was published', count( glob( "$private/*" ) ), 2 );
+try {
+	LocalBlobs::store( $tmp, $deckFile, 10, hash_file( 'sha256', $tmp ) );
+	check( 'a path collision must fail', false );
+} catch ( \RuntimeException ) {
+	eq( 'a path collision preserves both files', array( file_get_contents( $deckFile ), file_get_contents( $tmp ) ), array( "Slide one\n", "Slide two\n" ) );
+}
+unlink( $tmp );
+
 // ================================================================ public downloads
 
 $shared = $upload( 'shared', 'everyone', 'pub.txt', 'bob' )[1];
@@ -382,12 +405,20 @@ eq( 'the uploaded size must match the requested bytes', $serve( array( 'size' =>
 eq( 'a route may not add cookies to a download', $serve( $asset, extra: array( 'headers' => array( 'Set-Cookie' => 'x=y' ) ) )[0], 500 );
 eq( 'a download cannot mix a remote URL with a file id', $serve( array( 'url' => 'https://example.test/' ) + $asset )[0], 500 );
 $shared_file = glob( WpFiles::root() . '/talks/shared/*' )[0];
+$before_cross_bucket = glob( "$private/*" );
+$upload( 'decks', 'everyone', 'private.txt', 'bob' );
+$private_twin = array_values( array_diff( glob( "$private/*" ), $before_cross_bucket ) )[0];
+check( 'separate buckets never share an inode', fileinode( $shared_file ) !== fileinode( $private_twin ) );
+chmod( $shared_file, 0600 ); // Simulate out-of-band corruption of a sealed file.
 file_put_contents( $shared_file, 'tampered' );
+[, $replacement] = $upload( 'shared', 'everyone', 'again.txt', 'bob' );
+eq( 'a corrupt digest index does not poison a fresh upload or overwrite history', array( $download( $replacement['url'] )[2], file_get_contents( $shared_file ) ), array( 'everyone', 'tampered' ) );
 [$status, $headers, $failure] = $serve( $asset );
 eq( 'even same-size storage corruption fails before cacheable headers', array( $status, $headers['Cache-Control'], json_decode( $failure, true )['code'] ), array( 502, 'private, no-store', 'download_unavailable' ) );
 $failed_get = wp_remote_get( $url );
 eq( 'corrupt files cannot be cached at the edge', array( wp_remote_retrieve_response_code( $failed_get ), wp_remote_retrieve_header( $failed_get, 'a8c-edge-cache' ) ), array( 502, 'no-cache' ) );
 file_put_contents( $shared_file, 'everyone' );
+chmod( $shared_file, 0400 );
 
 // ================================================================ file(bucket) columns
 
@@ -469,18 +500,22 @@ eq( '… and the rejected create left no row', in_array( 'hooked', array_column(
 
 // Rollback: an upload inside a failing transaction leaves no row and no bytes; a failed delete keeps both.
 $before = glob( "$private/*" );
-$tmp    = tempnam( sys_get_temp_dir(), 'zf' );
-file_put_contents( $tmp, 'rolled back' );
-try {
-	\SpacePress\db()->transaction(
-		static function () use ( $tmp ): void {
-			\SpacePress\Media\Files::upload( 'decks', $tmp, 'r.txt', null );
-			throw new \RuntimeException( 'roll back' );
-		}
-	);
-} catch ( \RuntimeException ) {
+$indexed = glob( "$private/.blobs/*/*" );
+foreach ( array( 'rolled back', "Slide one\n" ) as $bytes ) {
+	$tmp = tempnam( sys_get_temp_dir(), 'zf' );
+	file_put_contents( $tmp, $bytes );
+	try {
+		\SpacePress\db()->transaction(
+			static function () use ( $tmp, $bytes ): void {
+				Files::upload( 'decks', $tmp, 'r.txt', null, hash( 'sha256', $bytes ) );
+				throw new \RuntimeException( 'roll back' );
+			}
+		);
+	} catch ( \RuntimeException $error ) {
+		eq( 'upload succeeded before rollback', $error->getMessage(), 'roll back' );
+	}
+	eq( 'rollback removes only its private path and never publishes an index entry', array( glob( "$private/*" ), glob( "$private/.blobs/*/*" ), file_get_contents( $deckFile ) ), array( $before, $indexed, "Slide one\n" ) );
 }
-eq( 'a rolled-back upload leaves no bytes behind', glob( "$private/*" ), $before );
 try {
 	\SpacePress\db()->transaction(
 		static function () use ( $deck ): void {
