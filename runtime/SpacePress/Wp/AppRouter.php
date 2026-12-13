@@ -262,16 +262,19 @@ final class AppRouter {
 		return $route['plan']['search'] ?? array_keys( $this->file( $route['page'] )['search'] ?? array() );
 	}
 
-	private function path(): ?string {
+	private function path( bool $allow_unwrap = true ): ?string {
 		$this->rewritten_miss = false;
 		$path                 = self::requestPath();
 		// When Atomic Nginx with `static_file_404=wordpress` falls back to PHP on a missing
 		// rewritten uploads static target (`/wp-content/uploads/c/...`), unwrap back to the
-		// canonical SpacePress route path so normal routing and access guards run.
-		$unwrapped = NginxStatic::unwrapRewrittenPath( $path );
-		if ( null !== $unwrapped ) {
-			$this->rewritten_miss = true;
-			$path                 = $unwrapped;
+		// canonical SpacePress page path for GET/HEAD requests only (never for route.ts handlers).
+		$method = strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) );
+		if ( $allow_unwrap && ( 'GET' === $method || 'HEAD' === $method ) ) {
+			$unwrapped = NginxStatic::unwrapRewrittenPath( $path );
+			if ( null !== $unwrapped ) {
+				$this->rewritten_miss = true;
+				$path                 = $unwrapped;
+			}
 		}
 		$base = rtrim( (string) ( wp_parse_url( home_url( '/' ), PHP_URL_PATH ) ?? '/' ), '/' );
 		if ( '' !== $base ) {
@@ -464,7 +467,7 @@ final class AppRouter {
 		if ( ! empty( $_GET['rest_route'] ) || ! empty( $_POST['rest_route'] ) ) {
 			return $parse;
 		}
-		$path = $this->path();
+		$path = $this->path( false );
 		// A root catch-all never answers WordPress's, SpacePress's or the host's own paths (the host's
 		// `/__spacefast/connectors/*` and `/__spacefast/client.js` among them), as `claim()` doesn't.
 		if ( null === $path || $this->reserved( $path ) ) {
@@ -1718,10 +1721,11 @@ final class AppRouter {
 	 * @return array<string, mixed>
 	 */
 	public static function head( array $metadata ): array {
-		$template     = null;
-		$title        = null;
-		$out          = array();
-		$seen_json_ld = array();
+		$link_canonical = null;
+		$template       = null;
+		$title          = null;
+		$out            = array();
+		$seen_json_ld   = array();
 		// `defineConfig({ meta })` first, so the root layout and the page override it field by field.
 		foreach ( array( SiteMeta::defaults(), ...$metadata ) as $meta ) {
 			foreach ( $meta as $key => $value ) {
@@ -1770,6 +1774,19 @@ final class AppRouter {
 					$seen         = array();
 					$out['links'] = array();
 					foreach ( $links as $link ) {
+						// A generic canonical is a fallback for metadata.canonical. Keep other
+						// relations on the same link, then deduplicate what remains.
+						if ( is_array( $link ) && is_string( $link['rel'] ?? null ) && false !== stripos( $link['rel'], 'canonical' ) && is_string( $link['href'] ?? null ) && '' !== $link['href'] ) {
+							$relations = preg_split( '/[\x09\x0a\x0c\x0d ]+/', $link['rel'], -1, PREG_SPLIT_NO_EMPTY );
+							$other     = array_filter( $relations, static fn ( string $rel ): bool => 'canonical' !== strtolower( $rel ) );
+							if ( $relations !== $other ) {
+								$link_canonical = $link['href'];
+								if ( array() === $other ) {
+									continue;
+								}
+								$link['rel'] = implode( ' ', $other );
+							}
+						}
 						$key = $link;
 						if ( is_array( $key ) ) {
 							if ( ( $key['rel'] ?? null ) === 'stylesheet' && ( $key['type'] ?? null ) === 'text/css' ) {
@@ -1798,6 +1815,9 @@ final class AppRouter {
 		}
 		if ( null !== $title && null !== $template && ! ( $out['titleIsDefault'] ?? false ) ) {
 			$title = str_replace( '%s', $title, (string) $template );
+		}
+		if ( null !== $link_canonical && ! isset( $out['canonical'] ) ) {
+			$out['canonical'] = $link_canonical;
 		}
 		unset( $out['titleIsDefault'] );
 		$out['title'] = $title ?? get_bloginfo( 'name' );
@@ -2153,9 +2173,8 @@ final class AppRouter {
 		$has_auth     = ( $_SERVER['HTTP_AUTHORIZATION'] ?? '' ) !== ''
 			|| ( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '' ) !== ''
 			|| isset( $_SERVER['PHP_AUTH_USER'] );
-		$site_private = ( function_exists( 'get_option' )
-			&& ( (int) get_option( 'blog_public', 1 ) < 0 || get_option( 'wpcom_public_coming_soon' ) || get_option( 'wpcom_coming_soon' ) ) );
-		$is_public    = 200 === $status
+		$is_public = 200 === $status
+			&& ! $this->rewritten_miss
 			&& ( 'GET' === $method || 'HEAD' === $method )
 			&& is_string( $cc )
 			&& str_starts_with( strtolower( trim( $cc ) ), 'public' )
@@ -2163,11 +2182,12 @@ final class AppRouter {
 			&& preg_match( '/(?:s-maxage|max-age)=([1-9]\d*)/i', $cc ) === 1
 			&& ! $sets_cookie
 			&& ! $has_auth
-			&& ! $site_private
 			&& ! ( function_exists( 'is_user_logged_in' ) && is_user_logged_in() )
 			&& ! isset( $_COOKIE['pll_language'] )
 			&& ! isset( $_COOKIE['wp_lang'] )
-			&& ! \SpacePress\Render\Cache::viewerCookie();
+			&& ! \SpacePress\Render\Cache::viewerCookie()
+			&& ! ( function_exists( 'get_option' )
+				&& ( (int) get_option( 'blog_public', 1 ) < 0 || get_option( 'wpcom_public_coming_soon' ) || get_option( 'wpcom_coming_soon' ) ) );
 		if ( $body instanceof \Closure ) {
 			// A verified attachment already has a digest. Never buffer it in Batcache
 			// or advertise a private request as a publicly reusable download.
@@ -2203,8 +2223,10 @@ final class AppRouter {
 		foreach ( $headers as $name => $value ) {
 			header( $name . ': ' . $value, true );
 		}
-		if ( ! $has_edge ) {
-			header( \SpacePress\Render\Cache::EDGE_HEADER . ': ' . ( $is_public ? 'cache' : 'no-cache' ), true );
+		if ( ! $is_public ) {
+			header( \SpacePress\Render\Cache::EDGE_HEADER . ': no-cache', true );
+		} elseif ( ! $has_edge ) {
+			header( \SpacePress\Render\Cache::EDGE_HEADER . ': cache', true );
 		}
 		if ( ( ! $is_public || $body instanceof \Closure ) && function_exists( 'batcache_cancel' ) ) {
 			batcache_cancel();
