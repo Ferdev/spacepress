@@ -4,12 +4,12 @@
 #![cfg(feature = "cli")]
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -61,13 +61,22 @@ fn plugin_zip(slug: &str, version: &str, requires: &str) -> Vec<u8> {
 struct Server {
     base: String,
     address: std::net::SocketAddr,
+    hits: Arc<Mutex<BTreeMap<String, usize>>>,
     thread: Option<JoinHandle<()>>,
 }
 impl Server {
     fn new(routes: BTreeMap<String, Vec<u8>>) -> Self {
+        Self::with_failures(routes, BTreeMap::new())
+    }
+    fn with_failures(routes: BTreeMap<String, Vec<u8>>, failures: BTreeMap<String, Vec<&'static str>>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let routes = Arc::new(routes);
+        let failures: Arc<Mutex<BTreeMap<String, VecDeque<&'static str>>>> = Arc::new(Mutex::new(
+            failures.into_iter().map(|(k, v)| (k, VecDeque::from(v))).collect(),
+        ));
+        let hits: Arc<Mutex<BTreeMap<String, usize>>> = Arc::new(Mutex::new(BTreeMap::new()));
+        let hits_bg = Arc::clone(&hits);
         let thread = std::thread::spawn(move || {
             for conn in listener.incoming() {
                 let mut conn = conn.unwrap();
@@ -85,9 +94,14 @@ impl Server {
                 if path == "/__stop" {
                     break;
                 }
-                let (status, body) = match routes.get(path) {
-                    Some(b) => ("200 OK", b.as_slice()),
-                    None => ("404 Not Found", b"not found".as_slice()),
+                *hits_bg.lock().unwrap().entry(path.to_string()).or_default() += 1;
+                let scripted = failures.lock().unwrap().get_mut(path).and_then(VecDeque::pop_front);
+                let (status, body) = match scripted {
+                    Some(status) => (status, b"transient failure".as_slice()),
+                    None => match routes.get(path) {
+                        Some(b) => ("200 OK", b.as_slice()),
+                        None => ("404 Not Found", b"not found".as_slice()),
+                    },
                 };
                 write!(
                     conn,
@@ -101,8 +115,12 @@ impl Server {
         Self {
             base: format!("http://{address}"),
             address,
+            hits,
             thread: Some(thread),
         }
+    }
+    fn hits(&self, path: &str) -> usize {
+        self.hits.lock().unwrap().get(path).copied().unwrap_or(0)
     }
 }
 impl Drop for Server {
@@ -176,25 +194,37 @@ fn declared(server: &Server, slug: &str, version: &str, zip: &[u8], requires: &[
     json!({"slug":slug,"version":version,"pluginData":{"resource":"url","url":format!("{}/{slug}.zip",server.base)},"sha256":sha(zip),"requires":requires})
 }
 
+fn platform_pins() -> Vec<spacepress::wp_plugins::Plugin> {
+    spacepress::platform::app_plugins(false, false)
+}
+
+fn platform_pin(slug: &str) -> spacepress::wp_plugins::Plugin {
+    platform_pins()
+        .into_iter()
+        .find(|p| p.slug == slug)
+        .unwrap_or_else(|| panic!("missing platform pin `{slug}`"))
+}
+
 fn platform(server: &Server, routes: &BTreeMap<String, Vec<u8>>) -> Vec<Value> {
-    [
-        ("secure-custom-fields", "6.9.7"),
-        ("action-scheduler", "4.2.0"),
-        ("mcp-adapter", "0.7.1"),
-    ]
-    .into_iter()
-    .map(|(s, v)| declared(server, s, v, &routes[&format!("/{s}.zip")], &[]))
-    .collect()
+    platform_pins()
+        .into_iter()
+        .map(|p| {
+            let requires: Vec<&str> = p.requires.iter().map(String::as_str).collect();
+            declared(
+                server,
+                &p.slug,
+                &p.version,
+                &routes[&format!("/{}.zip", p.slug)],
+                &requires,
+            )
+        })
+        .collect()
 }
 fn routes() -> BTreeMap<String, Vec<u8>> {
-    [
-        ("secure-custom-fields", "6.9.7"),
-        ("action-scheduler", "4.2.0"),
-        ("mcp-adapter", "0.7.1"),
-    ]
-    .into_iter()
-    .map(|(s, v)| (format!("/{s}.zip"), plugin_zip(s, v, "")))
-    .collect()
+    platform_pins()
+        .into_iter()
+        .map(|p| (format!("/{}.zip", p.slug), plugin_zip(&p.slug, &p.version, "")))
+        .collect()
 }
 fn tree(path: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     fn read(root: &Path, rel: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
@@ -260,6 +290,10 @@ fn acquired_plugins_are_built_locked_and_repeatable_without_running_php() {
     assert_eq!(
         entries.iter().find(|e| e["slug"] == "feature").unwrap()["sha256"],
         sha(&routes["/feature.zip"])
+    );
+    assert!(
+        entries.iter().all(|e| e["pluginData"]["resource"] == "url"),
+        "every platform plugin must be served by the local fixture server: {entries:#?}"
     );
     assert_eq!(
         std::fs::read(p.out.join("plugins/unrelated/keep.php")).unwrap(),
@@ -373,6 +407,7 @@ fn invalid_download_archive_and_output_collisions_preserve_previous_build() {
     missing.push(declared(&server, "missing", "1.0", b"missing", &[]));
     p.config(&missing);
     p.rejects("build", "download failed");
+    assert_eq!(server.hits("/missing.zip"), 1, "404 must fail fast without retrying");
     assert_eq!(before, tree(&p.out));
     let mut wrong = plugins.clone();
     wrong.push(declared(&server, "unknown", "1.0", b"not actual bytes", &[]));
@@ -381,6 +416,7 @@ fn invalid_download_archive_and_output_collisions_preserve_previous_build() {
     p.rejects("build", "sha256 mismatch");
     assert_eq!(before, tree(&p.out));
     // An ergonomic repeat of the same platform source/version must retain the required checksum.
+    let scf_pin = platform_pin("secure-custom-fields");
     let lock_path = p.root.join("sp/_generated/wp-plugins.lock.json");
     let mut substituted: Value = serde_json::from_slice(&lock).unwrap();
     let scf = substituted["plugins"]
@@ -389,11 +425,15 @@ fn invalid_download_archive_and_output_collisions_preserve_previous_build() {
         .iter_mut()
         .find(|v| v["slug"] == "secure-custom-fields")
         .unwrap();
-    scf["pluginData"] = json!({"resource":"wordpress.org/plugins","slug":"secure-custom-fields.6.9.7.zip"});
+    scf["pluginData"] =
+        json!({"resource":"wordpress.org/plugins","slug":format!("secure-custom-fields.{}.zip", scf_pin.version)});
     let altered = serde_json::to_vec_pretty(&substituted).unwrap();
     std::fs::write(&lock_path, &altered).unwrap();
     let mut equivalent = plugins.clone();
-    equivalent[0] = json!({"slug":"secure-custom-fields","version":"6.9.7"});
+    *equivalent
+        .iter_mut()
+        .find(|v| v["slug"] == "secure-custom-fields")
+        .unwrap() = json!({"slug":"secure-custom-fields","version":scf_pin.version});
     p.config(&equivalent);
     p.rejects("build", "authored sha256 conflicts with lock");
     assert_eq!(before, tree(&p.out));
@@ -505,8 +545,12 @@ fn check_validates_the_declared_graph_and_subset_without_network() {
     a["step"] = json!("runPHP");
     p.config(&[a]);
     p.rejects("check", "Blueprint steps and activation are unsupported");
+    let scf_pin = platform_pin("secure-custom-fields");
     p.config(&[org("secure-custom-fields")]);
-    p.rejects("check", "platform plugin secure-custom-fields requires >= 6.9.7");
+    p.rejects(
+        "check",
+        &format!("platform plugin secure-custom-fields requires >= {}", scf_pin.version),
+    );
     // A plugin outside src/wp_plugins/supported.json still checks, with a warning.
     p.config(&[org("alpha")]);
     let out = p.run("check", &[]);
@@ -714,4 +758,22 @@ fn a_build_over_existing_output_keeps_what_did_not_change() {
     p.build();
     assert_ne!(inode("plugins/spacepress-runtime.zip"), zip);
     assert_eq!(tree(&p.out.join("plugins")), tree(&fresh.out.join("plugins")));
+}
+
+#[test]
+fn transient_502_retries_and_builds_cleanly() {
+    let mut routes = routes();
+    routes.insert("/flaky.zip".into(), plugin_zip("flaky", "1.0", ""));
+    let failures = BTreeMap::from([("/flaky.zip".to_string(), vec!["502 Bad Gateway"])]);
+    let server = Server::with_failures(routes.clone(), failures);
+    let p = Project::new();
+    let mut plugins = platform(&server, &routes);
+    plugins.push(declared(&server, "flaky", "1.0", &routes["/flaky.zip"], &[]));
+    p.config(&plugins);
+    p.build();
+    assert_eq!(server.hits("/flaky.zip"), 2);
+    assert_eq!(
+        std::fs::read(p.out.join("plugins/flaky/assets/data.txt")).unwrap(),
+        b"artifact bytes"
+    );
 }

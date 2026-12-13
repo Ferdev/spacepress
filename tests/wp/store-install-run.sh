@@ -167,17 +167,21 @@ steps=$(wp --exec="define('SP_TEST_BUILD', '$moved');" eval "echo json_encode(Sp
 [[ $before == "$(site)" ]] || fail "inspecting the taxonomy candidate changed the site"
 ok "a candidate that changes only a taxonomy URL pattern plans one step"
 
-# A site whose recorded digest was written before taxonomies existed (kind patterns only) and whose app
-# has no taxonomy plans no step: with no taxonomy the digest's input is the kind patterns alone, so a
-# deployment of this runtime to such a site needs no rewrite rebuild.
+# An app without taxonomies. The recorded digest covers the kinds' feed rules too: a site whose
+# digest was recorded before kinds had feeds (its kind patterns alone) plans one rewrite rebuild,
+# so a deployment of this runtime gives it /notes/feed/. On this build's own no-taxonomy digest
+# it plans none.
 rm "$work/installlane/sp/topics.ts"
 sed -i.bak '/topics: "\/subjects\/:slug",/d' "$work/installlane/spacepress.config.ts" && rm "$work/installlane/spacepress.config.ts.bak"
 "$bin" sources "$work/installlane" --out "$work/sources-no-term"
 plain=$("$bin" compile-to-store "$work/sources-no-term" "$store" "$work/sources-no-term" "$build" | json build)
 host "update_option('sp_kind_urls', md5((string) json_encode(['/notes/:id'])), true);" >/dev/null
-steps=$(wp --exec="define('SP_TEST_BUILD', '$plain');" eval "echo json_encode(SpacePress\\Loader\\Loader::inspect('$root', '$plain')['install']);")
-[[ $steps == '[]' ]] || fail "an app without taxonomies, on a digest recorded from kind patterns alone, plans no step: $steps"
-ok "an app without taxonomies keeps the digest recorded from its kind patterns alone"
+steps=$(inspect "$plain" "['install']")
+[[ $steps == '[{"kind":"rewrite-rules","id":"rewrite-rules","state":"pending"}]' ]] || fail "a digest recorded before kinds had feed rules plans one rewrite rebuild: $steps"
+host "update_option('sp_kind_urls', md5((string) json_encode(['/notes/:id', 'feeds', 'sp_feed_format=default', ['notes' => 'notes']])), true);" >/dev/null
+steps=$(inspect "$plain" "['install']")
+[[ $steps == '[]' ]] || fail "an app without taxonomies, on its own recorded digest, plans no step: $steps"
+ok "a digest from before feed rules plans one rewrite rebuild; the no-taxonomy digest plans none"
 
 # A managed build with locales gets its Polylang languages on its first requests, as a
 # plugin-installed site does: initialize() runs before Polylang has loaded its model, so the languages
