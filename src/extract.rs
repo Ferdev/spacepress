@@ -1550,7 +1550,7 @@ pub(crate) fn action_fields(
     for (name, builder) in ev.reusable_fields(value, span)? {
         let mut field = column(&name, &builder, owner, &[], Place::Input, ev, out)?;
         field.omit = builder.optional && field.default.is_none();
-        field.not_null = true;
+        field.not_null = !field.has_null_default();
         fields.insert(name, field);
     }
     Ok(fields)

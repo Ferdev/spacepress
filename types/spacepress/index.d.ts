@@ -259,6 +259,11 @@ export interface ColumnBuilder<
   column(physicalName: string): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>;
   /** Accepts an old API/filter field name as an alias during field renames. */
   alias(oldName: string): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>;
+  /** A null default is supplied to the handler when the caller omits the key. */
+  default(
+    this: ColumnBuilder<DefaultKind, TData, false, THasDefault, TLocalized, TPrimary, TWrite>,
+    value: null,
+  ): ColumnBuilder<TKind, TData | null, false, true, TLocalized, TPrimary, TWrite | null>;
   /** Constant default or computed PHP callback on insert. */
   default(
     this: ColumnBuilder<DefaultKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>,
@@ -353,7 +358,9 @@ type FieldDefinitions = Record<string, AnyColumnBuilder | AnyColumn>;
 type FieldBuilder<C> = C extends Column<infer K, infer D, infer N, infer H, string, string, infer W>
   ? K extends "id"
     ? ColumnBuilder<"integer", number, true, false>
-    : ColumnBuilder<K, D, N, H, false, false, W>
+    : K extends "slug"
+      ? ColumnBuilder<"text", string, N, false, false, false>
+      : ColumnBuilder<K, D, N, H, false, false, W>
   : C;
 type FieldBuilders<F extends FieldDefinitions> = { [K in keyof F]: FieldBuilder<F[K]> };
 

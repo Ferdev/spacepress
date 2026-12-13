@@ -298,6 +298,10 @@ impl Column {
         self.not_null || self.derived || self.system && self.name == "uid"
     }
 
+    pub fn has_null_default(&self) -> bool {
+        matches!(&self.default, Some(DefaultKind::Value(Json::Null)))
+    }
+
     pub fn authored_has_default(&self) -> bool {
         self.default.is_some()
             || self.auto_increment

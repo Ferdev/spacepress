@@ -1,4 +1,5 @@
 import { f, fields, files, table } from "spacepress";
+import { HttpError } from "spacepress/server";
 import type { ReleaseArtifact, ReleaseProof } from "./domain.spacepress";
 
 export const releaseIdentity = fields({
@@ -70,5 +71,14 @@ export function createReleasePublishers() {
     keyId: publisher.keyId,
     publicKey: f.text({ multiline: true }),
     status: publisher.status,
-  }, internal);
+  }, internal).on({
+    // System table updates lock the current row before this hook. An earlier
+    // action read may predate a concurrent retirement or revocation.
+    beforeUpdate({ existing, patch }) {
+      if ((existing.status === "revoked" && patch.status !== "revoked") ||
+          (existing.status === "retired" && patch.status === "active")) {
+        throw new HttpError(409, "publisher_locked", "Register a new active key with a new ID.");
+      }
+    },
+  });
 }

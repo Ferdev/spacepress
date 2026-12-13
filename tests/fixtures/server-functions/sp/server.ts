@@ -49,6 +49,7 @@ const labelFields = fields({
 export const labels = table({
   ...labelFields,
   code: f.text().max(8).unique(),
+  slug: f.slug({ source: "label" }).optional(),
   lines: f.repeater({ title: f.text().access({ read: "editor" }), count: f.integer().min(1).default(1) }),
 });
 export const pdfs = files({ accept: ["application/pdf"], maxBytes: 12345 });
@@ -58,6 +59,8 @@ const previewFields = fields({
   code: labels.code,
   ...labelFields,
   prefix: f.text().optional(),
+  slug: labels.slug,
+  note: f.text().optional().default(null),
   lines: labels.lines,
   attachment: f.file(pdfs).optional(),
   scale: f.json<"auto" | number>().optional(),
@@ -70,6 +73,7 @@ function previewText(input: InferFields<typeof previewFields>) {
 
 export const previewLabel = query({ access: "anyone", input: previewFields },
   async (_ctx, input) => ({
+    slug: input.slug ?? "absent", note: input.note,
     name: previewText(input), lines: input.lines, meta: input.meta, missing: input.prefix === undefined,
   }));
 

@@ -443,6 +443,11 @@ impl ColBuilder {
     /// value constraints, but storage and access settings stay on the original.
     pub fn projected(&self) -> Rc<Self> {
         let mut b = self.clone();
+        if b.ty == ColType::Slug {
+            // Deriving and uniquifying a slug belongs to the source row.
+            b.ty = ColType::Text;
+            b.source = None;
+        }
         b.primary_key = false;
         b.auto_increment = false;
         b.unique = false;

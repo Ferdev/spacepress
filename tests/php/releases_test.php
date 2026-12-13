@@ -281,6 +281,15 @@ eq( 'the channel falls back immediately', $read( $modern ), array( 200, 'old' ) 
 eq( 'a withdrawn version returns Gone', $get( "$home/releases/sample/versions/new/release.json" )[0], 410 );
 eq( 'withdrawn releases cannot be promoted', $post( $promote, $promotion ), 410 );
 eq( 'revoke the old publisher', $post( $enroll, array( 'status' => 'revoked' ) + $first ), 200 );
+// Reach the storage boundary directly, as a retirement that read the active key
+// before revocation would. The current row must win over that stale decision.
+$conflict = null;
+try {
+	$wp->plugin()->db()->update( 'release_publishers', array( 'status' => 'retired' ), array( 'publisherKey' => 'sample/first' ) );
+} catch ( \SpacePress\HttpError $e ) {
+	$conflict = array( $e->status, $e->errorCode );
+}
+eq( 'a stale retirement cannot undo revocation', $conflict, array( 409, 'publisher_locked' ) );
 eq( 'revocation is final', $post( $enroll, $first ), 409 );
 $alias = array( 'keyId' => 'alias', 'publicKey' => str_replace( "\n", "\r\n", trim( $first['publicKey'] ) ) ) + $first;
 eq( 'a new key ID cannot revive a revoked key', $post( $enroll, $alias ), 409 );

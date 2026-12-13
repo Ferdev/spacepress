@@ -67,6 +67,8 @@ eq(
 	array(
 		200,
 		array(
+			'slug'    => 'absent',
+			'note'    => null,
 			'name'    => 'hello:plain',
 			'lines'   => array( array( 'title' => 'one', 'count' => 1 ) ),
 			'meta'    => array( 'tags' => array( 'a' ), 'comment' => null ),
@@ -87,6 +89,7 @@ foreach ( array(
 	[$status, $problem] = $call( 'previewLabel', $patch + $preview );
 	eq( "field constraints apply at $pointer", array( $status, $problem['pointer'] ?? null ), array( 422, $pointer ) );
 }
+eq( 'a projected slug takes an explicit value', $call( 'previewLabel', array( 'slug' => 'hello-world' ) + $preview )[1]['slug'] ?? null, 'hello-world' );
 eq( 'a copied column applies the same default', $call( 'submitLabel', array( 'label' => 'hello' ) )[1], 'hello:plain' );
 [$status, $problem] = $call( 'submitLabel', array( 'label' => 'reserved' ) );
 eq( 'a copied validator runs on the action', array( $status, $problem['pointer'] ?? null ), array( 422, '/label' ) );

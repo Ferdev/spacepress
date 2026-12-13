@@ -122,3 +122,10 @@ explicitNull({});
 const search = fields({ category: f.select(["a", "b"]).optional(), limit: f.integer().default(20) });
 expectType<Equal<PageProps<"/", typeof search>["search"], { category: "a" | "b" | null; limit: number }>>();
 expectType<Equal<PageProps<"/", { key: string }>["search"], { key: string }>>();
+
+const lookupFields = fields({ slug: posts.slug, note: f.text().optional().default(null) });
+expectType<Equal<InferFields<typeof lookupFields>, { slug?: string; note: string | null }>>();
+const lookupPost = query({ input: lookupFields }, (_, input) => input.note);
+lookupPost({});
+lookupPost({ slug: "hello", note: null });
+expectType<Equal<ReturnType<typeof lookupPost>, Promise<string | null>>>();

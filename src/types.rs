@@ -890,7 +890,7 @@ pub fn action_input(columns: &IndexMap<String, Column>, json_ty: &dyn Fn(&Column
             .map(|c| {
                 let base = col_select(c, json_ty, false);
                 // A default fills a missing key but cannot remove an explicit JSON null.
-                let t = if c.default.is_some() && !c.required && c.inferred.is_none() {
+                let t = if c.default.is_some() && !c.has_null_default() && !c.required && c.inferred.is_none() {
                     base.non_null()
                 } else {
                     base

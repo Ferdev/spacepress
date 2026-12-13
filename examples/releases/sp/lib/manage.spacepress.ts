@@ -37,9 +37,7 @@ export function createSetReleasePublisher() {
     const publisherKey = product + "/" + keyId;
     const existing = await db.system.releasePublishers.get({ publisherKey });
     if (existing) {
-      if ((input.publicKey !== undefined && input.publicKey !== existing.publicKey) ||
-          (existing.status === "revoked" && status !== "revoked") ||
-          (existing.status === "retired" && status === "active")) {
+      if (input.publicKey !== undefined && input.publicKey !== existing.publicKey) {
         throw new HttpError(409, "publisher_locked", "Register a new active key with a new ID.");
       }
       if (existing.status !== status) await db.system.releasePublishers.update(existing.id, { status });
