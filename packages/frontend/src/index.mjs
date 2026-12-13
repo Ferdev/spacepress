@@ -514,12 +514,20 @@ function reactIslandHydratorSource(island, importSpecifier) {
   const importLine = island.isDefault
     ? `import Component from ${JSON.stringify(importSpecifier)};`
     : `import { ${island.exportName} as Component } from ${JSON.stringify(importSpecifier)};`;
-  return `import { createElement, useLayoutEffect, useRef } from "react";
-import { createRoot, hydrateRoot } from "react-dom/client";
+  return `import { register } from "./.react-roots.mjs";
 ${importLine}
+register(${JSON.stringify(island.namespace)}, Component, ${JSON.stringify(island.loading ?? 'eager')});
+`;
+}
 
-const NAMESPACE = ${JSON.stringify(island.namespace)};
-const DEFAULT_LOADING = ${JSON.stringify(island.loading ?? 'eager')};
+// Every entry in a build shares one observer, including when a router region reuses
+// the same element for a different island.
+const reactRootsSource = `import { createElement, useLayoutEffect, useRef } from "react";
+import { createRoot, hydrateRoot } from "react-dom/client";
+
+const components = new Map();
+const roots = new WeakMap();
+const selector = "[data-sp-react-island]";
 
 function ServerSlot({ html, nodes }) {
   const ref = useRef(null);
@@ -548,88 +556,133 @@ function findOwnSlot(el) {
   return null;
 }
 
-function mountNode(el) {
-  if (!el || el.dataset.spHydrated === "1") return;
-  el.dataset.spHydrated = "1";
-  const props = el.dataset.spProps ? JSON.parse(el.dataset.spProps) : {};
-  const isSsr = el.dataset.spSsr === "1";
-  if (el.dataset.spHasChildren === "1") {
+function render(el, state) {
+  const { spProps, spHasChildren, spSsr } = el.dataset;
+  if (state.root && state.props === spProps && state.children === spHasChildren) return;
+  const props = spProps ? JSON.parse(spProps) : {};
+  if (spHasChildren === "1") {
     const slot = findOwnSlot(el);
-    if (isSsr) {
-      props.children = createElement(ServerSlot, { html: slot ? slot.innerHTML : "" });
-    } else {
-      const nodes = slot ? Array.from(slot.childNodes) : [];
-      props.children = createElement(ServerSlot, { nodes });
+    // A closed drawer or a portal can leave no slot under this host. Keep its
+    // server children until the next slot arrives or the server clears them.
+    if (slot || !state.slot) {
+      state.slot = createElement(ServerSlot, spSsr === "1"
+        ? { html: slot ? slot.innerHTML : "" }
+        : { nodes: slot ? Array.from(slot.childNodes) : [] });
     }
-  }
-  const tree = createElement(Component, props);
-  if (isSsr) {
-    hydrateRoot(el, tree);
+    props.children = state.slot;
   } else {
-    createRoot(el).render(tree);
+    state.slot = undefined;
   }
+  const tree = createElement(state.island.component, props);
+  if (!state.root && spSsr === "1") {
+    state.root = hydrateRoot(el, tree);
+  } else {
+    state.root ??= createRoot(el);
+    state.root.render(tree);
+  }
+  state.props = spProps;
+  state.children = spHasChildren;
+  el.dataset.spHydrated = "1";
 }
 
-function scheduleNode(el) {
-  if (!el || el.dataset.spScheduled === "1") return;
-  el.dataset.spScheduled = "1";
-  const policy = el.dataset.spLoading || DEFAULT_LOADING || "eager";
+function scheduleNode(el, policy, mount) {
   if (policy === "visible" && typeof IntersectionObserver !== "undefined") {
     const io = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        io.disconnect();
-        mountNode(el);
-      }
+      if (entries.some((entry) => entry.isIntersecting)) mount();
     });
     io.observe(el);
-  } else if (policy === "idle") {
+    return () => io.disconnect();
+  }
+  if (policy === "idle") {
     if (typeof requestIdleCallback === "function") {
-      requestIdleCallback(() => mountNode(el));
-    } else {
-      setTimeout(() => mountNode(el), 1);
+      const id = requestIdleCallback(mount);
+      return () => window.cancelIdleCallback?.(id);
     }
-  } else if (policy === "interaction") {
+    const id = setTimeout(mount, 1);
+    return () => clearTimeout(id);
+  }
+  if (policy === "interaction") {
     const events = ["pointerenter", "focusin", "click", "touchstart"];
-    const wake = () => {
-      for (const name of events) el.removeEventListener(name, wake, true);
-      mountNode(el);
-    };
-    for (const name of events) el.addEventListener(name, wake, { capture: true, once: true, passive: true });
-  } else if (policy.startsWith("media:") && typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    for (const name of events) el.addEventListener(name, mount, { capture: true, once: true, passive: true });
+    return () => { for (const name of events) el.removeEventListener(name, mount, true); };
+  }
+  if (policy.startsWith("media:") && typeof window.matchMedia === "function") {
     const mql = window.matchMedia(policy.slice("media:".length));
-    if (mql.matches) {
-      mountNode(el);
-    } else {
-      const onChange = (event) => {
-        if (event.matches) {
-          mql.removeEventListener("change", onChange);
-          mountNode(el);
-        }
-      };
+    if (!mql.matches) {
+      const onChange = (event) => { if (event.matches) mount(); };
       mql.addEventListener("change", onChange);
+      return () => mql.removeEventListener("change", onChange);
     }
-  } else {
-    mountNode(el);
   }
+  mount();
 }
 
-function hydrateAll() {
+function update(el) {
+  const island = el.isConnected && components.get(el.dataset.spReactIsland);
+  const policy = el.dataset.spLoading || island?.loading;
+  const current = roots.get(el);
+  if (current) {
+    if (current.island === island && (current.root || current.policy === policy)) {
+      if (current.root) render(el, current);
+      return;
+    }
+    roots.delete(el);
+    current.cancel?.();
+    current.root?.unmount();
+    delete el.dataset.spScheduled;
+    delete el.dataset.spHydrated;
+  }
+  if (!island) return;
+  const state = { island, policy };
+  roots.set(el, state);
+  el.dataset.spScheduled = "1";
+  state.cancel = scheduleNode(el, policy, () => {
+    if (roots.get(el) !== state || !el.isConnected || state.root) return;
+    state.cancel?.();
+    state.cancel = undefined;
+    render(el, state);
+  });
+}
+
+// The WordPress router can keep the element but replace its attributes. History
+// traversal also changes the region without dispatching sp:navigated. Observe
+// the final DOM of each batch so moving an island doesn't throw away its state.
+function observe() {
+  const observer = new MutationObserver((changes) => {
+    const affected = new Set();
+    function collect(node) {
+      if (node.nodeType !== 1) return;
+      if (node.matches(selector)) affected.add(node);
+      if (node.childElementCount) {
+        for (const child of node.querySelectorAll(selector)) affected.add(child);
+      }
+    }
+    for (const change of changes) {
+      if (change.type === "attributes") affected.add(change.target);
+      for (const node of change.removedNodes) collect(node);
+      for (const node of change.addedNodes) collect(node);
+    }
+    for (const el of affected) update(el);
+  });
+  observer.observe(document, {
+    childList: true, subtree: true,
+    attributeFilter: ["data-sp-react-island", "data-sp-props", "data-sp-has-children", "data-sp-loading"],
+  });
+}
+
+export function register(namespace, component, loading) {
   if (typeof document === "undefined") return;
-  for (const el of document.querySelectorAll('[data-sp-react-island]')) {
-    if (el.dataset.spReactIsland === NAMESPACE) scheduleNode(el);
-  }
-}
-
-if (typeof document !== "undefined") {
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", hydrateAll, { once: true });
-  } else {
-    hydrateAll();
+    document.addEventListener("DOMContentLoaded", () => register(namespace, component, loading), { once: true });
+    return;
   }
-  document.addEventListener("sp:navigated", hydrateAll);
+  if (components.size === 0) observe();
+  components.set(namespace, { component, loading });
+  for (const el of document.querySelectorAll(selector)) {
+    if (el.dataset.spReactIsland === namespace) update(el);
+  }
 }
 `;
-}
 
 function reactBlockEditorSource(island, importSpecifier) {
   const importLine = island.isDefault
@@ -819,6 +872,7 @@ export async function buildReactIslands({ root = process.cwd(), dir, islands = [
       await mkdir(entryDir, { recursive: true });
       const inputs = [];
       const islandEntries = new Map();
+      await writeFile(path.join(entryDir, '.react-roots.mjs'), reactRootsSource);
       for (const island of islands) {
         const targetAbs = path.resolve(root, island.source);
         const relImport = normalizePath(path.relative(entryDir, targetAbs));
