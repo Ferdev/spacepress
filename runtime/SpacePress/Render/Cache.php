@@ -91,8 +91,17 @@ final class Cache {
 			return array( self::PRIVATE, true );
 		}
 		if ( 200 === $status && $anonymous && ! $guarded ) {
+			// WP Cloud edge keys on host+path+query without HTTP method: never share non-GET/HEAD responses.
+			$method = strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) );
+			if ( 'GET' !== $method && 'HEAD' !== $method ) {
+				return array( self::PRIVATE, false );
+			}
 			$window = max( 0, (int) apply_filters( 'sp_app_cache_window', $window ) );
-			return array( "public, max-age=0, s-maxage=$window, must-revalidate", true );
+			// Optional stale-while-revalidate (e.g. via `sp_app_stale_while_revalidate` filter).
+			// Placed BEFORE `s-maxage` so Batcache's greedy `.*max-?age=(\d+)` regex still parses `$window`.
+			$swr      = max( 0, (int) apply_filters( 'sp_app_stale_while_revalidate', 0, $window ) );
+			$swr_part = $swr > 0 ? " stale-while-revalidate=$swr," : '';
+			return array( "public, max-age=0,{$swr_part} s-maxage=$window, must-revalidate", true );
 		}
 		return array( self::PRIVATE, false );
 	}

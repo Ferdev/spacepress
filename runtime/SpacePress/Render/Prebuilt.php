@@ -74,7 +74,7 @@ final class Prebuilt {
 	public static function boot( Plugin $plugin ): void {
 		$app = $plugin->schema->app();
 		// A build mounted to inspect serves no page and schedules no build of them.
-		if ( ! is_array( $app ) || ! $app['hasPrebuilt'] || \SpacePress\Wp\Runtime::inspecting() ) {
+		if ( ! is_array( $app ) || ! ( $app['hasPrebuilt'] ?? false ) || \SpacePress\Wp\Runtime::inspecting() ) {
 			return;
 		}
 		self::$plugin = $plugin;
@@ -141,6 +141,7 @@ final class Prebuilt {
 			self::remove( self::dir() );
 		}
 		delete_option( self::option() );
+		\SpacePress\Wp\NginxStatic::revoke();
 	}
 
 	/** Prebuilt files are served here and kept current: the build is `output: "server"` with a prebuilt page. */
@@ -215,6 +216,14 @@ final class Prebuilt {
 			foreach ( self::COMPILED_FILES as $file ) {
 				$key[] = array( @filesize( $root . $file ), @filemtime( $root . $file ) );
 			}
+			if ( is_dir( $root . 'chunks' ) ) {
+				$glob   = glob( $root . 'chunks/*.php' );
+				$chunks = is_array( $glob ) ? $glob : array();
+				sort( $chunks );
+				foreach ( $chunks as $chunk ) {
+					$key[] = array( basename( $chunk ), @filesize( $chunk ), @filemtime( $chunk ) );
+				}
+			}
 			$map_hash = PublicFiles::manifestHash( self::$plugin ) ?? '-';
 			$key[]    = $map_hash;
 		}
@@ -244,6 +253,15 @@ final class Prebuilt {
 			foreach ( self::COMPILED_FILES as $file ) {
 				$path = self::$plugin->dir . '/sp/app/' . $file;
 				hash_update( $hash, $file . ':' . ( is_file( $path ) ? (string) hash_file( 'sha256', $path ) : '-' ) . "\n" );
+			}
+			$chunks_dir = self::$plugin->dir . '/sp/app/chunks';
+			if ( is_dir( $chunks_dir ) ) {
+				$glob   = glob( $chunks_dir . '/*.php' );
+				$chunks = is_array( $glob ) ? $glob : array();
+				sort( $chunks );
+				foreach ( $chunks as $chunk ) {
+					hash_update( $hash, 'chunks/' . basename( $chunk ) . ':' . (string) hash_file( 'sha256', $chunk ) . "\n" );
+				}
 			}
 			hash_update( $hash, 'public-files:' . $map_hash . "\n" );
 			hash_update( $hash, 'runtime:' . ( defined( 'SP_RUNTIME_HASH' ) ? SP_RUNTIME_HASH : \SpacePress\Wp\Runtime::VERSION ) . "\n" );
@@ -374,6 +392,7 @@ final class Prebuilt {
 			if ( ! is_string( $fn ) ) {
 				continue;
 			}
+			\SpacePress\App::ensureFunction( $fn );
 			$callable = '\\SpacePressApp\\' . $fn;
 			$list     = Seam::asViewer( $anonymous, static fn () => Seam::toPhp( \SpacePress\JsJobs::await( $callable( new \SpacePress\JsObject() ) ) ) );
 			foreach ( is_array( $list ) ? $list : array() as $i => $params ) {
@@ -654,6 +673,16 @@ final class Prebuilt {
 			fclose( $handle );
 			return;
 		}
+		// Check conditional ETag BEFORE sending public/edge cache headers: WP Cloud edge & Batcache
+		// must never store an empty 304 and replay it to visitors without If-None-Match.
+		if ( \SpacePress\Validator::matches( $etag ) ) {
+			fclose( $handle );
+			http_response_code( 304 );
+			Cache::send( Cache::PRIVATE );
+			header( 'X-SpacePress-Prebuilt: 1' );
+			header( 'ETag: ' . $etag );
+			exit;
+		}
 		[$control] = Cache::policy( 200, true, false );
 		Cache::send( $control );
 		header( 'X-SpacePress-Prebuilt: 1' );
@@ -669,14 +698,7 @@ final class Prebuilt {
 		if ( '' !== $signal ) {
 			header( 'Content-Signal: ' . $signal );
 		}
-		// The content's own validator: a client (or edge) that holds it gets an empty 304. The gates
-		// above already decided the file is what this request would get.
 		header( 'ETag: ' . $etag );
-		if ( \SpacePress\Validator::matches( $etag ) ) {
-			fclose( $handle );
-			http_response_code( 304 );
-			exit;
-		}
 		header( 'Content-Length: ' . (string) $stat['size'] );
 		if ( ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) !== 'HEAD' ) {
 			// PHP 8.5 can allocate the entire file in fpassthru(), exceeding a bounded request's memory.
@@ -709,10 +731,15 @@ final class Prebuilt {
 		} else {
 			// A path no longer listed (an unpublished item, a value staticParams dropped) loses
 			// its files and is not built again.
+			$removed = array();
 			foreach ( array_diff( $paths, $listed ) as $gone ) {
+				$removed[] = (string) $gone;
 				foreach ( self::files( (string) $gone ) as $file ) {
 					@unlink( $file );
 				}
+			}
+			if ( array() !== $removed ) {
+				\SpacePress\Wp\NginxStatic::purgePaths( $removed );
 			}
 			$paths = array_values( array_intersect( $paths, $listed ) );
 		}
@@ -736,6 +763,12 @@ final class Prebuilt {
 				);
 				return;
 			}
+		}
+		// Flip the Atomic/Nginx static symlink only after the batch completes so visitors never see
+		// a half-populated `v/<build>` directory.
+		if ( array() === $rest && self::forgotten() < $began && \SpacePress\Wp\NginxStatic::allowsPublicMirror( $plugin ) ) {
+			\SpacePress\Wp\NginxStatic::activateBuild( self::build_id() );
+			\SpacePress\Wp\NginxStatic::publishAssetPool( $plugin );
 		}
 		// A forget() since this build began dropped its files and state: the next request schedules
 		// a full build again, so nothing is recorded.
@@ -788,6 +821,7 @@ final class Prebuilt {
 		if ( 200 !== $code || '' !== $refused || wp_remote_retrieve_header( $page, 'set-cookie' ) !== '' ) {
 			@unlink( $html );
 			@unlink( $md );
+			\SpacePress\Wp\NginxStatic::purgePaths( array( $path ) );
 			if ( self::UNRECORDED === $refused ) {
 				error_log( "SpacePress: $path is prebuilt, but the page cache's read index could not record its render (an address longer than the index holds?), so no write would rebuild its file; it renders per request instead" );
 			} elseif ( '' !== $refused ) {
@@ -812,8 +846,12 @@ final class Prebuilt {
 			&& wp_remote_retrieve_header( $markdown, 'x-spacepress-prerendered' ) === '1'
 			&& wp_remote_retrieve_header( $markdown, strtolower( self::REFUSED ) ) === ''
 			&& wp_remote_retrieve_header( $markdown, 'set-cookie' ) === '';
-		if ( ! self::write( $html, (string) wp_remote_retrieve_body( $page ), $path, $started ) ) {
+		$body_html = (string) wp_remote_retrieve_body( $page );
+		if ( ! self::write( $html, $body_html, $path, $started ) ) {
 			return true;
+		}
+		if ( null !== self::$plugin && \SpacePress\Wp\NginxStatic::allowsPublicMirror( self::$plugin ) ) {
+			\SpacePress\Wp\NginxStatic::writePage( self::$plugin, self::build_id(), $path, $body_html );
 		}
 		if ( ! $twin_ok || ! self::write( $md, (string) wp_remote_retrieve_body( $markdown ), $path, $started ) ) {
 			@unlink( $md );
@@ -856,6 +894,7 @@ final class Prebuilt {
 				@unlink( $f->getPathname() );
 			}
 		}
+		\SpacePress\Wp\NginxStatic::pruneBuild( self::build_id(), $listed );
 	}
 
 	/** When a write last named this path (`stale()`), as a Unix time; 0 for never. */
