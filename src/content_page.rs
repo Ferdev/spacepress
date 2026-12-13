@@ -35,6 +35,8 @@ pub(crate) const KEYS: &[&str] = &["title", "description", "status", "canonical"
 pub struct Page {
     /// The route file, relative to `sp/` (`app/about/page.md`).
     pub file: String,
+    /// Original source, normalized to LF, for optimistic page sync.
+    pub source_hash: String,
     /// The URL path the route serves (`/about`).
     pub path: String,
     /// The Page's slug: the route's last segment, or `home` for the root.
@@ -273,6 +275,7 @@ pub fn register(program: &loader::Program, ext: &mut extract::Extracted) -> Resu
             route.layouts.clone(),
             Page {
                 file: route.file.clone(),
+                source_hash: crate::hex(Sha256::digest(text.as_bytes())),
                 path: route.pattern(),
                 slug,
                 title,
@@ -334,7 +337,7 @@ pub fn schema_php(schema: &crate::schema::App) -> String {
     let mut out = String::from("        'content' => [\n");
     for (route, page) in &schema.content {
         out.push_str(&format!(
-            "            {} => ['path' => {}, 'slug' => {}, 'title' => {}, 'description' => {}, 'status' => {}, 'digest' => {}],\n",
+            "            {} => ['path' => {}, 'slug' => {}, 'title' => {}, 'description' => {}, 'status' => {}, 'digest' => {}, 'file' => {}, 'sourceHash' => {}, 'guarded' => {}, 'fixed' => {}],\n",
             php_str(route),
             php_str(&page.path),
             php_str(&page.slug),
@@ -342,6 +345,10 @@ pub fn schema_php(schema: &crate::schema::App) -> String {
             page.description.as_deref().map(php_str).unwrap_or_else(|| "null".into()),
             php_str(page.status()),
             php_str(&page.digest),
+            php_str(&page.file),
+            php_str(&page.source_hash),
+            page.guarded,
+            php_json(&Value::Object(page.fixed.clone())),
         ));
     }
     out.push_str("        ],\n");

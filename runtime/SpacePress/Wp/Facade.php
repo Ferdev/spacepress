@@ -256,6 +256,10 @@ final class Facade {
 
 			return self::json( 200, array( 'data' => Kinds::describe( $plugin ) ) );
 		}
+		if ( array( 'sync', 'pages', 'export' ) === $segments ) {
+			\SpacePress\App::allow( $method, array( 'GET' ) );
+			return self::json( 200, array( 'data' => ContentPages::changes( $query ) ) );
+		}
 		if ( 'me' === $name && count( $segments ) === 1 ) {
 			\SpacePress\App::allow( $method, array( 'GET', 'HEAD' ) );
 			// The signed-in user: `id`, `name` and SpacePress's `role`, with the users row as this viewer

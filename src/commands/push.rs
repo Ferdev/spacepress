@@ -62,6 +62,10 @@ fn run(args: &[String]) -> Result<(), String> {
     };
     let api = Api::connect(&site)?;
     let mut info = api.get("/site", &[]).map_err(|e| e.to_string())?;
+    if info["live"]["build"].is_string() && !dry {
+        let client = api.sync_client()?;
+        crate::sync::apply::before_push(&project, &site, &client)?;
+    }
     // The site's plugin is kept the one this command carries: a live app turns off plugin uploads in
     // wp-admin, so this is how it is updated. A newer plugin is left alone.
     let ours = super::plugin::hash().map_err(|e| e.to_string())?;

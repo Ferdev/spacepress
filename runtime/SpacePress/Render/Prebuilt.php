@@ -199,7 +199,10 @@ final class Prebuilt {
 			'app'     => $manifest['app'],
 			'runtime' => $manifest['runtime'],
 		);
-		$mu_stat  = false;
+		// Directory timestamps have second precision. A must-use plugin can appear and
+		// disappear in that interval, so include WordPress's sorted list in the lookup too.
+		$mu_plugins = wp_get_mu_plugins();
+		$mu_stat    = false;
 		if ( defined( 'WPMU_PLUGIN_DIR' ) ) {
 			clearstatcache( true, WPMU_PLUGIN_DIR );
 			$mu_stat = @stat( WPMU_PLUGIN_DIR ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing mu-plugins dir is valid.
@@ -210,6 +213,7 @@ final class Prebuilt {
 			get_option( 'stylesheet' ),
 			get_option( 'active_plugins' ),
 			get_site_option( 'active_sitewide_plugins' ),
+			$mu_plugins,
 			false === $mu_stat ? false : array( (int) $mu_stat['mtime'], (int) $mu_stat['ctime'], (int) $mu_stat['ino'] ),
 		);
 		$map_hash = '-';
@@ -234,7 +238,7 @@ final class Prebuilt {
 		if ( is_array( $stored ) && ( $stored['key'] ?? null ) === $key && is_string( $stored['id'] ?? null ) ) {
 			return $id = $stored['id']; // phpcs:ignore Squiz.PHP.DisallowMultipleAssignments.Found -- Keep the assignment and its test together.
 		}
-		$id = self::compute_id( $trees, $map_hash );
+		$id = self::compute_id( $trees, $map_hash, $mu_plugins );
 		update_option(
 			'sp_prebuilt_id',
 			array(
@@ -246,8 +250,11 @@ final class Prebuilt {
 		return $id;
 	}
 
-	/** @param ?array{app: string, runtime: string} $trees */
-	private static function compute_id( ?array $trees, string $map_hash ): string {
+	/**
+	 * @param ?array{app: string, runtime: string} $trees
+	 * @param list<string> $mu_plugins
+	 */
+	private static function compute_id( ?array $trees, string $map_hash, array $mu_plugins ): string {
 		$hash = hash_init( 'sha256' );
 		if ( null !== $trees ) {
 			hash_update( $hash, 'app:' . $trees['app'] . "\nruntime:" . $trees['runtime'] . "\n" );
@@ -274,7 +281,7 @@ final class Prebuilt {
 		$plugins = array( ...(array) get_option( 'active_plugins', array() ), ...array_keys( (array) get_site_option( 'active_sitewide_plugins', array() ) ) );
 		$plugins = array_values( array_unique( $plugins ) );
 		sort( $plugins );
-		foreach ( wp_get_mu_plugins() as $mu ) {
+		foreach ( $mu_plugins as $mu ) {
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- An optional MU plugin can disappear while computing the cache key.
 			hash_update( $hash, 'mu:' . basename( $mu ) . ':' . (string) @hash_file( 'sha256', $mu ) . "\n" );
 		}

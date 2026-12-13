@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace SpacePress\Wp;
 
+use SpacePress\Access;
 use SpacePress\Html;
+use SpacePress\HttpError;
 use SpacePress\JsObject;
 use SpacePress\Render\Halt;
 use SpacePress\Seam;
@@ -44,7 +46,7 @@ final class ContentPages {
 	/** @var array<int, string> post id => route id, for this build's routes */
 	private ?array $byPost = null; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.PropertyNotSnakeCase -- Preserve the existing PHP property name.
 
-	/** @param array<string, array{path: string, slug: string, title: string, description: ?string, status: string, digest: string}> $pages */
+	/** @param array<string, array{path: string, slug: string, title: string, description: ?string, status: string, digest: string, file?: string, sourceHash?: string, guarded?: bool, fixed?: array}> $pages */
 	private function __construct( private readonly Plugin $plugin, private readonly array $pages ) {
 	}
 
@@ -59,6 +61,18 @@ final class ContentPages {
 		if ( Runtime::installs() ) {
 			add_action( 'init', array( $self, 'store' ), 2 );
 		}
+		// Preserve the original before the first edit. Core ignores autosaves when
+		// comparing with the latest revision and skips an unchanged document.
+		add_action(
+			'pre_post_update',
+			static function ( int $id, array $data ) use ( $self ): void {
+				if ( 'page' === $data['post_type'] && null !== $self->routeOf( $id ) ) {
+					wp_save_post_revision( $id );
+				}
+			},
+			10,
+			2
+		);
 		add_filter( 'page_link', array( $self, 'link' ), 10, 2 );
 		add_action( 'template_redirect', array( $self, 'canonical' ), 0 );
 		// The route renders the twin; the stored Page is listed once, under the app's pages.
@@ -71,7 +85,7 @@ final class ContentPages {
 		return 'sp_' . $this->plugin->schema->name() . '_content';
 	}
 
-	/** @return array{builds: list<string>, pages: array<string, array{post: int, applied: list<string>, stored: string}>} */
+	/** @return array{builds: list<string>, pages: array<string, array{post: int, applied: list<string>, stored: string, sourceHash?: ?string, status?: string}>} */
 	private function state( bool $fresh = false ): array {
 		if ( $fresh ) {
 			wp_cache_delete( $this->option(), 'options' );
@@ -155,6 +169,15 @@ final class ContentPages {
 			$entry   = $state['pages'][ $route ] ?? null;
 			$applied = $entry['applied'] ?? array();
 			if ( in_array( $page['digest'], $applied, true ) ) {
+				// Pre-sync builds recorded only the page digest. An unchanged latest digest
+				// identifies its source, even if an editor has since changed the stored Page.
+				if ( isset( $page['sourceHash'] ) && end( $applied ) === $page['digest'] ) {
+					$state['pages'][ $route ]['sourceHash'] = $page['sourceHash'];
+					$post                                   = get_post( $entry['post'] );
+					if ( $post instanceof \WP_Post && self::fingerprint( $post ) !== $entry['stored'] && self::matches_source( $route, $page, $post ) ) {
+						$state['pages'][ $route ]['stored'] = self::fingerprint( $post );
+					}
+				}
 				continue;
 			}
 			$file    = 'the page.md at ' . $route;
@@ -176,8 +199,14 @@ final class ContentPages {
 				continue;
 			}
 			if ( null !== $entry && ( ! $post instanceof \WP_Post || self::fingerprint( $post ) !== $entry['stored'] ) ) {
-				// Someone changed the Page (or trashed or deleted it): the site's version stays.
-				error_log( "[spacepress] $file changed, but its Page was edited on the site; the site keeps its version" );
+				// A publish of the exact source exported by sync establishes a fresh base without
+				// rewriting the post. An editor saving again meanwhile keeps the newer revision.
+				if ( $post instanceof \WP_Post && self::matches_source( $route, $page, $post ) ) {
+					$state['pages'][ $route ]['stored']     = self::fingerprint( $post );
+					$state['pages'][ $route ]['sourceHash'] = $page['sourceHash'];
+				} else {
+					error_log( "[spacepress] $file changed, but its Page was edited on the site; the site keeps its version" );
+				}
 				$state['pages'][ $route ]['applied'] = $history;
 				$state['pages'][ $route ]['status']  = $page['status'];
 				if ( $post instanceof \WP_Post ) {
@@ -209,10 +238,11 @@ final class ContentPages {
 				)
 			);
 			$state['pages'][ $route ] = array(
-				'post'    => $id,
-				'applied' => $history,
-				'stored'  => self::fingerprint( get_post( $id ) ),
-				'status'  => $page['status'],
+				'post'       => $id,
+				'applied'    => $history,
+				'stored'     => self::fingerprint( get_post( $id ) ),
+				'sourceHash' => $page['sourceHash'] ?? null,
+				'status'     => $page['status'],
 			);
 			// Each Page as it lands: a failure later in the loop leaves no Page the record doesn't know.
 			$this->keep( $state );
@@ -290,6 +320,107 @@ final class ContentPages {
 		return null === $post ? '' : substr( hash( 'sha256', (string) wp_json_encode( array( $post->post_title, $post->post_excerpt, $post->post_content, $post->post_status ) ) ), 0, 16 );
 	}
 
+	/** Scope automatic source export to editable, published, unprotected app pages. */
+	public static function can_export(): bool {
+		// An app-defined pages collection owns its own row and field access, including sync.
+		return null !== self::$instance && is_user_logged_in() && null !== CoreAccess::viewer()
+			&& current_user_can( 'edit_pages' ) && AgentScope::may( 'personal' ) && null === CoreAccess::collection( 'page' );
+	}
+
+	private static function exportable( array $page, \WP_Post $post ): bool {
+		return isset( $page['file'], $page['sourceHash'] ) && ( 'publish' === $page['status']
+			|| ( 'draft' === $page['status'] && false === ( $page['guarded'] ?? true ) ) )
+			&& 'page' === $post->post_type && 'publish' === $post->post_status && '' === $post->post_password;
+	}
+
+	private static function matches_source( string $route, array $page, \WP_Post $post ): bool {
+		if ( ! self::exportable( $page, $post ) ) {
+			return false;
+		}
+		try {
+			return hash_equals( $page['sourceHash'], hash( 'sha256', self::source( $route, $page, $post ) ) );
+		} catch ( HttpError ) {
+			// A Page that cannot be exported still belongs to the site. Leave it untouched.
+			return false;
+		}
+	}
+
+	/** Rebuild the source from the saved editor fields and the route's code-owned metadata. */
+	private static function source( string $route, array $page, \WP_Post $post ): string {
+		if ( '' === trim( $post->post_title ) ) {
+			throw new HttpError( 422, 'not_representable', "Give the Page at $route a title before syncing." );
+		}
+		$fields = array( 'title' => $post->post_title );
+		if ( str_starts_with( $route, 'id:' ) ) {
+			$fields['id'] = substr( $route, 3 );
+		}
+		if ( '' !== trim( $post->post_excerpt ) ) {
+			$fields['description'] = $post->post_excerpt;
+		}
+		$text = "---\n";
+		foreach ( $fields + $page['fixed'] as $name => $value ) {
+			$text .= $name . ': ' . wp_json_encode( $value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) . "\n";
+		}
+		return $text . "---\n\n" . self::source_body( $post->post_content );
+	}
+
+	/** Serialized blocks can contain Markdown too. Only use them if a rebuild preserves the document. */
+	private static function source_body( string $blocks ): string {
+		try {
+			$body = Markdown::fromBlocks( $blocks );
+			// The page compiler consumes an opening H1 equal to the title.
+			if ( ! preg_match( '/^\s*# /', $body ) ) {
+				return $body;
+			}
+			$failure = new HttpError( 422, 'not_representable', 'The opening heading cannot be preserved in page.md.' );
+		} catch ( HttpError $error ) {
+			if ( 422 !== $error->status ) {
+				throw $error;
+			}
+			$failure = $error;
+		}
+		try {
+			if ( has_blocks( $blocks ) && ! preg_match( '/^\s*# /', $blocks ) && Markdown::key( Markdown::toBlocks( $blocks ) ) === Markdown::key( $blocks ) ) {
+				return $blocks;
+			}
+		} catch ( HttpError ) {
+			// Report the original conversion failure.
+		}
+		throw $failure;
+	}
+
+	/** Each page of this read examines a bounded slice of the build, including unchanged routes. */
+	public static function changes( array $query ): array {
+		if ( ! self::can_export() ) {
+			throw Access::deny( CoreAccess::viewer()?->user, 'sync pages' );
+		}
+		$after = filter_var( $query['after'] ?? 0, FILTER_VALIDATE_INT, array( 'options' => array( 'min_range' => 0 ) ) );
+		if ( false === $after ) {
+			throw HttpError::invalidInput( 'Expected a non-negative offset', '/after' );
+		}
+		$self    = self::$instance;
+		$state   = $self->state();
+		$records = array();
+		foreach ( array_slice( $self->pages, $after, 50, true ) as $route => $page ) {
+			$entry = $state['pages'][ $route ] ?? null;
+			$post  = null === $entry ? null : get_post( $entry['post'] );
+			if ( ! $post instanceof \WP_Post || ! self::exportable( $page, $post ) || self::fingerprint( $post ) === $entry['stored']
+				|| ! current_user_can( 'read_post', $post->ID ) || ! current_user_can( 'edit_post', $post->ID ) ) {
+				continue;
+			}
+			$records[] = array(
+				'file'   => $page['file'],
+				'base'   => $entry['sourceHash'] ?? null,
+				'source' => self::source( $route, $page, $post ),
+			);
+		}
+
+		return array(
+			'records' => $records,
+			'next'    => $after + 50 < count( $self->pages ) ? $after + 50 : null,
+		);
+	}
+
 	// ------------------------------------------------------------------ lookups
 
 	private function routeOf( int $post ): ?string { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Preserve the existing PHP method name.
@@ -348,7 +479,12 @@ final class ContentPages {
 
 	/** The compiled component of a `page.md` route: the Page's title and content as WordPress renders them. */
 	public static function html( string $route ): Html {
-		$post  = self::$instance?->visible( $route ) ?? Halt::notFound();
+		$post = self::$instance?->visible( $route ) ?? Halt::notFound();
+		return self::page_html( $post );
+	}
+
+	/** The same document markup for a native Page using a compiled layout. */
+	public static function page_html( \WP_Post $post ): Html {
 		$title = '<h1 class="wp-block-post-title">' . Html::escape( $post->post_title ) . '</h1>';
 		if ( '' !== $post->post_password && ! self::editor( $post ) ) {
 			return Html::raw( $title . '<div class="entry-content wp-block-post-content"><p>' . esc_html__( 'This content is password protected.' ) . '</p></div>' );

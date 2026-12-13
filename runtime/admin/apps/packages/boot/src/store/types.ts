@@ -292,7 +292,16 @@ export interface CustomDashboardDefinition {
 /**
  * Dashboard context data from plugins via filter.
  */
+export interface PageEditing {
+	postId: string;
+	postType: string;
+	block: number | null;
+	styles: string[];
+	history: boolean;
+}
+
 export interface DashboardContext {
+	inplace?: PageEditing | null;
 	dashboard_widget_types?: RegisteredDashboardWidgetType[];
 	dashboard_default_layout?: DashboardWidget<unknown>[];
 	declarative_widgets?: DeclarativeWidgetDefinition[];
