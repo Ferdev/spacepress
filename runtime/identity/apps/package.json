@@ -10,9 +10,11 @@
   },
   "dependencies": {
     "@simplewebauthn/browser": "13.3.0",
-    "@wordpress/components": "40.1.0",
-    "@wordpress/dataviews": "19.0.0",
-    "@wordpress/theme": "2.1.0",
+    "@wordpress/components": "45.1.0",
+    "@wordpress/compose": "9.3.0",
+    "@wordpress/dataviews": "22.2.0",
+    "@wordpress/theme": "5.1.0",
+    "@wordpress/ui": "0.28.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "zod": "4.6.4"

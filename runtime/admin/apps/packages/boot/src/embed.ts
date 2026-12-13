@@ -32,7 +32,8 @@ const KEYS = [ 'embed', 'theme' ] as const;
 const COLOR_ROLES = [
 	'background', 'foreground', 'muted', 'muted-hover', 'muted-foreground',
 	'card', 'popover', 'field', 'border', 'input', 'ring',
-	'primary', 'primary-foreground', 'destructive', 'destructive-text', 'destructive-soft',
+	'primary', 'primary-foreground', 'destructive', 'destructive-foreground',
+	'destructive-text', 'destructive-soft',
 ] as const;
 
 let embedded = false;

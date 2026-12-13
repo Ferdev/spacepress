@@ -2,11 +2,11 @@
  * @spacepress/admin-ui — shared WordPress Design System theme.
  * Resolve host overrides before Spacefast roles and standalone defaults.
  * The chip selector is the only control without a popup slot. Scope its
- * portaled WPDS provider to the open multi-select, including empty results.
+ * portaled listbox to the open multi-select, including empty results.
  * Other popups carry .sp-ui-root. Gutenberg's canvas has its own document.
  */
 :where(.sp-ui-root, html:has(> body.spacepress-admin)),
-:where(body:has(.sp-ui-chip-select [aria-expanded="true"]) [data-wpds-corner-radius]:has([aria-multiselectable="true"])) {
+:where(body:has(.sp-ui-chip-select [aria-expanded="true"]) [role="presentation"]:has(> [role="listbox"][aria-multiselectable="true"])) {
   --sp-bg: var(--sp-admin-background, var(--background, light-dark(#fff, #141414)));
   --sp-fg: var(--sp-admin-foreground, var(--foreground, light-dark(#141414, #fff)));
   --sp-muted: var(--sp-admin-muted, var(--muted, light-dark(#1414140f, #ffffff1a)));
@@ -68,8 +68,22 @@
   );
 }
 
+/* Inherit the nearest theme marker, even when it overrides the document.
+   Only admin surfaces consume it. Leave the host and editor canvas alone. */
+:where(.dark, .sp-admin-theme-dark), [data-theme="dark"] {
+  --sp-ui-color-scheme: dark;
+}
+
+:where(.light, .sp-admin-theme-light), [data-theme="light"] {
+  --sp-ui-color-scheme: light;
+}
+
+:where(.sp-ui-root),
+:where(body:has(.sp-ui-chip-select [aria-expanded="true"]) [role="presentation"]:has(> [role="listbox"][aria-multiselectable="true"])) {
+  color-scheme: var(--sp-ui-color-scheme, light dark);
+}
+
 :where(.sp-ui-root) {
-  color-scheme: light dark;
   color: var(--sp-fg);
   background: var(--sp-bg);
   font-family: var(--sp-font-sans);
@@ -78,22 +92,11 @@
   box-sizing: border-box;
 }
 
-:where(.dark, [data-theme="dark"], .sp-admin-theme-dark) :where(.sp-ui-root) {
-  color-scheme: dark;
-}
-
-:where(.light, [data-theme="light"], .sp-admin-theme-light) :where(.sp-ui-root) {
-  color-scheme: light;
-}
-
-.sp-ui-root[data-theme="dark"] { color-scheme: dark; }
-.sp-ui-root[data-theme="light"] { color-scheme: light; }
-
 /* ThemeProvider assigns inline colors on the document and on nested
    providers (including portals). Override just those semantic tokens here.
    WPDS still owns interaction, loading, focus and forced-color rules. */
 :is(.sp-ui-root, html:has(> body.spacepress-admin)),
-:where(body:has(.sp-ui-chip-select [aria-expanded="true"]) [data-wpds-corner-radius]:has([aria-multiselectable="true"])),
+:where(body:has(.sp-ui-chip-select [aria-expanded="true"]) [role="presentation"]:has(> [role="listbox"][aria-multiselectable="true"])),
 :is(.sp-ui-root, html:has(> body.spacepress-admin)) [data-wpds-corner-radius] {
   --wpds-typography-font-family-body: var(--sp-font-sans);
   --wpds-typography-font-family-heading: var(--sp-font-sans);
@@ -122,6 +125,9 @@
   --wpds-color-foreground-content-neutral: var(--sp-fg) !important;
   --wpds-color-foreground-content-neutral-weak: var(--sp-muted-fg) !important;
 
+  --wpds-color-background-interactive-neutral: var(--sp-field) !important;
+  --wpds-color-background-interactive-neutral-active: var(--sp-field) !important;
+  --wpds-color-background-interactive-neutral-disabled: var(--sp-muted) !important;
   --wpds-color-background-interactive-neutral-strong: var(--sp-muted) !important;
   --wpds-color-background-interactive-neutral-strong-active: var(--sp-muted-hover) !important;
   --wpds-color-background-interactive-neutral-strong-disabled: var(--sp-muted) !important;
@@ -274,10 +280,18 @@
   --wpds-color-background-interactive-neutral-weak-active: var(--sp-destructive-soft);
 }
 
-/* Menu labels inherit the list color until the item is highlighted. */
-.sp-ui-menu .sp-ui-delete:not([aria-disabled="true"]) {
-  --wpds-color-background-interactive-brand-weak-active: var(--sp-destructive-soft);
-  color: var(--sp-destructive-text);
+/* Preserve the selected color pair on highlighted menu and picker items.
+   Forced colors supplies its own Highlight and HighlightText pair. */
+.sp-ui-menu,
+body:has(.sp-ui-chip-select [aria-expanded="true"]) [role="presentation"]:has(> [role="listbox"][aria-multiselectable="true"]) {
+  --sp-primary-hover: var(--sp-primary);
+}
+
+@media (forced-colors: none) {
+  .sp-ui-menu .sp-ui-delete:not([aria-disabled="true"]) {
+    --wpds-color-background-interactive-brand-strong-active: var(--sp-destructive-soft);
+    color: var(--sp-destructive-text);
+  }
 }
 
 /* Standalone navigation recovery uses a plain anchor inside a notice. */
@@ -764,8 +778,9 @@
 
 .sp-ui-calendar {
   --wpds-color-background-interactive-neutral-strong: var(--sp-primary);
-  --wpds-color-background-interactive-neutral-strong-active: var(--sp-primary-hover);
+  --wpds-color-background-interactive-neutral-strong-active: var(--sp-primary);
   --wpds-color-foreground-interactive-neutral-strong: var(--sp-primary-fg);
+  --wpds-color-foreground-interactive-neutral-strong-active: var(--sp-primary-fg);
   display: grid;
   justify-content: center;
   margin-bottom: 16px;

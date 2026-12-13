@@ -1,5 +1,5 @@
 import { arrowLeft } from "@wordpress/icons";
-import { Button, Icon, Link, LinkButton, Notice } from "@wordpress/ui";
+import { Button, Icon, Link, ButtonLink, Notice } from "@wordpress/ui";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { buttonProps } from "./buttonProps.js";
@@ -32,7 +32,7 @@ function documentHeader(
   const back =
     onBack &&
     (backHref ? (
-      <LinkButton
+      <ButtonLink
         {...props}
         href={backHref}
         onClick={(event) => {
@@ -49,7 +49,7 @@ function documentHeader(
         }}
       >
         {icon}
-      </LinkButton>
+      </ButtonLink>
     ) : (
       <Button {...props} type="button" onClick={onBack}>
         {icon}
@@ -199,7 +199,6 @@ export function NewDocumentView({
           !canCreate ? (
             <Notice.Root
               intent="warning"
-              spokenMessage={null}
               icon={null}
               role="alert"
               className="sp-ui-notice sp-ui-notice-warning"
@@ -306,9 +305,9 @@ function RecordEditor({
 
   const url = client.viewLink(c, saved?.initial === row ? saved.row : row);
   const view = url && (renderViewLink ? renderViewLink(url) : (
-    <LinkButton {...buttonProps("secondary", "compact")} href={url} openInNewTab rel="noopener noreferrer">
+    <ButtonLink {...buttonProps("secondary", "compact")} href={url} openInNewTab rel="noopener noreferrer">
       View
-    </LinkButton>
+    </ButtonLink>
   ));
   return (
     <div className="sp-ui-root sp-ui-page">

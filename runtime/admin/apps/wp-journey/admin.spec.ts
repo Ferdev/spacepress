@@ -33,6 +33,52 @@ async function openInspector(page: Page) {
 	await expect(toggle).toBeVisible();
 	if (await toggle.getAttribute('aria-pressed') !== 'true') await toggle.click();
 }
+test('Identity tabs support keyboard navigation and preserve the application draft', async ({page}) => {
+	await page.goto(`${site}/wp-admin/new/identity`);
+	await submitSignIn(page, 'admin', 'spacepress-test-admin');
+	const people = page.getByRole('tab', {name: 'People'});
+	const apps = page.getByRole('tab', {name: 'Applications'});
+	await expect(people).toHaveAttribute('aria-selected', 'true');
+	await people.press('ArrowRight');
+	await page.keyboard.press('ArrowRight');
+	await expect(apps).toBeFocused();
+	await apps.press('Enter');
+	const panel = page.getByRole('tabpanel', {name: 'Applications'});
+	const name = panel.getByRole('textbox', {name: 'Name', exact: true});
+	await name.fill('Field Journal');
+	await expect(panel.getByRole('button', {name: 'Add Application'})).toBeDisabled();
+	const search = panel.getByPlaceholder('Search', {exact: false});
+	await search.fill(harness.identity.clientId);
+	await expect(panel.getByRole('row').filter({ hasText: harness.identity.clientId })).toContainText(`${site}/auth/callback`);
+	const refreshed = page.waitForResponse((response) =>
+		decodeURIComponent(response.url()).includes('spacepress-identity/v1/admin/applications')
+	);
+	await page.getByRole('button', {name: 'Refresh', exact: true}).click();
+	await refreshed;
+	await expect(search).toHaveValue(harness.identity.clientId);
+	await expect(name).toHaveValue('Field Journal');
+	await page.setViewportSize({width: 1024, height: 768});
+	const pane = panel.locator('.dataviews-layout__container');
+	await expect.poll(() => pane.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+	await expect(search).toHaveValue(harness.identity.clientId);
+	await page.setViewportSize({width: 1440, height: 1000});
+	await people.click();
+	await expect(page.getByRole('tabpanel', {name: 'People'}).getByRole('table')).toBeVisible();
+	await page.setViewportSize({width: 390, height: 844});
+	await apps.click();
+	await expect(name).toHaveValue('Field Journal');
+	await expect(name).toBeInViewport({ ratio: 1 });
+	const mobileApp = panel.getByRole('row').filter({ hasText: harness.identity.clientId });
+	await expect(mobileApp).toContainText(`${site}/auth/callback`);
+	const actions = mobileApp.getByRole('button', { name: 'Actions' });
+	await actions.click();
+	await expect(page.getByRole('menuitem', {name: 'Disable application'})).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(actions).toBeInViewport({ ratio: 1 });
+	await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	await page.screenshot({path: test.info().outputPath('identity-applications.png'), animations: 'disabled'});
+});
+
 test('normal WordPress login reaches the shipped admin and root navigation', async ({
 	page,
 }) => {
@@ -136,8 +182,21 @@ if (!subdir) {
 		await expect(create).toBeEnabled();
 		await expect(create).toHaveCSS('background-color', 'rgb(30, 254, 87)');
 		await page.emulateMedia({ colorScheme: 'dark' });
-		await expect(page.locator('.sp-ui-page')).toHaveCSS('background-color', 'rgb(20, 20, 20)');
+		const collection = page.locator('.sp-ui-page');
+		await expect(collection).toHaveCSS('background-color', 'rgb(20, 20, 20)');
 		await expect(create).toHaveCSS('color', 'rgb(20, 20, 20)');
+
+		// A nearer theme overrides the document without restyling the host.
+		const shell = page.locator('.spacepress-admin-layout');
+		await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+		await expect(collection).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+		const hostScheme = await shell.evaluate((el) => getComputedStyle(el).colorScheme);
+		await shell.evaluate((el) => el.setAttribute('data-theme', 'dark'));
+		await expect(collection).toHaveCSS('background-color', 'rgb(20, 20, 20)');
+		await expect(shell).toHaveCSS('color-scheme', hostScheme);
+		await shell.evaluate((el) => el.removeAttribute('data-theme'));
+		await expect(collection).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+		await page.evaluate(() => { delete document.documentElement.dataset.theme; });
 
 		await page.addStyleTag({ content: `:root {
 			--sp-admin-foreground: #fafbfc;
@@ -149,7 +208,8 @@ if (!subdir) {
 			--sp-admin-field: #183048;
 			--sp-admin-ring: #40aaff;
 			--sp-admin-popover: #123456;
-			--sp-admin-destructive: #aa2244;
+			--sp-admin-destructive: #ffccdd;
+			--sp-admin-destructive-foreground: #321021;
 			--sp-admin-destructive-text: #ffccdd;
 		}` });
 		// The shell sits in WordPress's nested sidebar theme, outside the collection.
@@ -174,19 +234,50 @@ if (!subdir) {
 		await actions.click();
 		const menu = page.getByRole('menu');
 		await expect(menu).toHaveCSS('background-color', 'rgb(18, 52, 86)');
+		const edit = menu.getByRole('menuitem', { name: 'Edit', exact: true });
+		await edit.hover();
+		await expect(edit).toHaveCSS('background-color', 'rgb(18, 69, 120)');
+		await expect(edit).toHaveCSS('color', 'rgb(255, 255, 255)');
 		const remove = menu.getByRole('menuitem', { name: 'Delete' });
 		await expect(remove).toHaveCSS('color', 'rgb(255, 204, 221)');
 		await remove.click();
 		const dialog = page.getByRole('alertdialog');
 		await expect(dialog).toHaveCSS('background-color', 'rgb(18, 52, 86)');
 		const confirm = dialog.getByRole('button', { name: 'Delete', exact: true });
-		await expect(confirm).toHaveCSS('background-color', 'rgb(170, 34, 68)');
+		await expect(confirm).toHaveCSS('background-color', 'rgb(255, 204, 221)');
+		await expect(confirm).toHaveCSS('color', 'rgb(50, 16, 33)');
 		await expect(confirm).toHaveCSS('border-radius', '7px');
 		await page.keyboard.press('Escape');
 		await expect(actions).toBeFocused();
 		await page.emulateMedia({ forcedColors: 'active' });
 		await create.focus();
 		await expect(create).toHaveCSS('outline-style', 'solid');
+
+		// Use a fresh document without the palette overrides above. The chip
+		// popup is portaled outside the form, including its empty result.
+		await page.emulateMedia({ colorScheme: 'light', forcedColors: 'none' });
+		await page.goto(`${site}/wp-admin/new/collections/events/${(await event.json()).data.id}`);
+		const kinds = page.getByRole('combobox', { name: 'Kinds' });
+		await expect(kinds).toBeVisible();
+		await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+		await kinds.fill('work');
+		const popup = page.locator('[role="presentation"]:has(> [role="listbox"][aria-multiselectable="true"])');
+		await expect(page.getByRole('option', { name: 'workshop' })).toHaveCSS('color', 'rgb(255, 255, 255)');
+		await expect(popup).toHaveCSS('background-color', 'rgb(41, 41, 41)');
+		await kinds.fill('no matches');
+		await expect(page.getByText('No results found.')).toBeVisible();
+		await expect(popup).toHaveCSS('background-color', 'rgb(41, 41, 41)');
+		await page.keyboard.press('Escape');
+
+		// A darker hover background would push this pair below 4.5:1.
+		await page.addStyleTag({ content: ':root { --sp-admin-primary: #777; --sp-admin-primary-foreground: #000; }' });
+		await page.getByRole('button', { name: /^Starts At/i }).click();
+		await page.getByRole('gridcell').getByRole('button').first().click();
+		const selected = page.getByRole('gridcell', { selected: true }).getByRole('button');
+		await selected.hover();
+		await expect(selected).toHaveCSS('color', 'rgb(0, 0, 0)');
+		await expect.poll(() => selected.evaluate((el) => getComputedStyle(el, '::before').backgroundColor))
+			.toBe('rgb(119, 119, 119)');
 	});
 
 	test('collection and table creation, native editing, save and reload persist through REST', async ({

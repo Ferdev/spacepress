@@ -6,11 +6,11 @@ import {
   Checkbox,
   EmptyState,
   Icon,
-  Input,
   Link,
   Menu,
   Notice,
   Popover,
+  SearchInput,
   Tabs,
 } from "@wordpress/ui";
 import {
@@ -349,8 +349,7 @@ function ListSearch({
     return () => clearTimeout(timer);
   }, [draft, search]);
   return (
-    <Input
-      type="search"
+    <SearchInput
       className="sp-ui-search"
       placeholder={`Search ${label.toLowerCase()}…`}
       aria-label={`Search ${label}`}
@@ -698,7 +697,6 @@ export function CollectionListView({
         <div className="sp-ui-body" style={{ paddingBottom: 0 }}>
           <Notice.Root
             intent="error"
-            spokenMessage={null}
             icon={null}
             role="alert"
             className="sp-ui-notice sp-ui-notice-error"

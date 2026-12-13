@@ -265,7 +265,6 @@ export function DocumentForm({
                 <Notice.Root
                   intent="success"
                   icon={null}
-                  spokenMessage={null}
                   role="status"
                   className="sp-ui-notice sp-ui-saved"
                 >
@@ -283,7 +282,6 @@ export function DocumentForm({
         {scheduleMessage || error ? (
           <Notice.Root
             intent="error"
-            spokenMessage={null}
             icon={null}
             role="alert"
             className="sp-ui-notice sp-ui-notice-error"
@@ -294,7 +292,6 @@ export function DocumentForm({
         {showSaved && !header ? (
           <Notice.Root
             intent="success"
-            spokenMessage={null}
             icon={null}
             role="status"
             className="sp-ui-notice sp-ui-notice-success"

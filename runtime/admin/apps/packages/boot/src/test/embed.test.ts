@@ -96,11 +96,13 @@ describe( 'embed mode', () => {
 			embed.configureEmbed( { embed: true, theme: 'dark' } );
 			send( {
 				primary: '#198d46', background: 'var(--other)', input: 'inherit',
+				'destructive-foreground': '#321021',
 				'destructive-text': 'rgb(194,\n 23, 18)',
 				ring: 'not-a-color', font: 'red', field: 'url(/image)',
 			} );
 			const color = ( role: string ) => root.style.getPropertyValue( `--sp-admin-${ role }` );
 			expect( color( 'primary' ) ).toBe( '#198d46' );
+			expect( color( 'destructive-foreground' ) ).toBe( '#321021' );
 			expect( color( 'destructive-text' ) ).toContain( '194' );
 			for ( const role of [ 'background', 'input', 'ring', 'font', 'field' ] ) {
 				expect( color( role ) ).toBe( '' );

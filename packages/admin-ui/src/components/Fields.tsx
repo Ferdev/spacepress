@@ -259,11 +259,15 @@ function ReferenceField({
               : "No matching records"}
           </Combobox.Empty>
           <Combobox.List aria-label={column.label}>
-            {(option: { value: string; label: string }) => (
-              <Combobox.Item key={option.value} value={option}>
-                {option.label}
-              </Combobox.Item>
-            )}
+            <Combobox.ListBody>
+              <Combobox.Collection>
+                {(option: { value: string; label: string }) => (
+                  <Combobox.Item key={option.value} value={option}>
+                    <Combobox.ItemLabel>{option.label}</Combobox.ItemLabel>
+                  </Combobox.Item>
+                )}
+              </Combobox.Collection>
+            </Combobox.ListBody>
           </Combobox.List>
         </Combobox.Popup>
       </Combobox.Root>
@@ -273,7 +277,6 @@ function ReferenceField({
       {options.kind === "error" ? (
         <Notice.Root
           intent="warning"
-          spokenMessage={null}
           icon={null}
           role="alert"
           className="sp-ui-notice sp-ui-notice-warning"
@@ -356,7 +359,6 @@ function FileField({
       {state.kind === "error" ? (
         <Notice.Root
           intent="warning"
-          spokenMessage={null}
           icon={null}
           role="alert"
           className="sp-ui-notice sp-ui-notice-warning"
@@ -367,7 +369,6 @@ function FileField({
       {error ? (
         <Notice.Root
           intent="error"
-          spokenMessage={null}
           icon={null}
           role="alert"
           className="sp-ui-notice sp-ui-notice-error"
@@ -539,10 +540,14 @@ function SelectField({
           {value ? optionLabel(value) : "—"}
         </Select.Trigger>
         <Select.Popup className="sp-ui-root sp-ui-menu">
-          {!required ? <Select.Item value={null}>—</Select.Item> : null}
+          {!required ? (
+            <Select.Item value={null}>
+              <Select.ItemLabel>—</Select.ItemLabel>
+            </Select.Item>
+          ) : null}
           {options.map((option) => (
             <Select.Item key={option} value={option}>
-              {optionLabel(option)}
+              <Select.ItemLabel>{optionLabel(option)}</Select.ItemLabel>
             </Select.Item>
           ))}
         </Select.Popup>

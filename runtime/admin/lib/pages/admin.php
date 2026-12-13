@@ -336,7 +336,9 @@ $sp_admin_render_home = ! $sp_admin_context['embed']
 	&& is_readable( SP_ADMIN_PLUGIN_DIR . 'build/home.php' )
 	&& is_readable( SP_ADMIN_PLUGIN_DIR . 'build/home.css' );
 if ( $sp_admin_render_home ) {
-	wp_enqueue_style( 'spacepress-admin-home', SP_ADMIN_PLUGIN_URL . 'build/home.css', array(), SP_ADMIN_VERSION );
+	$sp_admin_manifest = SP_ADMIN_PLUGIN_DIR . 'build/.manifest.json';
+	$sp_admin_version  = is_readable( $sp_admin_manifest ) ? wp_json_file_decode( $sp_admin_manifest )->sources ?? SP_ADMIN_VERSION : SP_ADMIN_VERSION;
+	wp_enqueue_style( 'spacepress-admin-home', SP_ADMIN_PLUGIN_URL . 'build/home.css', array(), $sp_admin_version );
 }
 
 // Enqueue the SpacePress Admin SPA itself.

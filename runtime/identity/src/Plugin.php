@@ -1299,20 +1299,27 @@ final class Plugin {
 			esc_url( rest_url( Api::apiNamespace() . '/admin/' ) ) .
 			'" data-nonce="' .
 			esc_attr( wp_create_nonce( 'wp_rest' ) ) .
+			'" data-dashboard="' .
+			esc_url( defined( 'SP_ADMIN_PLUGIN_DIR' ) && function_exists( 'sp_admin_url' ) ? sp_admin_url() : admin_url() ) .
+			'" data-portal="' .
+			esc_url( home_url( '/identity' ) ) .
 			'" data-site="' .
 			esc_attr( get_bloginfo( 'name' ) ) .
 			'"></div>';
+		// Invalidate both halves of the admin UI together on a frontend rebuild.
+		$manifest = dirname( $file ) . '/build/.manifest.json';
+		$version  = is_readable( $manifest ) ? wp_json_file_decode( $manifest )->sources ?? self::VERSION : self::VERSION;
 		wp_enqueue_style(
 			'spacepress-identity-admin',
 			plugins_url( 'build/admin.css', $file ),
 			array(),
-			self::VERSION,
+			$version,
 		);
 		wp_enqueue_script(
 			'spacepress-identity-admin',
 			plugins_url( 'build/admin.js', $file ),
 			array(),
-			self::VERSION,
+			$version,
 			true,
 		);
 	}
