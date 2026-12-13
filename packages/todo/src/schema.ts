@@ -174,6 +174,7 @@ export function createTasksCollection<TBuckets extends TodoBucketsKind = TodoBuc
   return tasks;
 }
 
+/** @deprecated Scheduled for removal. Use meta for public identity and set view defaults in your app. */
 export function createTodoSettings() {
   return global(
     {

@@ -224,7 +224,9 @@ test("Wapuu identifies the site in the header, footer and browser tab", async (t
     const footer = page.getByRole("contentinfo").getByRole("link", { name: "SpacePress", exact: true });
     const src = await header.locator("img").getAttribute("src");
     assert.equal(await footer.locator("img").getAttribute("src"), src);
-    for (const url of [src, await page.locator('link[rel="icon"]').getAttribute("href")]) {
+    const icons = await page.locator('link[rel="icon"]').evaluateAll((links) => links.map((link) => link.href));
+    assert.ok(icons.length > 0, "WordPress advertises the configured site icon");
+    for (const url of new Set([src, ...icons])) {
       const response = await page.request.get(url);
       assert.deepEqual(await response.body(), logo);
     }

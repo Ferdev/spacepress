@@ -102,7 +102,7 @@ export interface PublicMeta {
   logo?: string;
   /** Default: the first of `favicon.ico|svg|png`, `public/favicon.*`, `<dir>/app/favicon.ico` or `<dir>/app/icon.svg|png`. */
   favicon?: string;
-  /** Default: `opengraph-image.png`, `public/opengraph-image.png`, `public/og.png`, else a card the build draws from `title`. */
+  /** A project image, HTTPS URL, or site-relative card route such as `/share/card`. Default: `opengraph-image.png`, `public/opengraph-image.png`, `public/og.png`, else a card the build draws from `title`. */
   ogImage?: string;
 }
 
@@ -196,7 +196,7 @@ export interface FieldUi {
 }
 
 /**
- * A column definition inside `collection(...)`, `global(...)`, or a structured field.
+ * A column definition inside `collection(...)`, `table(...)`, or a structured field.
  * Builders are immutable: each modifier returns a new builder.
  *
  * - `TData`       — the TS value type (select union, `json<T>()`, sub-field shapes, ...)
@@ -521,7 +521,7 @@ export interface KindUi<TCol extends string = string> {
   hidden?: boolean;
 }
 
-/** Admin presentation options for a global. */
+/** @deprecated Scheduled for removal alongside `global()`. */
 export interface GlobalUi {
   icon?: string;
   description?: string;
@@ -1215,10 +1215,12 @@ export type KindApi<TSchema extends Schema, TRels, K extends keyof TSchema> = Re
   };
 };
 
+/** @deprecated Scheduled for removal alongside `global()`. */
 export interface ReadOnlyGlobalApi<G extends AnyGlobal> {
   get(): Promise<G["$inferSelect"]>;
 }
 
+/** @deprecated Scheduled for removal alongside `global()`. */
 export interface GlobalApi<G extends AnyGlobal> extends ReadOnlyGlobalApi<G> {
   update(patch: G["$inferUpdate"]): Promise<G["$inferSelect"]>;
 }
@@ -1579,7 +1581,7 @@ export declare function mutation<F extends (ctx: MutationCtx, input: any) => unk
   handler: F,
 ): Action<HandlerInput<F>, Awaited<ReturnType<F>>>;
 
-/** A singleton record (site settings, footer links): `GET/PATCH <prefix>/globals/<name>`, `db.globals.<key>`. */
+/** @deprecated Scheduled for removal. Use `defineConfig({ meta })` for public site identity. */
 export interface Global<TName extends string = string, TFields extends FieldsConfig = FieldsConfig> {
   readonly [globalBrand]: { name: TName; fields: TFields };
   readonly $name: TName;
@@ -1589,12 +1591,12 @@ export interface Global<TName extends string = string, TFields extends FieldsCon
   readonly $inferUpdate: Partial<SelectShape<TFields>>;
 }
 
+/** @deprecated Scheduled for removal alongside `global()`. */
 export type AnyGlobal = Global<string, FieldsConfig>;
 
 /**
- * Defines a global, named by its export: `export const settings = global({ ... })`. Fields use the
- * column builders with the sub-field restrictions, and no `.unique()`/`slug()`/`blocks()`; a
- * required field needs a default. Default access: `read: "anyone"`, `update: "editor"`.
+ * @deprecated Scheduled for removal. Use `defineConfig({ meta })` for public site identity.
+ * Keep app defaults in TypeScript and use a collection or table for editable records.
  */
 export declare function global<TFields extends FieldsConfig>(
   fields: TFields,
@@ -1607,7 +1609,7 @@ export declare function global<TFields extends FieldsConfig>(
 ): Global<string, TFields>;
 
 /**
- * What `defineConfig` takes. Kinds, globals, file buckets, actions and jobs aren't listed here: each
+ * What `defineConfig` takes. Kinds, file buckets, actions and jobs aren't listed here: each
  * registers by its export, from `spacepress.config.ts` or any file under `sp/` (docs/spec/spec.md §1.1).
  */
 export interface ConfigInput<TLocales extends LocalesConfig = LocalesConfig> {
@@ -1675,7 +1677,7 @@ export interface ConfigInput<TLocales extends LocalesConfig = LocalesConfig> {
    */
   sealed?: boolean;
   /**
-   * Let the running site add collections, globals and fields, each change stored there as a numbered
+   * Let the running site add collections and fields, each change stored there as a numbered
    * schema version. The build declares the changes listed in `sp/_generated/runtime-schema.json`. Default `false`.
    */
   runtimeSchema?: boolean;

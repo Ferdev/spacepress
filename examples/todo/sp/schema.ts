@@ -1,4 +1,4 @@
-import { createTasksCollection, createTodoBuckets, createTodoSettings } from "@spacepress/todo";
+import { createTasksCollection, createTodoBuckets } from "@spacepress/todo";
 
 export const buckets = createTodoBuckets({
   label: "Buckets",
@@ -12,5 +12,3 @@ export const tasks = createTasksCollection({
   // Read-only anonymous preview of shared ("team") tasks for live demos; private tasks stay hidden and all writes stay authenticated.
   anonymousRead: true,
 });
-
-export const settings = createTodoSettings();

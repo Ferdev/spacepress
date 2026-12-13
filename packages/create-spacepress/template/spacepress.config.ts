@@ -1,4 +1,4 @@
-import { collection, defineConfig, f, global } from "spacepress";
+import { collection, defineConfig, f } from "spacepress";
 
 // Each note is a WordPress post. The [slug] route binds it automatically.
 export const notes = collection({
@@ -14,12 +14,8 @@ export const notes = collection({
   access: { read: "anyone", create: "editor", update: "editor", delete: "editor" },
 });
 
-// A global stores one set of editable options for the whole site.
-export const site = global({
-  name: f.text().default("Field Notes"),
-}, { label: "Site settings" });
-
 export default defineConfig({
   name: "__SP_APP_NAME__",
+  meta: { title: "Field Notes" },
   seed: true,
 });

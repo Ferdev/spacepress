@@ -41,7 +41,7 @@ pub(super) fn list(options: &Options) -> Vec<Value> {
         tool(
             "schema",
             "Project schema",
-            "This project's kinds with their fields, access rules, relations and hooks; its globals, actions, jobs, \
+            "This project's kinds with their fields, access rules, relations and hooks; its actions, jobs, \
              pages and HTTP routes, file buckets, roles, the Abilities the site registers and its endpoints. Compiled \
              from the source as `spacepress check` compiles it. Pass `kind` for one kind only.",
             object(json!({ "kind": kind }), &[]),

@@ -1,7 +1,7 @@
 ---
 uid: zr_79c58e3d26cdbacc20be
 title: Schema & Storage
-description: "Collections, SQL tables, globals, WordPress built-in kinds, field builders, and migrations."
+description: "Collections, SQL tables, WordPress built-in kinds, field builders, and migrations."
 order: 1
 status: published
 publishedAt: 2026-11-21T09:04:00.000Z
@@ -16,7 +16,6 @@ use on `db`. For example, `export const tasks = table(...)` gives you
 |---------------------|-----------------------------|----------------------------------------------------------------------------------------------------------------|
 | `collection()`      | WordPress custom post type  | Editorial items needing Gutenberg, drafts, revisions, staged versions, comments, URL routing, or Markdown sync |
 | `table()`           | Dedicated SQL table         | Relational app records, high-volume data, compound indexes (`.index()`), strict SQL migrations                 |
-| `global()`          | WordPress options singleton | Site-wide settings, navigation links, feature flags                                                            |
 | `extend("posts" \| "pages", ...)` | Built-in WordPress `post` / `page` | Native WordPress posts or pages extended with typed meta fields, sync, and comments |
 | `extend("users", ...)` | `wp_users` + `wp_usermeta`  | Typed user profiles without duplicating WordPress accounts                                                     |
 | `taxonomy()`        | WordPress term tables       | Flat or hierarchical vocabularies attached via `on: [...]` or `f.terms()`                                      |

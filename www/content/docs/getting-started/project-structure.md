@@ -142,7 +142,7 @@ Choose imports for the environment that runs the code.
 
 | Import path | Runs on | What it provides |
 |---|---|---|
-| `"spacepress"` | Build time (schema and config) | `defineConfig`, `definePlugin`, `collection`, `table`, `global`, `taxonomy`, `extend`, `files`, `f` field builders, `query`, `mutation`, `job`, `cron`, `env`, shared types |
+| `"spacepress"` | Build time (schema and config) | `defineConfig`, `definePlugin`, `collection`, `table`, `taxonomy`, `extend`, `files`, `f` field builders, `query`, `mutation`, `job`, `cron`, `env`, shared types |
 | `"spacepress/server"` | Server (PHP) | `db` for standalone server components and helpers, `HttpError` |
 | `"spacepress/server/wp"` | Server (PHP) | `wp` (`wp.action`, `wp.filter`), `abilities`, WordPress core functions, `WP_Post` / `WP_User` / `WP_Query` |
 | `"spacepress/app"` | Pages and layouts | `Link`, `Content`, `Html`, `Image`, `Live`, `Comments`, `Pagination`, `Search`, `LoginForm`, `headings`, `apiReference`, `useFormState`, `notFound`, `redirect`, and the `PageProps` / `LayoutProps` / `RouteRequest` types |

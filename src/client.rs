@@ -545,7 +545,7 @@ pub fn types_ts(schema: &Schema, results: &HashMap<String, Ty>) -> String {
             key(&c.key)
         );
     }
-    s.push_str("}\n\nexport interface Globals {\n");
+    s.push_str("}\n\n/** @deprecated Scheduled for removal alongside `global()`. */\nexport interface Globals {\n");
     for g in schema.globals.values() {
         let full = &names.globals[&g.name];
         let _ = writeln!(s, "  {}: {{ row: {full}; patch: {full}Patch }};", key(&g.name));
@@ -965,7 +965,7 @@ pub fn api_d_ts(schema: &Schema) -> String {
         let k_lit = lit(&g.name);
         let _ = writeln!(
             out,
-            "  readonly {k}: {{\n    readonly get: () => LiveGlobalRef<Globals[{k_lit}][\"row\"]>;\n  }};"
+            "  /** @deprecated Scheduled for removal alongside `global()`. */\n  readonly {k}: {{\n    readonly get: () => LiveGlobalRef<Globals[{k_lit}][\"row\"]>;\n  }};"
         );
     }
     for bucket in schema.files.keys() {

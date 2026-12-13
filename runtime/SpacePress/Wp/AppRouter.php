@@ -1513,7 +1513,7 @@ final class AppRouter {
 				$fn   = '\\SpacePressApp\\' . $meta['fn'];
 				$meta = self::metadata_value( $fn( $props ) );
 			}
-			$metadata[] = is_array( $meta ) ? self::resolve_metadata_assets( $meta ) : array();
+			$metadata[] = is_array( $meta ) ? $meta : array();
 		}
 		\SpacePress\App::ensureFunction( (string) $page['component'] );
 		$fn   = '\\SpacePressApp\\' . $page['component'];
@@ -1630,6 +1630,7 @@ final class AppRouter {
 			ARRAY_FILTER_USE_BOTH
 		);
 		$checks  = array(
+			'ogImage'    => static fn ( mixed $v ): bool => is_string( $v ),
 			'viewport'   => static fn ( mixed $v ): bool => is_string( $v ),
 			'themeColor' => static fn ( mixed $v ): bool => is_string( $v ),
 			'openGraph'  => static fn ( mixed $v ): bool => $strings( $v, array( 'title', 'description', 'image', 'type', 'siteName', 'locale', 'imageAlt', 'imageType', 'video', 'videoType' ), array( 'imageWidth', 'imageHeight', 'videoWidth', 'videoHeight' ) ),
@@ -1728,7 +1729,12 @@ final class AppRouter {
 		$seen_json_ld   = array();
 		// `defineConfig({ meta })` first, so the root layout and the page override it field by field.
 		foreach ( array( SiteMeta::defaults(), ...$metadata ) as $meta ) {
-			foreach ( $meta as $key => $value ) {
+			// Expand the shorthand before merging each layer so a page can override a layout's card.
+			if ( isset( $meta['ogImage'] ) ) {
+				$meta['openGraph']['image'] ??= $meta['ogImage'];
+				unset( $meta['ogImage'] );
+			}
+			foreach ( self::resolve_metadata_assets( $meta ) as $key => $value ) {
 				// An undefined field is absent: it keeps what a layout set.
 				if ( JsUndefined::Value === $value ) {
 					continue;
