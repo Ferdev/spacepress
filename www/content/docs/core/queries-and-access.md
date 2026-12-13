@@ -46,11 +46,11 @@ the next request, keeping the filters and sort order the same. A `null`
 cursor means the list has ended.
 
 ```ts
-import { query } from "spacepress";
+import { f, query } from "spacepress";
 
 export const noteTitles = query(
-	{ access: "anyone" },
-	async ({ db }, { cursor }: { cursor?: string }) => {
+	{ access: "anyone", input: { cursor: f.text().optional() } },
+	async ({ db }, { cursor }) => {
 		return await db.notes.paginate({
 			columns: { id: true, title: true },
 			orderBy: { publishedAt: "desc" },
@@ -63,6 +63,32 @@ export const noteTitles = query(
 
 For example, the first request can omit `cursor`. To start over after changing
 the filters, omit it again.
+
+### Page a changing feed by ID
+
+Use `keyset: "desc"` for highest IDs first or `"asc"` for lowest IDs first.
+The server reads past the last returned ID. Publishing a new item at the top
+or deleting an item from the previous page won't shift the next page.
+
+```ts
+const first = await db.notes.paginate({ keyset: "desc", limit: 10 });
+if (first.cursor !== null) {
+  const older = await db.notes.paginate({
+    keyset: "desc",
+    limit: 10,
+    cursor: first.cursor,
+  });
+}
+```
+
+The cursor is the last returned ID as a decimal string, including zero or
+negative IDs if your table uses them. Pass it back unchanged, keeping
+the same direction and filters. You can omit `id` from `columns`. The kind
+must have a readable integer `id` primary key. Each request applies current
+permissions and filters, so newly eligible rows beyond the boundary can appear.
+
+For other sorts such as publication date, use `orderBy` without `keyset`.
+Those cursors track offsets. Start a new page sequence when changing modes.
 
 ## Filtering with `where`
 

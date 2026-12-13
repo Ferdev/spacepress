@@ -6,17 +6,29 @@ namespace SpacePress;
 
 /**
  * Checks an input value against the JSON Schema the compiler wrote from a handler's parameter type
- * (`query(options, async (input: { tags: string[] }) => ...)`), for the fields that aren't plain scalars.
+ * or an explicit typed JSON field.
  * It reads the subset the compiler emits (src/wordpress/abilities.rs `ty_schema`): `type` (one or a
- * list), `enum`, `properties`, `required`, `additionalProperties`, `items` (one schema or a tuple) and
+ * list), scalar `anyOf`, `enum`, `properties`, `required`, `additionalProperties`, `items` (one schema or a tuple) and
  * `minItems`/`maxItems`. Unknown keys of an object are refused, as at the top level.
  */
 final class InputShape {
 
 	/** @throws HttpError invalid_input at the first value that doesn't fit, with its JSON pointer */
 	public static function check( array $schema, mixed $v, string $name, string $pointer ): void {
+		if ( isset( $schema['anyOf'] ) ) {
+			foreach ( $schema['anyOf'] as $variant ) {
+				try {
+					self::check( $variant, $v, $name, $pointer );
+					return;
+				} catch ( HttpError ) {
+					// The scalar may match another member of the union.
+				}
+			}
+			throw HttpError::invalidInput( "$name must match one of the allowed values", $pointer );
+		}
 		if ( isset( $schema['enum'] ) && ! in_array( $v, $schema['enum'], true )
-			&& ! ( is_int( $v ) && in_array( (float) $v, $schema['enum'], true ) ) && ! ( is_float( $v ) && in_array( (int) $v, $schema['enum'], true ) ) ) {
+			&& ! ( is_int( $v ) && in_array( (float) $v, $schema['enum'], true ) )
+			&& ! ( is_float( $v ) && Js::isInteger( $v ) && in_array( (int) $v, $schema['enum'], true ) ) ) {
 			throw HttpError::invalidInput( "$name must be one of: " . implode( ', ', array_map( static fn ( $e ) => (string) Js::jsonStringify( $e ), $schema['enum'] ) ), $pointer );
 		}
 		$types = isset( $schema['type'] ) ? (array) $schema['type'] : array();

@@ -298,6 +298,10 @@ impl Column {
         self.not_null || self.derived || self.system && self.name == "uid"
     }
 
+    pub fn has_null_default(&self) -> bool {
+        matches!(&self.default, Some(DefaultKind::Value(Json::Null)))
+    }
+
     pub fn authored_has_default(&self) -> bool {
         self.default.is_some()
             || self.auto_increment
@@ -640,14 +644,14 @@ pub struct Action {
     /// from one call: a credential without the grant is not shown the action, and a call is refused
     /// where it reaches that read or ability.
     pub personal: bool,
-    /// With `typed_input`: the handler's first parameter type, which types the handler and its callers.
+    /// Validated second parameter type, resolved from fields or an annotation.
     pub input_ty: Option<crate::types::Ty>,
     /// `query()`: may not write; compiled code that writes fails the build where it writes.
     pub query: bool,
     /// `rateLimit`: at most this many calls per window, counted per user (per address when signed
     /// out). None: unlimited.
     pub rate_limit: Option<RateLimit>,
-    /// The input is the handler's first parameter type (`query`/`mutation`): resolved by the
+    /// The input is the handler's second parameter type (`query`/`mutation`): resolved by the
     /// compiler before anything reads `input` (see `compile::Compiler::infer_inputs`).
     pub typed_input: bool,
 }
@@ -684,9 +688,9 @@ pub struct Job {
     pub agents: bool,
     /// Run by Action Scheduler on this schedule, scheduled once per build and unscheduled when it goes.
     pub schedule: Option<Schedule>,
-    /// The input is the handler's first parameter type (see [`Action::typed_input`]).
+    /// The input is the handler's second parameter type (see [`Action::typed_input`]).
     pub typed_input: bool,
-    /// With `typed_input`: the handler's first parameter type.
+    /// With `typed_input`: the handler's second parameter type.
     pub input_ty: Option<crate::types::Ty>,
 }
 

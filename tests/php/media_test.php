@@ -475,6 +475,25 @@ unlink( "$store/status" );
 unlink( "$store/location" );
 unlink( "$store/log" );
 
+// Public downloads must hash the very response they serve, without a second S3 read.
+$client = $s3( "http://storage.test:$port" );
+$pin    = array(
+	'size'   => strlen( 'stored-bytes' ),
+	'sha256' => hash( 'sha256', 'stored-bytes' ),
+);
+$stream = $client->stream( 'archive', $pin );
+ob_start();
+$stream();
+eq( 'a verified S3 attachment streams from one request', array( ob_get_clean(), $requests() ), array( 'stored-bytes', array( 'GET /bucket/archive HTTP/1.1' ) ) );
+try {
+	$client->stream( 'archive', array( 'sha256' => str_repeat( '0', 64 ) ) + $pin );
+	check( 'S3 rejects a mismatched object before returning the emitter', false );
+} catch ( \SpacePress\HttpError $e ) {
+	eq( 'S3 rejects a mismatched object before returning the emitter', $e->errorCode, 'download_unavailable' );
+}
+unset( $client );
+unlink( "$store/log" );
+
 // One client keeps its connection to the store open across requests, as S3 does. Its host is
 // resolved and checked once: a later answer (S3 rotates its addresses) neither moves the pin away
 // from the open connection nor fails the next request.

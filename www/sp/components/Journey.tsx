@@ -63,7 +63,6 @@ export const events = table({
 }, { access: { update: "admin" } });
 
 type Event = { id: number };
-type Schedule = { id: number; minutes: number };
 
 export const open = job({ retries: 3 },
   async ({ db }, { id }: Event) => {
@@ -71,8 +70,9 @@ export const open = job({ retries: 3 },
   }
 );
 
-export const schedule = mutation({ access: "admin" },
-  async (_, { id, minutes }: Schedule) => {
+export const schedule = mutation(
+  { access: "admin", input: { id: events.id, minutes: f.integer().min(1) } },
+  async (_, { id, minutes }) => {
     await open.enqueue({ id }, { delay: minutes * 60 });
     return { queued: true };
   }

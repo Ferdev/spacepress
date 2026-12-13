@@ -401,38 +401,12 @@ final class Seam {
 	/** `{ rows, cursor }`: `limit` rows (20 by default, at most 100) after `cursor`; `cursor` is null on the last page. */
 	// phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Preserve the method name used by compiled PHP.
 	public static function kindPaginate( string $collection, mixed $opts, bool $trusted ): JsObject {
-		$viewer = self::as( $trusted );
-		$opts   = self::query( $collection, $opts );
-		$limit  = $opts['limit'] ?? 20;
-		if ( ! is_int( $limit ) || $limit < 1 ) {
-			throw HttpError::invalidQuery( 'limit must be a positive integer', '/limit' );
-		}
-		$limit  = min( $limit, 100 );
-		$offset = 0;
-		if ( ( $opts['cursor'] ?? null ) !== null ) {
-			$decoded = json_decode( (string) base64_decode( strtr( (string) $opts['cursor'], '-_', '+/' ), true ), true );
-			if ( ! is_array( $decoded ) || ! is_int( $decoded['offset'] ?? null ) || $decoded['offset'] < 1 ) {
-				throw HttpError::invalidQuery( 'cursor is not one paginate() returned', '/cursor' );
-			}
-			$offset = $decoded['offset'];
-		}
-		unset( $opts['cursor'] );
-		// One row past the page says whether another page follows.
-		$rows = Db::instance()->findMany(
-			$collection,
-			array(
-				'limit'  => $limit + 1,
-				'offset' => $offset,
-			) + $opts,
-			$viewer
-		);
-		$more = count( $rows ) > $limit;
-		$next = $offset + $limit;
+		[$rows, $cursor] = Db::instance()->paginate( $collection, $opts, self::as( $trusted ) );
 
 		return new JsObject(
 			array(
-				'rows'   => new JsArray( array_map( static fn ( $row ) => self::rowToJs( $collection, $row ), array_slice( $rows, 0, $limit ) ) ),
-				'cursor' => $more ? rtrim( strtr( base64_encode( (string) json_encode( array( 'offset' => $next ) ) ), '+/', '-_' ), '=' ) : null,
+				'rows'   => new JsArray( array_map( static fn ( $row ) => self::rowToJs( $collection, $row ), $rows ) ),
+				'cursor' => $cursor,
 			)
 		);
 	}

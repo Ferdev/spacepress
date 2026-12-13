@@ -116,6 +116,7 @@ function liveArgs(q) {
     if (isObject(order) && Object.keys(order).length > 0) args.orderBy = order;
     if (typeof q.limit === "number") args.limit = q.limit;
     if (typeof q.offset === "number") args.offset = q.offset;
+    if (q.keyset !== undefined) args.keyset = q.keyset;
     if (typeof q.cursor === "string") args.cursor = q.cursor;
     if (typeof q.search === "string" && q.search !== "") args.search = q.search;
     if (typeof q.locale === "string") args.locale = q.locale;
@@ -166,6 +167,18 @@ function decodeCursor(cursor) {
         if (m) return Number(m[1]);
     } catch  {}
     throw invalidQuery("cursor is not one paginate() returned", "/cursor");
+}
+function keysetError(q) {
+    if (q.keyset !== "asc" && q.keyset !== "desc") return invalidQuery("keyset must be asc or desc", "/keyset");
+    for (const option of [
+        "orderBy",
+        "offset",
+        "deleted"
+    ]){
+        if (q[option] !== undefined) return invalidQuery(`${option} cannot be combined with keyset`, `/${option}`);
+    }
+    if (q.cursor != null && typeof q.cursor !== "string") return invalidQuery("cursor must be a string", "/cursor");
+    if (q.limit !== undefined && !(Number.isInteger(q.limit) && q.limit >= 1)) return invalidQuery("limit must be a positive integer", "/limit");
 }
 function invalidQuery(detail, pointer) {
     return new SpacePressError({
@@ -1847,6 +1860,15 @@ export function createClient(SCHEMA, options = {}) {
                     query: listParams(q)
                 }) : rows(capped(q)));
         const paginate = (q)=>{
+            if (q?.keyset !== undefined) {
+                const descriptor = {
+                    kind: key,
+                    op: "paginate",
+                    args: liveArgs(q)
+                };
+                const error = keysetError(q);
+                return query(descriptor, reads(q), ()=>error ? Promise.reject(error) : once(descriptor), error?.detail);
+            }
             const run = async ()=>{
                 if (kind === undefined) {
                     const params = listParams(q);

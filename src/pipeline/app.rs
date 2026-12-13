@@ -1124,7 +1124,7 @@ pub fn register(
             }
         }
         if let Some(search) = exports.get("search") {
-            match search_fields(search, span, ev, ext) {
+            match search_fields(search, span, ev) {
                 Ok(fields) => file.search = Some(fields),
                 Err(d) => diagnostics.push(d.phase(crate::diag::Code::Schema)),
             }
@@ -1739,25 +1739,13 @@ fn metadata_literal(v: &Value, span: Span) -> Result<serde_json::Value, Diag> {
 
 /// `export const search = { page: integer().default(1), q: text().optional() }`: query-string
 /// fields, parsed and typed like action input (rendering.md §1, typed search params).
-fn search_fields(
-    v: &Value,
-    span: Span,
-    ev: &mut eval::Evaluator,
-    ext: &mut extract::Extracted,
-) -> Result<AppSearch, Diag> {
-    let Value::Object(fields) = v else {
-        return Err(Diag::new(span, "`search` must be an object of fields")
-            .help("write `export const search = { page: integer().default(1), q: text() }`"));
-    };
+fn search_fields(v: &Value, span: Span, ev: &mut eval::Evaluator) -> Result<AppSearch, Diag> {
     let mut out = indexmap::IndexMap::new();
-    for (name, f) in fields.borrow().iter() {
-        let Value::Column(b) = f else {
-            return Err(
-                Diag::new(span, format!("search field `{name}` is {}, not a field", f.describe()))
-                    .help("describe search params with integer(), text(), boolean(), select([...])"),
-            );
-        };
-        let col = extract::input_column(name, b, ev, ext)?;
+    // The router normalizes query strings without running action callbacks. Keep any roots
+    // produced by reused fields out of the app's compilation queue.
+    let mut scratch = extract::Extracted::default();
+    for (name, b) in ev.fields_object(v, span, "`search` must be an object of fields")? {
+        let col = extract::input_column(&name, &b, ev, &mut scratch)?;
         if !matches!(
             col.ty,
             crate::schema::ColType::Integer
@@ -1776,7 +1764,14 @@ fn search_fields(
             )
             .help("use integer(), number(), text(), boolean(), date() or select([...])"));
         }
-        out.insert(name.clone(), col);
+        if !scratch.roots.is_empty() {
+            return Err(Diag::new(
+                ev.key_span(v, &name).unwrap_or(b.span),
+                format!("search field `{name}` cannot use a validator or a default callback"),
+            )
+            .help("use a plain scalar field with an optional literal default and validate the value in the page"));
+        }
+        out.insert(name, col);
     }
     Ok(AppSearch { fields: out })
 }

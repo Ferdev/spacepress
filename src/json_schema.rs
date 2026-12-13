@@ -28,6 +28,11 @@ fn number(n: f64) -> Value {
 /// A value of one column. `output` widens media references, which `with` may populate, and adds
 /// the formats a response carries; an input has none, because SpacePress validates it itself.
 pub fn column(c: &Column, output: bool) -> Value {
+    column_schema(c, output, false)
+}
+
+// A group in a patch can be partial. A complete input validates every nested field.
+fn column_schema(c: &Column, output: bool, complete: bool) -> Value {
     let media = || {
         if output {
             json!({ "type": ["integer", "object"] })
@@ -61,7 +66,7 @@ pub fn column(c: &Column, output: bool) -> Value {
             "items": { "type": "string", "enum": c.enum_values.clone().unwrap_or_default() },
             "uniqueItems": true,
         }),
-        ColType::Group => object(c.fields.as_ref(), output, false),
+        ColType::Group => object(c.fields.as_ref(), output, complete),
         ColType::Repeater => json!({ "type": "array", "items": object(c.fields.as_ref(), output, !output) }),
         ColType::Blocks => json!({ "type": "array", "items": blocks(c.layouts.as_ref(), output) }),
     };
@@ -103,6 +108,9 @@ pub fn nullable(mut s: Value) -> Value {
         types.push(json!("null"));
     }
     s["type"] = Value::Array(types);
+    if let Some(variants) = s.get_mut("anyOf").and_then(Value::as_array_mut) {
+        variants.push(json!({ "type": "null" }));
+    }
     if let Some(values) = s.get_mut("enum").and_then(Value::as_array_mut) {
         values.push(Value::Null);
     }
@@ -196,13 +204,7 @@ pub fn fields(fields: &IndexMap<String, Column>, output: bool) -> Value {
 
 /// An action's input: every field, required as `required` says.
 pub fn action_input(fields: &IndexMap<String, Column>) -> Value {
-    let props = fields.values().map(|f| (f.name.clone(), column(f, false))).collect();
-    let required_names = fields
-        .values()
-        .filter(|f| required(f))
-        .map(|f| f.name.clone())
-        .collect();
-    input(props, required_names)
+    object(Some(fields), false, true)
 }
 
 /// A global's patch: every field, all optional.
@@ -230,7 +232,10 @@ fn object(fields: Option<&IndexMap<String, Column>>, output: bool, with_required
         return json!({ "type": "object" });
     };
     input(
-        fields.values().map(|f| (f.name.clone(), column(f, output))).collect(),
+        fields
+            .values()
+            .map(|f| (f.name.clone(), column_schema(f, output, with_required)))
+            .collect(),
         fields
             .values()
             .filter(|f| with_required && required(f))

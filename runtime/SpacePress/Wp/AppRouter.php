@@ -2144,7 +2144,18 @@ final class AppRouter {
 	// ------------------------------------------------------------------ output
 
 	/** @param array<string, string> $headers */
-	private function emit( int $status, array $headers, string $body ): never {
+	private function emit( int $status, array $headers, string|\Closure $body ): never {
+		if ( $body instanceof \Closure || ( $status >= 400 && 'private, no-store' === ( $headers['Cache-Control'] ?? null ) ) ) {
+			// Remove whole-page buffers and stray plugin output. Leave the host's
+			// chunked output handlers in place to enforce its response policy.
+			while ( ob_get_level() > 0 ) {
+				$buffer = ob_get_status();
+				if ( $buffer['chunk_size'] > 0 || ! ( $buffer['flags'] & PHP_OUTPUT_HANDLER_REMOVABLE ) ) {
+					break;
+				}
+				ob_end_clean();
+			}
+		}
 		$cc          = null;
 		$has_edge    = false;
 		$has_etag    = false;
@@ -2183,9 +2194,22 @@ final class AppRouter {
 			&& ! \SpacePress\Render\Cache::viewerCookie()
 			&& ! ( function_exists( 'get_option' )
 				&& ( (int) get_option( 'blog_public', 1 ) < 0 || get_option( 'wpcom_public_coming_soon' ) || get_option( 'wpcom_coming_soon' ) ) );
+		if ( $body instanceof \Closure ) {
+			// A verified attachment already has a digest. Never buffer it in Batcache
+			// or advertise a private request as a publicly reusable download.
+			if ( \SpacePress\Validator::matches( $headers['ETag'] ) ) {
+				$status    = 304;
+				$body      = '';
+				$is_public = false;
+				unset( $headers['Content-Length'] );
+			}
+			if ( ! $is_public ) {
+				$headers['Cache-Control'] = \SpacePress\Render\Cache::PRIVATE;
+			}
+		}
 		// On public cacheable GET/HEAD route.ts responses, emit ETag + edge-safe 304 Not Modified
 		// and advertise `A8C-Edge-Cache: cache` so WP Cloud Edge CDN caches them off PHP.
-		if ( $is_public && '' !== $body && ! $has_etag ) {
+		if ( $is_public && is_string( $body ) && '' !== $body && ! $has_etag ) {
 			$etag = \SpacePress\Validator::bytes( $body );
 			if ( \SpacePress\Validator::matches( $etag ) ) {
 				status_header( 304 );
@@ -2210,11 +2234,11 @@ final class AppRouter {
 		} elseif ( ! $has_edge ) {
 			header( \SpacePress\Render\Cache::EDGE_HEADER . ': cache', true );
 		}
-		if ( ! $is_public && function_exists( 'batcache_cancel' ) ) {
+		if ( ( ! $is_public || $body instanceof \Closure ) && function_exists( 'batcache_cancel' ) ) {
 			batcache_cancel();
 		}
 		if ( 'HEAD' !== $method ) {
-			echo $body;
+			\SpacePress\Response::emit( $body );
 		}
 		exit;
 	}

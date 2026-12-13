@@ -366,6 +366,7 @@ impl Compiler<'_, '_> {
             },
             true,
             RowSource::CollectionLoop,
+            None,
         )?;
         let empty = if let Some(value) = get("empty") {
             let module = self.fx().module;

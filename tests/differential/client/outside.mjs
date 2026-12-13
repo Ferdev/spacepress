@@ -34,6 +34,7 @@ const before = await agent.guestbook.list();
 const made = await agent.guestbook.create({ name: "From Node" });
 const after = await agent.guestbook.list({ orderBy: { id: "asc" } });
 const page = await agent.guestbook.paginate({ limit: 1, orderBy: { id: "asc" } });
+const seek = await visitor.guestbook.paginate({ keyset: "desc", limit: 1 });
 const liked = await agent.actions.like({ postId: 41 });
 const me = await agent.auth.me();
 // A validation error from WordPress's schema check reaches the caller as the client's typed error.
@@ -50,6 +51,7 @@ process.stdout.write(JSON.stringify({
   made: made.name,
   after: after.map((r) => r.name),
   page: { rows: page.rows.map((r) => r.name), cursor: page.cursor },
+  seek: { rows: seek.rows.map((r) => r.name), cursor: seek.cursor },
   liked,
   me: me && { name: me.name, role: me.role },
   refused,

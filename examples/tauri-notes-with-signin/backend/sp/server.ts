@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mutation, type ReadOnlyDb } from "spacepress";
+import { f, mutation, type ReadOnlyDb } from "spacepress";
 import { HttpError } from "spacepress/server";
+import { notes } from "./schema";
 
 // Spacefast's OpenID Connect endpoints: where a sign-in code is traded for tokens, and where
 // Spacefast says who an access token belongs to.
@@ -51,8 +52,11 @@ async function own(db: ReadOnlyDb, owner: string, id: number): Promise<number> {
  * app a person uses could send theirs and read their notes.
  */
 export const signIn = mutation(
-  { access: "anyone", rateLimit: "10/min", agents: false },
-  async ({ db }, { code, verifier, redirectUri }: { code: string; verifier: string; redirectUri: string }) => {
+  {
+    access: "anyone", rateLimit: "10/min", agents: false,
+    input: { code: f.text(), verifier: f.text(), redirectUri: f.text() },
+  },
+  async ({ db }, { code, verifier, redirectUri }) => {
     const clientId = process.env.SPACE_NOTES_CLIENT_ID;
     if (!clientId) throw new HttpError(500, "not_configured", "This Space has no SPACE_NOTES_CLIENT_ID.");
 
@@ -93,7 +97,10 @@ export const signIn = mutation(
   },
 );
 
-export const signOut = mutation({ access: "anyone", agents: false }, async ({ db }, { session }: { session?: string }) => {
+const sessionInput = { session: f.text().optional() };
+const noteInput = { ...sessionInput, id: notes.id };
+
+export const signOut = mutation({ access: "anyone", agents: false, input: sessionInput }, async ({ db }, { session }) => {
   const row = await db.system.sessions.get({ tokenHash: sha256(session ?? "") });
   if (row) await db.system.sessions.delete(row.id);
   return { ok: true };
@@ -104,12 +111,15 @@ export const signOut = mutation({ access: "anyone", agents: false }, async ({ db
 // logs and error reports. A mutation is called with POST, its input in the body.
 
 /** Who the session is, or a 401 once it has ended. */
-export const whoAmI = mutation({ access: "anyone", agents: false }, async ({ db }, { session }: { session?: string }) => {
+export const whoAmI = mutation({ access: "anyone", agents: false, input: sessionInput }, async ({ db }, { session }) => {
   return { name: (await sessionOf(db, session)).name };
 });
 
 /** The person's notes: pinned first, then the latest edit. `search` matches the text. */
-export const listNotes = mutation({ access: "anyone", agents: false }, async ({ db }, { session, search }: { session?: string; search?: string }) => {
+export const listNotes = mutation({
+  access: "anyone", agents: false,
+  input: { ...sessionInput, search: f.text().optional() },
+}, async ({ db }, { session, search }) => {
   const owner = await ownerOf(db, session);
   return await db.system.notes.list({
     // No search is `%%`, which every note matches.
@@ -119,22 +129,31 @@ export const listNotes = mutation({ access: "anyone", agents: false }, async ({ 
   });
 });
 
-export const createNote = mutation({ access: "anyone", agents: false }, async ({ db }, { session, body = "" }: { session?: string; body?: string }) => {
+export const createNote = mutation({
+  access: "anyone", agents: false,
+  input: { ...sessionInput, body: notes.body },
+}, async ({ db }, { session, body }) => {
   const owner = await ownerOf(db, session);
   return await db.system.notes.create({ owner, body, title: titleOf(body) });
 });
 
-export const saveNote = mutation({ access: "anyone", agents: false }, async ({ db }, { session, id, body }: { session?: string; id: number; body: string }) => {
+export const saveNote = mutation({
+  access: "anyone", agents: false,
+  input: { ...noteInput, body: f.text() },
+}, async ({ db }, { session, id, body }) => {
   const note = await own(db, await ownerOf(db, session), id);
   return await db.system.notes.update(note, { body, title: titleOf(body) });
 });
 
-export const pinNote = mutation({ access: "anyone", agents: false }, async ({ db }, { session, id, pinned }: { session?: string; id: number; pinned: boolean }) => {
+export const pinNote = mutation({
+  access: "anyone", agents: false,
+  input: { ...noteInput, pinned: f.boolean() },
+}, async ({ db }, { session, id, pinned }) => {
   const note = await own(db, await ownerOf(db, session), id);
   return await db.system.notes.update(note, { pinned });
 });
 
-export const deleteNote = mutation({ access: "anyone", agents: false }, async ({ db }, { session, id }: { session?: string; id: number }) => {
+export const deleteNote = mutation({ access: "anyone", agents: false, input: noteInput }, async ({ db }, { session, id }) => {
   const note = await own(db, await ownerOf(db, session), id);
   await db.system.notes.delete(note);
   return { ok: true };

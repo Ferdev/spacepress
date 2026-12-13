@@ -64,6 +64,10 @@ pub const HOOKS: &[&str] = &[
     "uploadFile",
 ];
 
+fn is_live_read(op: &str) -> bool {
+    matches!(op, "list" | "get" | "count" | "paginate")
+}
+
 /// A reactive watch callback (`useWatch(fn)` or `useEffect(fn, deps)`).
 #[derive(Debug)]
 pub struct WatchEffect {
@@ -632,7 +636,7 @@ pub fn analyse(
                                 span: s,
                             };
                             let (kind, op, id_expr, query, enabled) = match &first_arg.kind {
-                                // Form 1: `useQuery(api.<kind>.list(args?), { enabled }?)` / `.get(id, args?)` / `.count(args?)`
+                                // Form 1: `useQuery(api.<kind>.list(args?), { enabled }?)` / `.get(id, args?)` / `.count(args?)` / `.paginate(args?)`
                                 ExprKind::Call {
                                     callee,
                                     args: call_args,
@@ -654,7 +658,7 @@ pub fn analyse(
                                             prop,
                                             optional: false,
                                             ..
-                                        } if matches!(prop.as_str(), "list" | "get" | "count") => match &obj.kind {
+                                        } if is_live_read(prop) => match &obj.kind {
                                             ExprKind::Member {
                                                 obj: root,
                                                 prop: kind,
@@ -675,7 +679,7 @@ pub fn analyse(
                                             return Err(refuse(
                                                 first_arg.span,
                                                 format!(
-                                                    "`{hook_name}` takes an `api.<kind>.list(...)`, `.get(...)`, or `.count(...)` query"
+                                                    "`{hook_name}` takes an `api.<kind>.list(...)`, `.get(...)`, `.count(...)`, or `.paginate(...)` query"
                                                 ),
                                                 help,
                                             ));
@@ -722,7 +726,7 @@ pub fn analyse(
                                     prop,
                                     optional: false,
                                     ..
-                                } if matches!(prop.as_str(), "list" | "get" | "count") => {
+                                } if is_live_read(prop) => {
                                     let kind = match &obj.kind {
                                         ExprKind::Member {
                                             obj: root,
@@ -2256,7 +2260,7 @@ impl Analysis {
                         prop,
                         optional: false,
                         ..
-                    } if matches!(prop.as_str(), "list" | "get" | "count")
+                    } if is_live_read(prop)
                         && matches!(
                             &obj.kind,
                             ExprKind::Member {

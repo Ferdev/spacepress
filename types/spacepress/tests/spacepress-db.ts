@@ -14,6 +14,16 @@ export async function queries(id: number) {
   const q: number = rows[0]!.quantity;
   const page = await db.items.paginate({ limit: 20, cursor: null });
   const next: string | null = page.cursor;
+  const first = await db.items.paginate({ keyset: "desc", limit: 2, columns: { name: true } });
+  const title: string = first.rows[0]!.name;
+  await db.system.items.paginate({ keyset: "desc", cursor: first.cursor });
+  // @ts-expect-error The boundary ID is not included in the projection.
+  first.rows[0]!.id;
+  // @ts-expect-error Keyset owns the sort order.
+  await db.items.paginate({ keyset: "asc", orderBy: { name: "desc" } });
+  // @ts-expect-error Only ID directions are supported.
+  await db.items.paginate({ keyset: "name" });
+  void title;
   const one = await db.items.get(id);
   const maybe: number | undefined = one?.quantity;
   const n: number = await db.items.count({ where: { quantity: 2 } });

@@ -2,6 +2,7 @@
 import variant from "@jitl/quickjs-singlefile-cjs-release-sync";
 import { newQuickJSWASMModuleFromVariant, shouldInterruptAfterDeadline } from "quickjs-emscripten-core";
 import { transform } from "sucrase";
+import sdk from "./preview-sdk.js" with { type: "text" };
 import react from "./react-preview.js" with { type: "text" };
 import features from "./feature-preview.js" with { type: "text" };
 
@@ -23,7 +24,7 @@ async function preview({ chapter, files, state }) {
     vm.runtime.setMaxStackSize(256 * 1024);
     vm.runtime.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + 200));
     const evaluate = (source) => vm.unwrapResult(vm.evalCode(source));
-    evaluate(`${run}
+    evaluate(`${sdk}\n${run}
       let result;
       preview(...${input}).then(
         value => result = JSON.stringify({ value }),

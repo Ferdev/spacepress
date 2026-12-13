@@ -107,6 +107,7 @@ $site = wpSite(
 			'chief'  => 'editor',
 		),
 		'muPlugins' => array(
+			'offline'   => "<?php add_filter( 'sp_fetch_resolve', static fn () => array() );",
 			'secret'    => "<?php define('APPROUTER_HOOK_SECRET', 'hook-secret');",
 			// A CSP plugin that sets up its nonce while scripts are enqueued, and one that prints on
 			// the `wp_print_scripts` action (it must run once a page, not once a script).
@@ -501,6 +502,10 @@ $out       = array(
 	'guard subscriber'    => page( fetch( "$url/account/", headers: array( $cookie( 'reader' ) ) ) ),
 	'broken'              => page( fetch( "$url/broken/" ) ),
 	'api'                 => array( fetch( "$url/api/notes" )['status'], fetch( "$url/api/notes" )['body'] ),
+	'download failure'    => ( static function () use ( $url ): array {
+		$r = fetch( "$url/downloads/" . str_repeat( '0', 64 ) . '/guide.pdf' );
+		return array( $r['status'], json_decode( $r['body'], true )['code'] ?? null, $r['headers']['cache-control'][0] ?? null, str_contains( $r['body'], 'origin.example.test' ) );
+	} )(),
 	'api method'          => fetch( "$url/api/notes", 'DELETE' )['status'],
 	'home POST'           => array( $home_post['status'], json_decode( $home_post['body'], true )['code'] ?? null ),
 	'query REST POST'     => array( $rest_query_post['status'], json_decode( $rest_query_post['body'], true )['code'] ?? null ),

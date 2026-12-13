@@ -1,7 +1,8 @@
 import { mutation } from "spacepress";
 import { HttpError } from "spacepress/server";
+import { articles } from "./schema";
 
-export const clap = mutation({ access: "anyone" }, async ({ db }, { articleId }: { articleId: number }) => {
+export const clap = mutation({ access: "anyone", input: { articleId: articles.id } }, async ({ db }, { articleId }) => {
   const article = await db.articles.get(articleId);
   if (!article) throw new HttpError(404, "not_found", "Article not found");
   const existing = await db.system.claps.get({ articleId });
