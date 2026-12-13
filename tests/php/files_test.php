@@ -17,6 +17,23 @@ require __DIR__ . '/harness.php';
 
 $schema = array(
 	'name'        => 'talks',
+	'app'         => array(
+		'hasPrebuilt' => false,
+		'routes'      => array(
+			array(
+				'id'      => '/downloads',
+				'pattern' => '/downloads/:id/:sha256/:filename',
+				'handler' => 'app/downloads/route.ts',
+			),
+		),
+		'files'       => array(
+			'app/downloads/route.ts' => array(
+				'methods'      => array( 'GET' => 'route__shared' ),
+				'handlerGuard' => array( 'role' => 'anyone' ),
+			),
+		),
+		'routeIndex'  => array( 'literal' => array(), 'dynamic' => array( 0 ) ),
+	),
 	'files'       => array(
 		'decks'  => array(
 			'accept'   => array( 'application/pdf', 'text/*' ),
@@ -95,6 +112,24 @@ $schema = array(
 $functions = <<<'PHP'
 <?php
 namespace SpacePressApp;
+function route__shared(\SpacePress\JsObject $request): \SpacePress\JsObject
+{
+    // An ordinary whole-page buffer must neither capture this download nor prefix it with HTML.
+    ob_start();
+    echo 'stray output';
+    $params = $request->p['params']->p;
+    return new \SpacePress\JsObject(['download' => new \SpacePress\JsObject([
+        'bucket' => 'shared',
+        'fileId' => (int) $params['id'],
+        'filename' => $params['filename'],
+        'sha256' => $params['sha256'],
+        'size' => 8,
+    ])]);
+}
+function route__download(\SpacePress\JsObject $request): \SpacePress\JsObject
+{
+    return new \SpacePress\JsObject(json_decode($request->p['body'], true, 512, JSON_THROW_ON_ERROR));
+}
 function talks__beforeCreate(\SpacePress\JsObject $ctx): \SpacePress\JsObject
 {
     $data = $ctx->p['data'];
@@ -253,9 +288,86 @@ check( 'the owner gets the row with a fresh signed url', 200 === $s && "Slide on
 isProblem( 'wrong bucket in the path', call( 'GET', "/files/shared/{$deck['id']}", 'alice' ), 404, 'not_found' );
 isProblem( 'owner rule on delete', call( 'DELETE', "/files/decks/{$deck['id']}", 'ed' ), 403, 'forbidden' );
 
-// ================================================================ file(bucket) columns
+// ================================================================ public downloads
 
 $shared = $upload( 'shared', 'everyone', 'pub.txt', 'bob' )[1];
+$attachment = static fn ( array $row ): array => array(
+	'filename' => 'example-1.zip',
+	'sha256'   => $row['sha256'],
+	'size'     => $row['size'],
+	'bucket'   => $row['bucket'],
+	'fileId'   => $row['id'],
+);
+$asset = $attachment( $shared );
+$serve = static function ( array $download, string $method = 'GET', ?string $path = null, ?array $user = null, string $role = 'anyone', array $extra = array() ) use ( $app ): array {
+	$path ??= "/downloads/{$download['sha256']}/{$download['filename']}";
+	return $app->serveRoute(
+		array(
+			'name'   => 'download',
+			'params' => array(),
+			'route'  => array(
+				'handler' => 'route__download',
+				'access'  => array( 'role' => $role ),
+			),
+		),
+		$method,
+		$path,
+		'',
+		json_encode( array( 'download' => $download ) + $extra ),
+		array(),
+		$user,
+		'https://example.test' . $path
+	);
+};
+[$status, $headers, $stream] = $serve( $asset );
+ob_start();
+\SpacePress\Response::emit( $stream );
+$bytes = ob_get_clean();
+eq(
+	'a public download streams the verified file as an immutable attachment',
+	array( $status, $bytes, $headers['Content-Length'], $headers['Content-Type'], $headers['Content-Disposition'], $headers['Content-Security-Policy'], $headers['X-Content-Type-Options'], $headers['ETag'], $headers['Cache-Control'] ),
+	array( 200, 'everyone', '8', 'application/octet-stream', 'attachment; filename="example-1.zip"', 'sandbox', 'nosniff', '"' . hash( 'sha256', 'everyone' ) . '"', 'public, max-age=31536000, s-maxage=31536000, immutable, no-transform' )
+);
+[$head_status, $head_headers, $head_stream] = $serve( $asset, 'HEAD' );
+ob_start();
+\SpacePress\Response::emit( $head_stream );
+eq( 'HEAD has the verified headers and no body', array( $head_status, $head_headers, ob_get_clean() ), array( 200, $headers, '' ) );
+
+$url = $wp->url() . "/downloads/{$asset['fileId']}/{$asset['sha256']}/{$asset['filename']}";
+$get = wp_remote_get( $url );
+eq(
+	'WordPress emits the download and opts into public WP Cloud edge caching',
+	array( wp_remote_retrieve_response_code( $get ), wp_remote_retrieve_body( $get ), wp_remote_retrieve_header( $get, 'cache-control' ), wp_remote_retrieve_header( $get, 'a8c-edge-cache' ) ),
+	array( 200, 'everyone', $headers['Cache-Control'], 'cache' )
+);
+$head = wp_remote_head( $url );
+eq( 'HEAD opts into the same cache with an empty body', array( wp_remote_retrieve_response_code( $head ), wp_remote_retrieve_header( $head, 'a8c-edge-cache' ), wp_remote_retrieve_body( $head ) ), array( 200, 'cache', '' ) );
+$conditional = wp_remote_get( $url, array( 'headers' => array( 'If-None-Match' => $headers['ETag'] ) ) );
+eq( 'an unchanged download needs no response body', array( wp_remote_retrieve_response_code( $conditional ), wp_remote_retrieve_body( $conditional ) ), array( 304, '' ) );
+$private_get = wp_remote_get( $url, array( 'headers' => array( 'Cookie' => 'session=private' ) ) );
+eq( 'a cookie request opts out of WP Cloud edge caching', array( wp_remote_retrieve_header( $private_get, 'cache-control' ), wp_remote_retrieve_header( $private_get, 'a8c-edge-cache' ) ), array( 'private, no-store', 'no-cache' ) );
+$alice = $wp->user( 'alice' );
+eq( 'a signed-in request cannot seed a public cache', $serve( $asset, user: $alice )[1]['Cache-Control'], 'private, no-store' );
+eq( 'a private bucket cannot publish bytes even at the owner’s request', $serve( $attachment( $deck ), user: $alice )[0], 403 );
+eq( 'a guarded route cannot publish bytes', $serve( $asset, user: $alice, role: 'authenticated' )[0], 403 );
+eq( 'a mutation cannot publish a public download', $serve( $asset, 'POST' )[0], 403 );
+eq( 'mutable URLs cannot serve immutable downloads', $serve( $asset, path: '/downloads/latest/example-1.zip' )[0], 404 );
+eq( 'the filename must match the path', $serve( $asset, path: "/downloads/{$asset['sha256']}/other.zip" )[0], 404 );
+eq( 'invalid filenames are rejected', $serve( array( 'filename' => "file\r\nInjected: yes" ) + $asset )[0], 404 );
+eq( 'the uploaded digest must match the requested bytes', $serve( array( 'sha256' => str_repeat( '0', 64 ) ) + $asset )[0], 404 );
+eq( 'the uploaded size must match the requested bytes', $serve( array( 'size' => 7 ) + $asset )[0], 404 );
+eq( 'a route may not add cookies to a download', $serve( $asset, extra: array( 'headers' => array( 'Set-Cookie' => 'x=y' ) ) )[0], 500 );
+eq( 'a download cannot mix a remote URL with a file id', $serve( array( 'url' => 'https://example.test/' ) + $asset )[0], 500 );
+$shared_file = glob( WpFiles::root() . '/talks/shared/*' )[0];
+file_put_contents( $shared_file, 'tampered' );
+[$status, $headers, $failure] = $serve( $asset );
+eq( 'even same-size storage corruption fails before cacheable headers', array( $status, $headers['Cache-Control'], json_decode( $failure, true )['code'] ), array( 502, 'private, no-store', 'download_unavailable' ) );
+$failed_get = wp_remote_get( $url );
+eq( 'corrupt files cannot be cached at the edge', array( wp_remote_retrieve_response_code( $failed_get ), wp_remote_retrieve_header( $failed_get, 'a8c-edge-cache' ) ), array( 502, 'no-cache' ) );
+file_put_contents( $shared_file, 'everyone' );
+
+// ================================================================ file(bucket) columns
+
 isProblem(
 	'file column: unknown id',
 	call(

@@ -17,7 +17,7 @@ use function SpacePress\db;
 
 /**
  * Private file buckets (phase 2 §7.2): `files("decks", {...})` rows owned by their uploader, bytes
- * outside any public directory, read only through a signed 5-minute download URL that PHP streams.
+ * outside any public directory, served through signed URLs or explicitly public download routes.
  * FileStorage (WpFiles) owns the persistence.
  */
 final class Files {
@@ -308,6 +308,63 @@ final class Files {
 			'createdAt' => $row['createdAt'],
 			'url'       => self::storage()->apiUrl( $route ) . ( str_contains( self::storage()->apiUrl( $route ), '?' ) ? '&' : '?' ) . $query,
 		);
+	}
+
+	/** An immutable attachment must never depend on an access callback or a signed grant. */
+	private static function public_rule( array $rule ): bool {
+		return array( 'allow' => true ) === $rule || Access::DEFAULT_READ === $rule;
+	}
+
+	/** The digest and filename in the path identify the entire cacheable response. */
+	public static function public_download( array $download, array $route, string $method, string $path, bool $anonymous ): Response {
+		if ( ! in_array( $method, array( 'GET', 'HEAD' ), true ) || isset( $route['signature'] ) || ! self::public_rule( $route['access'] ) ) {
+			throw new HttpError( 403, 'forbidden', 'Downloads require a public GET route.' );
+		}
+
+		$filename = $download['filename'] ?? null;
+		$sha256   = $download['sha256'] ?? null;
+		$size     = $download['size'] ?? null;
+		if ( ! is_string( $filename ) || ! preg_match( '/\A[a-zA-Z0-9][a-zA-Z0-9._+-]{0,199}\z/', $filename )
+			|| ! is_string( $sha256 ) || ! preg_match( '/\A[a-f0-9]{64}\z/', $sha256 )
+			|| ! self::safe_integer( $size )
+			|| ! str_ends_with( $path, "/$sha256/$filename" ) ) {
+			throw HttpError::notFound( 'Unknown download.' );
+		}
+		$size = (int) $size;
+
+		if ( 4 === count( $download ) && is_string( $download['url'] ?? null ) ) {
+			$stream = RemoteDownload::open( $download['url'], $size, $sha256 );
+		} elseif ( 5 === count( $download ) && is_string( $download['bucket'] ?? null ) && self::safe_integer( $download['fileId'] ?? null ) && $download['fileId'] > 0 ) {
+			$bucket = self::bucket( $download['bucket'] );
+			if ( ! self::public_rule( $bucket['access']['read'] ?? array() ) ) {
+				throw new HttpError( 403, 'forbidden', 'Downloads require a public file bucket.' );
+			}
+			$row = self::find( $download['bucket'], (int) $download['fileId'] );
+			if ( $row['size'] !== $size || $row['sha256'] !== $sha256 ) {
+				throw HttpError::notFound( 'Unknown download.' );
+			}
+			$stream = self::storage()->stream( $row['path'], $row );
+		} else {
+			throw new \LogicException( 'A download must specify exactly one URL or bucket and file id.' );
+		}
+
+		return Response::raw(
+			'HEAD' === $method ? static fn () => null : $stream,
+			200,
+			array(
+				'Content-Type'            => 'application/octet-stream',
+				'Content-Length'          => (string) $size,
+				'Content-Disposition'     => 'attachment; filename="' . $filename . '"',
+				'X-Content-Type-Options'  => 'nosniff',
+				'Content-Security-Policy' => 'sandbox',
+				'ETag'                    => '"' . $sha256 . '"',
+				'Cache-Control'           => $anonymous ? 'public, max-age=31536000, s-maxage=31536000, immutable, no-transform' : 'private, no-store',
+			)
+		);
+	}
+
+	private static function safe_integer( mixed $value ): bool {
+		return ( is_int( $value ) || ( is_float( $value ) && floor( $value ) === $value ) ) && $value >= 0 && $value <= 9007199254740991;
 	}
 
 	/** Stream a file for a valid signature: no session, no access rule; the signature is the grant. */

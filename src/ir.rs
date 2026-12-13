@@ -19,7 +19,7 @@ pub struct Module {
     /// exports the final `module.exports` as `default` plus these statically assigned names.
     pub commonjs: Option<Vec<String>>,
     /// Compiled in the checked-dynamic domain: raw JavaScript, and installed
-    /// package TypeScript, whose annotations are erased while lowering.
+    /// ordinary package TypeScript, whose annotations are erased while lowering.
     pub dynamic: bool,
     /// Type declarations erased from a dynamic module. Imports and re-exports
     /// of these names are elided, as TypeScript elides them.
@@ -48,13 +48,19 @@ impl Module {
 }
 
 /// Raw JavaScript and installed package TypeScript (not declarations) share
-/// the checked-dynamic domain. Authored TypeScript keeps static checking.
+/// the checked-dynamic domain. Package authors can opt a server module into the
+/// same static checking as app code by naming it `*.spacepress.ts`.
 pub fn dynamic_source(path: &std::path::Path) -> bool {
     let extension = path.extension().and_then(|extension| extension.to_str());
     if matches!(extension, Some("js" | "mjs" | "cjs")) {
         return true;
     }
-    matches!(extension, Some("ts" | "mts" | "cts")) && path.components().any(|part| part.as_os_str() == "node_modules")
+    matches!(extension, Some("ts" | "mts" | "cts"))
+        && !path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(".spacepress.ts"))
+        && path.components().any(|part| part.as_os_str() == "node_modules")
 }
 
 #[derive(Debug)]

@@ -1070,10 +1070,28 @@ pub fn route_query() -> Ty {
     ])
 }
 
-/// What a route handler returns: a Web `Response` (`Response.json(...)` / `new Response(...)`) or `{ status?, headers?, body? }`.
+/// Web responses, verified public downloads, and ordinary text responses.
 pub fn route_response() -> Ty {
     Ty::union([
         Ty::Host(HostTy::Response),
+        obj(&[(
+            "download",
+            Ty::union([
+                obj(&[
+                    ("filename", Ty::Str),
+                    ("sha256", Ty::Str),
+                    ("size", Ty::Num),
+                    ("bucket", Ty::Str),
+                    ("fileId", Ty::Num),
+                ]),
+                obj(&[
+                    ("filename", Ty::Str),
+                    ("sha256", Ty::Str),
+                    ("size", Ty::Num),
+                    ("url", Ty::Str),
+                ]),
+            ]),
+        )]),
         Ty::Obj(
             [
                 ("status".to_string(), (Ty::Num, true)),
@@ -1164,6 +1182,7 @@ pub fn file_row() -> Ty {
         ("filename", Ty::Str),
         ("mime", Ty::Str),
         ("size", Ty::Num),
+        ("sha256", Ty::Str.nullable()),
         ("ownerId", Ty::Num.nullable()),
         ("createdAt", Ty::Str),
         ("url", Ty::Str),

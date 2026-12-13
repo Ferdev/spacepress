@@ -1644,7 +1644,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 return err_help(
                     root.closure.func.span,
                     format!("{method} in {file} returns {}, not a route response", ret.describe()),
-                    "return { status?: number, headers?: Record<string, string>, body?: string }",
+                    "return a Response, { status?, headers?, body? }, or { download: { filename, size, sha256, ... } }",
                 );
             }
         }
@@ -13834,25 +13834,14 @@ impl<'a, 'p> Compiler<'a, 'p> {
             );
         }
         let (php, ty) = match m {
-            "get" => {
-                let mut fields = IndexMap::new();
-                fields.insert("id".to_string(), (Ty::Num, false));
-                fields.insert("bucket".to_string(), (Ty::Str, false));
-                fields.insert("filename".to_string(), (Ty::Str, false));
-                fields.insert("mime".to_string(), (Ty::Str, false));
-                fields.insert("size".to_string(), (Ty::Num, false));
-                fields.insert("ownerId".to_string(), (Ty::Num.nullable(), false));
-                fields.insert("createdAt".to_string(), (Ty::Str, false));
-                fields.insert("url".to_string(), (Ty::Str, false));
-                (
-                    format!(
-                        "\\SpacePress\\Media\\Files::getOrNull({}, (int) ({}))",
-                        php_str(bucket),
-                        id.php
-                    ),
-                    Ty::Obj(fields).nullable(),
-                )
-            }
+            "get" => (
+                format!(
+                    "\\SpacePress\\Media\\Files::getOrNull({}, (int) ({}))",
+                    php_str(bucket),
+                    id.php
+                ),
+                types::file_row().nullable(),
+            ),
             "readText" => (
                 format!(
                     "\\SpacePress\\Media\\Files::readText({}, (int) ({}))",

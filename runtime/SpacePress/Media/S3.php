@@ -88,8 +88,8 @@ final class S3 {
 		}
 	}
 
-	/** Resolve provider headers before emitting any response. Stream without a full-body buffer. */
-	public function stream( string $key ): \Closure {
+	/** Resolve provider headers up front. Only immutable downloads need a verified temporary file. */
+	public function stream( string $key, ?array $verify = null ): \Closure {
 		try {
 			$result = $this->client->getObject(
 				array(
@@ -101,6 +101,18 @@ final class S3 {
 			$body = $result->getBody();
 		} catch ( \Throwable ) {
 			throw self::unavailable();
+		}
+
+		if ( null !== $verify ) {
+			return VerifiedDownload::open(
+				$verify['size'],
+				$verify['sha256'],
+				static function ( callable $write ) use ( $body ): void {
+					foreach ( $body->getChunks() as $chunk ) {
+						$write( $chunk );
+					}
+				}
+			);
 		}
 
 		return static function () use ( $body ): void {

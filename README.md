@@ -250,6 +250,7 @@ It imports Astro projects and static Astro `dist/` builds, Zero 0.8 apps and Wor
 | `@spacepress/blocks` | [`packages/blocks`](packages/blocks/README.md) | Author Gutenberg block content and block themes in TSX |
 | `@spacepress/docs` | [`packages/docs`](packages/docs/README.md) | Documentation site module (hierarchical `docs` collection, 3-column layout, search) |
 | `@spacepress/frontend` | [`packages/frontend`](packages/frontend/README.md) | Vite 8 + Tailwind v4 route-level browser asset build; ships inside the compiler (`browser` in `spacepress.config.ts`), nothing to install |
+| `@spacepress/releases` | [`packages/releases`](packages/releases/README.md) | Software releases, update channels, verified downloads and a platform picker ([example](examples/releases)) |
 | `@spacepress/todo` | [`packages/todo`](packages/todo/README.md) | Reusable GTD + PARA task and Kanban module for SpacePress apps |
 | `spacepress-site` (`spacepress.dev`) | [`www`](www/README.md) | Official website, docs, and browser WASM playground, built as a SpacePress app |
 

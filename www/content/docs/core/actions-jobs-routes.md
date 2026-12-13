@@ -157,6 +157,16 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
 }
 ```
 
+### Verified downloads
+
+A public GET handler can return an attachment from a public file bucket or a remote HTTPS URL. The request path must end in `/<sha256>/<filename>`. Supply a lowercase SHA-256, byte count and safe ASCII filename from a trusted record.
+
+```ts
+return { download: { filename, size, sha256, bucket: "releaseFiles", fileId } };
+```
+
+For remote downloads, supply `url` in place of `bucket` and `fileId`. Never forward an arbitrary request URL. SpacePress checks each redirect, verifies the bytes before sending headers and handles HEAD and conditional requests. The runtime controls content type, disposition and caching. Public anonymous downloads opt into immutable caching for a year. Keep mutable channel pointers on separate paths. See the [releases package](https://github.com/spacefast/spacepress/tree/main/packages/releases) for a complete app.
+
 ## Connectors
 
 `connectors`, passed on the handler's `ctx`, calls a tool the host manages, such as a Space's Slack or GitHub connection. Credentials stay with the host; the app names a role and a tool.

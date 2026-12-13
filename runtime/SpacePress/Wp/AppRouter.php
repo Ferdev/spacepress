@@ -2057,12 +2057,36 @@ final class AppRouter {
 	// ------------------------------------------------------------------ output
 
 	/** @param array<string, string> $headers */
-	private function emit( int $status, array $headers, string $body ): never {
+	private function emit( int $status, array $headers, string|\Closure $body ): never {
+		if ( $body instanceof \Closure || ( $status >= 400 && 'private, no-store' === ( $headers['Cache-Control'] ?? null ) ) ) {
+			// Remove whole-page buffers and stray plugin output. Leave the host's
+			// chunked output handlers in place to enforce its response policy.
+			while ( ob_get_level() > 0 ) {
+				$buffer = ob_get_status();
+				if ( $buffer['chunk_size'] > 0 || ! ( $buffer['flags'] & PHP_OUTPUT_HANDLER_REMOVABLE ) ) {
+					break;
+				}
+				ob_end_clean();
+			}
+			\SpacePress\Render\Cache::send( $headers['Cache-Control'] );
+			unset( $headers['Cache-Control'] );
+		}
+		if ( $body instanceof \Closure ) {
+			// Batcache buffers whole pages. The edge can cache a streamed attachment instead.
+			if ( function_exists( 'batcache_cancel' ) ) {
+				batcache_cancel();
+			}
+			if ( \SpacePress\Validator::matches( $headers['ETag'] ) ) {
+				$status = 304;
+				$body   = '';
+				unset( $headers['Content-Length'] );
+			}
+		}
 		status_header( $status );
 		foreach ( $headers as $name => $value ) {
 			header( $name . ': ' . $value, true );
 		}
-		echo $body;
+		\SpacePress\Response::emit( $body );
 		exit;
 	}
 

@@ -25,6 +25,8 @@ use SpacePress\JsText;
 use SpacePress\JsTypedArray;
 use SpacePress\JsUrlSearchParams;
 use SpacePress\Media;
+use SpacePress\Media\RemoteDownload;
+use SpacePress\Media\VerifiedDownload;
 use SpacePress\Schema;
 use SpacePress\Source;
 use SpacePress\Store;
@@ -502,6 +504,8 @@ while (true) {
 					$to = $q['to'] ?? '/echo';
 					$resp = "HTTP/1.1 302 Found\r\nLocation: {$to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 					$c['queue'][] = [$now, $resp];
+				} elseif ($route === '/download-redirect') {
+					$c['queue'][] = [$now, "HTTP/1.1 302 Found\r\nLocation: /binary-stream\r\nContent-Length: 9\r\nConnection: close\r\n\r\nredirect!"];
 				} elseif ($route === '/big') {
 					$big = str_repeat('A', 1048576 + 4096);
 					$resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " . strlen($big) . "\r\nConnection: close\r\n\r\n" . $big;
@@ -569,6 +573,86 @@ Fetch::$configure_curl = static function ( \CurlHandle $curl, string $url ): voi
 };
 
 try {
+	// The download proxy uses the same pinned transport, but verifies the full file before responding.
+	$binary = "\xEF\xBB\xBF\xFF\xFE\x00\x80\x81";
+	$digest = hash( 'sha256', $binary );
+	ob_start();
+	$download = RemoteDownload::open( "$test_origin/download-redirect", strlen( $binary ), $digest );
+	$before   = ob_get_contents();
+	$download();
+	eq( 'a redirect body is ignored and binary chunks are emitted only by the verified stream', array( $before, ob_get_clean() ), array( '', $binary ) );
+
+	$big         = str_repeat( 'A', Fetch::MAX_BODY + 4096 );
+	$body_hash   = hash_init( 'sha256' );
+	$largest     = 0;
+	$body_digest = hash( 'sha256', $big );
+	ob_start(
+		static function ( string $bytes ) use ( $body_hash, &$largest ): string {
+			hash_update( $body_hash, $bytes );
+			$largest = max( $largest, strlen( $bytes ) );
+			return '';
+		},
+		65536
+	);
+	( RemoteDownload::open( "$test_origin/big", strlen( $big ), $body_digest ) )();
+	ob_end_flush();
+	eq( 'verified files can exceed the JS fetch body limit', hash_final( $body_hash ), $body_digest );
+	check( 'the output buffer receives bounded chunks even for large files', $largest <= 65536, $largest );
+
+	$redirect = "$test_origin/redirect?to=";
+	$chain    = '/binary-stream';
+	for ( $i = 0; $i <= Fetch::MAX_REDIRECTS; ++$i ) {
+		$chain = '/redirect?to=' . rawurlencode( $chain );
+	}
+	foreach ( array(
+		'credentials'     => array( str_replace( 'https://', 'https://user@', $test_origin ) . '/binary-stream', strlen( $binary ), $digest ),
+		'HTTP downgrade'  => array( $redirect . rawurlencode( "http://async-origin.example:$test_port/binary-stream" ), strlen( $binary ), $digest ),
+		'private address' => array( $redirect . rawurlencode( "https://127.0.0.1:$test_port/binary-stream" ), strlen( $binary ), $digest ),
+		'redirect limit'  => array( $test_origin . $chain, strlen( $binary ), $digest ),
+		'wrong hash'      => array( "$test_origin/binary-stream", strlen( $binary ), hash( 'sha256', 'other' ) ),
+		'short response'  => array( "$test_origin/binary-stream", strlen( $binary ) + 1, $digest ),
+		'oversize chunk'  => array( "$test_origin/binary-stream", strlen( $binary ) - 1, $digest ),
+		'HTTP error'      => array( "$test_origin/missing", 7, hash( 'sha256', 'missing' ) ),
+	) as $case => $args ) {
+		ob_start();
+		try {
+			RemoteDownload::open( ...$args );
+			$error = null;
+		} catch ( \SpacePress\HttpError $e ) {
+			$error = array( $e->status, $e->errorCode, $e->getPrevious() );
+		}
+		eq( "a proxied download rejects $case before emitting bytes", array( ob_get_clean(), $error ), array( '', array( 502, 'download_unavailable', null ) ) );
+	}
+
+	$started_provider = false;
+	try {
+		VerifiedDownload::open(
+			VerifiedDownload::MAX_BYTES + 1,
+			$digest,
+			static function () use ( &$started_provider ): void {
+				$started_provider = true;
+			}
+		);
+		$limit = null;
+	} catch ( \SpacePress\HttpError $e ) {
+		$limit = $e->errorCode;
+	}
+	eq( 'the spool cap is checked before starting a provider download', array( $limit, $started_provider ), array( 'download_unavailable', false ) );
+
+	problem(
+		'a provider failure after writing the last byte prevents publication',
+		static fn () => VerifiedDownload::open(
+			strlen( $binary ),
+			$digest,
+			static function ( callable $write ) use ( $binary ): void {
+				$write( $binary );
+				throw new \RuntimeException( 'provider failed' );
+			}
+		),
+		502,
+		'download_unavailable'
+	);
+
 	// 1. Concurrent Promise.all([fetch(a), fetch(b), fetch(c)]) executes in parallel.
 	$started    = microtime( true );
 	$concurrent = JsJobs::run(
@@ -1016,6 +1100,42 @@ try {
 	);
 	eq( 'App::serveRoute returns 200 for a route returning an in-flight streaming FetchResponse', $proxy_status, 200 );
 	eq( 'App::serveRoute preserves raw binary bytes and UTF-8 BOM without UTF-8 decoding', bin2hex( $proxy_b ), bin2hex( "\xEF\xBB\xBF\xFF\xFE\x00\x80\x81" ) );
+
+	// Run the same verified proxy through a compiled route's nested JavaScript objects.
+	if ( ! function_exists( '\\SpacePressApp\\route__attachment' ) ) {
+		// phpcs:ignore Squiz.PHP.Eval.Discouraged -- Register a fixture handler in the SpacePressApp namespace.
+		eval(
+			'namespace SpacePressApp; function route__attachment($req) { return new \SpacePress\JsObject(["download" => new \SpacePress\JsObject(json_decode($req->p["body"], true))]); }'
+		);
+	}
+	$path = "/downloads/$digest/example.bin";
+	[$status, $headers, $stream] = $route_app->serveRoute(
+		array(
+			'name'   => 'attachment',
+			'params' => array(),
+			'route'  => array(
+				'handler' => 'route__attachment',
+				'access'  => array( 'allow' => true ),
+			),
+		),
+		'GET',
+		$path,
+		'',
+		json_encode(
+			array(
+				'filename' => 'example.bin',
+				'size'     => strlen( $binary ),
+				'sha256'   => $digest,
+				'url'      => "$test_origin/binary-stream",
+			)
+		),
+		array(),
+		null,
+		'https://site.example' . $path
+	);
+	ob_start();
+	\SpacePress\Response::emit( $stream );
+	eq( 'a proxied route streams verified binary bytes under the pinned attachment name', array( $status, $headers['Content-Disposition'], ob_get_clean() ), array( 200, 'attachment; filename="example.bin"', $binary ) );
 
 	// 8b. Routed gzip responses strip content-encoding and content-length while keeping JS response.headers intact.
 	$gzip_direct = JsJobs::run(

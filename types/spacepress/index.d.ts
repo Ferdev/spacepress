@@ -1015,6 +1015,8 @@ export interface FileRow {
   filename: string;
   mime: string;
   size: number;
+  /** Lowercase SHA-256, or null for uploads made before digest tracking. */
+  sha256: string | null;
   ownerId: number | null;
   createdAt: string;
   url: string;
@@ -1780,8 +1782,19 @@ export interface WebResponse {
   readonly ok: boolean;
   readonly headers: unknown;
 }
-/** What a route handler returns: a Web `Response` (`Response.json(...)` / `new Response(...)`) or `{ status?, headers?, body? }`. */
-export type RouteResponse = WebResponse | { status?: number; headers?: Record<string, string>; body?: string };
+/**
+ * A public GET route ending in /<sha256>/<filename> can return an immutable attachment.
+ * Use a bucket with unconditional public read access or a public HTTPS URL. The runtime
+ * verifies the size and lowercase SHA-256 before sending bytes and owns the headers.
+ */
+type RouteDownload = { filename: string; sha256: string; size: number } & (
+  | { bucket: string; fileId: number; url?: never }
+  | { url: string; bucket?: never; fileId?: never }
+);
+export type RouteResponse =
+  | WebResponse
+  | { status?: number; headers?: Record<string, string>; body?: string; download?: never }
+  | { download: RouteDownload; status?: never; headers?: never; body?: never };
 
 export type MailAddress = string | { email: string; name?: string | null };
 /**
@@ -1816,16 +1829,7 @@ export interface Webhook {
 }
 export type WebhookEvent = `${string}.created` | `${string}.updated` | `${string}.deleted` | "*";
 export type FileRule = AccessShorthand | "owner" | ((ctx: AccessCtx) => Awaitable<boolean>);
-export interface PrivateFileInfo {
-  id: number;
-  bucket: string;
-  filename: string;
-  mime: string;
-  size: number;
-  ownerId: number | null;
-  createdAt: string;
-  url: string;
-}
+export interface PrivateFileInfo extends FileRow {}
 export interface FileBucket<TName extends string = string> {
   readonly [fileBucketBrand]: TName;
   /** Trusted server read of file metadata (+ 5-minute signed URL), or null when missing or in another bucket. */

@@ -2572,6 +2572,36 @@ export default () => definePlugin({
 }
 
 #[test]
+fn installed_spacepress_module_preserves_typed_action_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    write_app(
+        app.join("spacepress.config.ts"),
+        r#"import { defineConfig } from "spacepress";
+import { make } from "example-actions";
+export const greet = make();
+export default defineConfig({ name: "greetings" });"#,
+    )
+    .unwrap();
+    let package = app.join("node_modules/example-actions");
+    write_app(package.join("package.json"), r#"{"exports":"./actions.spacepress.ts"}"#).unwrap();
+    write_app(
+        package.join("actions.spacepress.ts"),
+        r#"import { mutation } from "spacepress";
+export function make() {
+  return mutation({ access: "admin" }, async (ctx, input: { name: string }) => input.name);
+}"#,
+    )
+    .unwrap();
+    let wp = build_wp(app);
+    let schema = php(
+        r#"$app = require $argv[1]; echo json_encode($app['actions']['greet']['input']);"#,
+        &[&wp.join("plugins/spacepress-app-greetings/sp/app/schema.php")],
+    );
+    assert_eq!(schema, json!({"name": {"type": "text", "notNull": true}}));
+}
+
+#[test]
 fn installed_package_typescript_is_type_erased_like_javascript_and_matches_node() {
     let tmp = tempfile::tempdir().unwrap();
     let package = tmp.path().join("node_modules/typed-lib");

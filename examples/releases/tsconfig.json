@@ -1,0 +1,87 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "jsxImportSource": "spacepress",
+    "strict": true,
+    "noEmit": true,
+    "typeRoots": ["../../types"],
+    "types": ["node"],
+    "paths": {
+      "undici-types": ["../../types/undici-types/index.d.ts"],
+      "spacepress": [
+        "../../types/spacepress/index.d.ts"
+      ],
+      "spacepress/server": [
+        "../../types/spacepress/server.d.ts"
+      ],
+      "spacepress/server/db": [
+        "../../types/spacepress/server-db.d.cts"
+      ],
+      "spacepress/app": [
+        "../../types/spacepress/app.d.ts"
+      ],
+      "spacepress/content": [
+        "../../types/spacepress/content.d.ts"
+      ],
+      "spacepress/server/wp": [
+        "../../types/spacepress/server-wp.d.ts"
+      ],
+      "spacepress/danger": [
+        "../../types/spacepress/danger.d.ts"
+      ],
+      "spacepress/jsx-runtime": [
+        "../../types/spacepress/jsx-runtime.d.ts"
+      ],
+      "spacepress/jsx-dev-runtime": [
+        "../../types/spacepress/jsx-dev-runtime.d.ts"
+      ],
+      "@spacepress/client": [
+        "../../packages/client/src/index.d.ts"
+      ],
+      "@spacepress/client/react": [
+        "../../packages/client/src/react.d.ts"
+      ],
+      "react": [
+        "../../types/spacepress/react-shim.d.ts"
+      ],
+      "@spacepress/releases": [
+        "../../packages/releases/src/index.ts"
+      ],
+      "@spacepress/releases/*": [
+        "../../packages/releases/src/*.spacepress.ts",
+        "../../packages/releases/src/*.tsx",
+        "../../packages/releases/src/*.ts"
+      ],
+      "spacepress/client": [
+        "../../packages/client/src/index.d.ts"
+      ],
+      "spacepress/react": [
+        "../../packages/client/src/react.d.ts"
+      ]
+    },
+    "rootDirs": [
+      ".",
+      "./sp/_generated/types"
+    ]
+  },
+  "include": [
+    "spacepress.config.ts",
+    "sp/**/*.ts",
+    "sp/**/*.tsx",
+    "../../types/spacepress/assets.d.ts",
+    "../../types/spacepress/db.d.cts"
+  ],
+  "exclude": [
+    "sp/_generated/client",
+    "sp/dist",
+    "node_modules"
+  ]
+}

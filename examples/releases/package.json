@@ -1,0 +1,8 @@
+{
+  "name": "spacepress-example-releases",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@spacepress/releases": "file:../../packages/releases"
+  }
+}

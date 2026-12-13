@@ -540,6 +540,45 @@ final class Fetch {
 		return (string) wp_remote_retrieve_response_message( $response );
 	}
 
+	/** One HTTPS hop for a Fetch::target() result. Callers must check and pin each redirect separately. */
+	public static function pinned_curl( string $url, string $host, int $port, string $address, float $remaining ): \CurlHandle {
+		// The URL cURL sees names exactly the host the pin covers: `example.com.` and `EXAMPLE.com`
+		// would otherwise miss the CURLOPT_RESOLVE entry and let cURL resolve the name itself.
+		$pinned_url = self::with_host( $url, $host );
+		$curl       = curl_init( $pinned_url );
+		if ( false === $curl ) {
+			throw self::refuse( 'sp_fetch_upstream_unavailable', 'The fetch target could not be reached.' );
+		}
+
+		$timeout_ms = max( 1, (int) ceil( $remaining * 1000 ) );
+		$options    = array(
+			CURLOPT_HEADER            => false,
+			CURLOPT_RETURNTRANSFER    => false,
+			CURLOPT_FOLLOWLOCATION    => false,
+			CURLOPT_SSL_VERIFYPEER    => true,
+			CURLOPT_SSL_VERIFYHOST    => 2,
+			CURLOPT_USERAGENT         => 'SpacePress (WordPress)',
+			CURLOPT_NOSIGNAL          => true,
+			CURLOPT_PROXY             => '',
+			CURLOPT_TIMEOUT_MS        => $timeout_ms,
+			CURLOPT_CONNECTTIMEOUT_MS => $timeout_ms,
+		);
+
+		$ca_bundle = self::ca_bundle( $pinned_url );
+		if ( null !== $ca_bundle ) {
+			$options[ CURLOPT_CAINFO ] = $ca_bundle;
+		}
+
+		if ( ! curl_setopt_array( $curl, $options ) || ! self::pin( $curl, $host, $port, $address ) ) {
+			throw self::refuse( 'sp_fetch_upstream_unavailable', 'Outbound fetch needs the cURL transport to pin the checked address.' );
+		}
+		if ( null !== self::$configure_curl ) {
+			( self::$configure_curl )( $curl, $pinned_url );
+		}
+
+		return $curl;
+	}
+
 	/**
 	 * Starts a single non-blocking HTTP hop on the shared `curl_multi` handle.
 	 * Resolves once response headers arrive (either a FetchResponse with a streaming body, or a redirect descriptor).
@@ -564,34 +603,8 @@ final class Fetch {
 		if ( ! function_exists( 'curl_multi_init' ) || ! function_exists( 'curl_init' ) ) {
 			throw self::refuse( 'sp_fetch_upstream_unavailable', 'Outbound fetch needs the cURL extension to pin the checked address.' );
 		}
-		// The URL cURL sees names exactly the host the pin covers: `example.com.` and `EXAMPLE.com`
-		// would otherwise miss the CURLOPT_RESOLVE entry and let cURL resolve the name itself.
-		$pinned_url = self::with_host( $url, $host );
-		$curl       = curl_init( $pinned_url );
-		if ( false === $curl ) {
-			throw self::refuse( 'sp_fetch_upstream_unavailable', 'The fetch target could not be reached.' );
-		}
-
-		$timeout_ms = max( 1, (int) ceil( $remaining * 1000 ) );
-		$options    = array(
-			CURLOPT_HEADER            => false,
-			CURLOPT_RETURNTRANSFER    => false,
-			CURLOPT_FOLLOWLOCATION    => false,
-			CURLOPT_SSL_VERIFYPEER    => true,
-			CURLOPT_SSL_VERIFYHOST    => 2,
-			CURLOPT_USERAGENT         => 'SpacePress (WordPress)',
-			CURLOPT_ENCODING          => '',
-			CURLOPT_NOSIGNAL          => true,
-			CURLOPT_PROXY             => '',
-			CURLOPT_TIMEOUT_MS        => $timeout_ms,
-			CURLOPT_CONNECTTIMEOUT_MS => $timeout_ms,
-		);
-
-		$ca_bundle = self::ca_bundle( $pinned_url );
-		if ( null !== $ca_bundle ) {
-			$options[ CURLOPT_CAINFO ] = $ca_bundle;
-		}
-
+		$curl    = self::pinned_curl( $url, $host, $port, $address, $remaining );
+		$options = array( CURLOPT_ENCODING => '' );
 		if ( 'HEAD' === $method ) {
 			$options[ CURLOPT_NOBODY ]        = true;
 			$options[ CURLOPT_CUSTOMREQUEST ] = 'HEAD';
@@ -619,12 +632,6 @@ final class Fetch {
 		$options[ CURLOPT_HTTPHEADER ] = $raw_headers;
 
 		curl_setopt_array( $curl, $options );
-		if ( ! self::pin( $curl, $host, $port, $address ) ) {
-			throw self::refuse( 'sp_fetch_upstream_unavailable', 'Outbound fetch needs the cURL transport to pin the checked address.' );
-		}
-		if ( null !== self::$configure_curl ) {
-			( self::$configure_curl )( $curl, $pinned_url );
-		}
 
 		$transfer                  = new \stdClass();
 		$transfer->id              = spl_object_id( $curl );
