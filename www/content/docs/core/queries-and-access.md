@@ -81,7 +81,8 @@ if (first.cursor !== null) {
 }
 ```
 
-The cursor is a positive decimal ID string. Pass it back unchanged, keeping
+The cursor is the last returned ID as a decimal string, including zero or
+negative IDs if your table uses them. Pass it back unchanged, keeping
 the same direction and filters. You can omit `id` from `columns`. The kind
 must have a readable integer `id` primary key. Each request applies current
 permissions and filters, so newly eligible rows beyond the boundary can appear.

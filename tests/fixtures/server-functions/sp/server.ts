@@ -15,6 +15,12 @@ export const notePage = query({ access: "anyone" },
   async ({ db }, { cursor }: { cursor?: string }) =>
     await db.notes.paginate({ keyset: "desc", cursor: cursor ?? null, columns: { title: true }, limit: 2 }));
 
+export const orderedPage = query({ access: "anyone" }, async ({ db }) => {
+  let direction: "asc" | "desc" = "asc";
+  const page = await db.notes.paginate({ keyset: direction, limit: (direction = "desc", 1) });
+  return { first: page.rows[0]?.title, direction };
+});
+
 // Writes in one transaction, and queues a job on its own export.
 export const add = mutation({ access: "anyone", rateLimit: "3/min" },
   async ({ db }, { title, fail = false }: { title: string; fail?: boolean }) => {

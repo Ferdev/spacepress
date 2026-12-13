@@ -1326,10 +1326,41 @@ $db->delete( 'diary', array( 'id' => $anchor ) );
 eq( 'a deleted boundary needs no lookup', $seek( array( 'cursor' => $first['cursor'] ) )['data'], $after_insert );
 $forward = $seek( array( 'keyset' => 'asc', 'cursor' => (string) $oldest ) )['data'];
 eq( 'ascending reads resume strictly after the boundary', array_column( $forward['rows'], 'entry' ), array( 'page-2', 'page-4' ) );
-foreach ( array( '0', '-1', '1e2', '2.5', '0001', '9223372036854775808', 1, $plain( $page['data'] )['cursor'] ) as $bad ) {
+foreach ( array( '-0', '+1', '-01', '1e2', '2.5', '0001', '9223372036854775808', 1, $plain( $page['data'] )['cursor'] ) as $bad ) {
 	eq( 'invalid keyset cursor', $seek( array( 'cursor' => $bad ) )['error']['pointer'], '/cursor' );
 }
 eq( 'no conflicting sort', $seek( array( 'orderBy' => array( 'entry' => 'asc' ) ) )['error']['pointer'], '/keyset' );
 eq( 'unknown direction', $seek( array( 'keyset' => 'backwards' ) )['error']['pointer'], '/keyset' );
+
+// Imported tables can have signed keys. Every emitted boundary must round-trip.
+$wp->exec( 'UPDATE {prefix}sp_diary SET id = -1 WHERE id = ?', array( $entry( 'signed-negative' ) ) );
+$wp->exec( 'UPDATE {prefix}sp_diary SET id = 0 WHERE id = ?', array( $entry( 'signed-zero' ) ) );
+$entry( 'signed-last' );
+$signed = array( 'keyset' => 'asc', 'limit' => 1, 'where' => array( 'entry' => array( 'like' => 'signed-%' ) ) );
+foreach ( array( 'signed-negative' => '-1', 'signed-zero' => '0', 'signed-last' => null ) as $label => $next ) {
+	$result = $seek( $signed );
+	eq( 'resume at signed boundary for ' . $label, array( $result['data']['rows'][0]['entry'] ?? null, $result['data']['cursor'] ?? null ), array( $label, $next ) );
+	$signed['cursor'] = $result['data']['cursor'] ?? null;
+}
+
+// A read extension runs after SQL. Its hidden rows must not consume the lookahead.
+\SpacePress\Extensions::onRead(
+	static fn ( array $rows, string $kind ): array => 'diary' === $kind
+		? array_filter( $rows, static fn ( array $row ): bool => 'page-4' !== $row['entry'] )
+		: $rows
+);
+$filtered = $seek( array() )['data'];
+eq( 'look past a filtered SQL window', array_column( $filtered['rows'], 'entry' ), array( 'page-5', 'page-2' ) );
+eq( 'the cursor belongs to the last visible row', $filtered['cursor'], (string) $filtered['rows'][1]['id'] );
+$tail = $seek( array( 'cursor' => $filtered['cursor'] ) )['data'];
+eq( 'the last readable row is reachable after filtering', array( array_column( $tail['rows'], 'entry' ), $tail['cursor'] ), array( array( 'page-1' ), null ) );
+\SpacePress\Extensions::beforeRead(
+	static function ( string $kind, array &$opts ): void {
+		if ( 'diary' === $kind ) {
+			$opts['limit'] = 1;
+		}
+	}
+);
+eq( 'a smaller SQL batch and a fully hidden batch preserve the visible page', $seek( array() )['data'], $filtered );
 
 finish( 'live' );

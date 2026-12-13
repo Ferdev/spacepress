@@ -3877,6 +3877,29 @@ fn search_pages_answer_as_the_visitor() {
     );
 }
 
+#[test]
+fn search_fields_accept_plain_columns_and_reject_callbacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("search");
+    let page = (
+        "sp/app/page.tsx",
+        "import { notes } from \"../schema\";\nexport const search = { q: notes.title };\nexport default function Page({ search }) { return <p>{search.q}</p>; }\n",
+    );
+    let schema = |field: &str| {
+        format!("import {{ f, table }} from \"spacepress\";\nexport const notes = table({{ title: {field} }});\n")
+    };
+    for field in ["f.text().validate(() => true)", "f.text().default(() => \"tea\")"] {
+        rejects(
+            &project,
+            &[("sp/schema.ts", &schema(field)), page],
+            "search field `q` cannot use a validator or a default callback",
+            "sp/app/page.tsx:2:",
+        );
+    }
+    std::fs::write(project.join("sp/schema.ts"), schema("f.text().default(\"tea\")")).unwrap();
+    build(&project);
+}
+
 /// `<SearchResults kind>` names a kind with a url, literally; `<Search action>` is a literal path on
 /// this site. Anything else is a build error at the prop, with the fix.
 #[test]

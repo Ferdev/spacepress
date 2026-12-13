@@ -16,6 +16,7 @@ namespace SpacePress;
 final class Db {
 
 	private const MAX_HOOK_DEPTH = 8;
+	private const MAX_PAGE_SIZE  = 100;
 	private const QUERY_OPTS     = array( 'where', 'orderBy', 'limit', 'offset', 'columns', 'with', 'search', 'searchFields', 'deleted' );
 
 	private static ?self $instance = null;
@@ -328,7 +329,7 @@ final class Db {
 				if ( ! is_int( $limit ) || $limit < 1 ) {
 					throw HttpError::invalidQuery( 'limit must be a positive integer', '/limit' );
 				}
-				$limit         = min( $limit, 100 );
+				$limit         = min( $limit, self::MAX_PAGE_SIZE );
 				$opts['limit'] = $limit + 1;
 				$cursor        = $opts['cursor'] ?? null;
 				unset( $opts['cursor'] );
@@ -349,19 +350,13 @@ final class Db {
 					return array( array_slice( $rows, 0, $limit ), $next );
 				}
 
-				// SQL keeps the primary key even when columns excludes it. The extra row proves
-				// another page exists. Resume after the last returned row, never the extra one.
-				$guards = $this->keyset_guards( $collection, $opts, $cursor, $viewer );
-				$rows   = $this->fetch( $collection, $opts, '', $viewer, guards: $guards, decoded: $decoded_rows );
-				$next   = count( $rows ) > $limit ? (string) $decoded_rows[ $limit - 1 ]['id'] : null;
-
-				return array( $this->project( array_slice( $rows, 0, $limit ), $collection, $opts, '' ), $next );
+				return $this->keyset_page( $collection, $opts, $cursor, $viewer, $limit );
 			}
 		);
 	}
 
-	/** Add the exclusive ID bound independently of caller filters and viewer access rules. */
-	private function keyset_guards( string $collection, array &$opts, mixed $cursor, ?Viewer $viewer ): array {
+	/** @return array{list<array>, ?string} */
+	private function keyset_page( string $collection, array $opts, mixed $cursor, ?Viewer $viewer, int $limit ): array {
 		$direction = $opts['keyset'];
 		unset( $opts['keyset'] );
 		if ( ! in_array( $direction, array( 'asc', 'desc' ), true ) || isset( $opts['orderBy'] ) || isset( $opts['offset'] ) ) {
@@ -372,15 +367,31 @@ final class Db {
 			|| ( null !== $viewer && FieldAccess::mayHide( $spec['columns']['id'], $viewer ) ) ) {
 			throw HttpError::invalidQuery( 'keyset requires a readable integer id primary key', '/keyset' );
 		}
-		$opts['orderBy'] = array( 'id' => $direction );
-		if ( null === $cursor ) {
-			return array();
-		}
-		if ( ! is_string( $cursor ) || (int) $cursor < 1 || (string) (int) $cursor !== $cursor ) {
-			throw HttpError::invalidQuery( 'keyset cursor must be a positive decimal ID string', '/cursor' );
+		if ( null !== $cursor && ( ! is_string( $cursor ) || (string) (int) $cursor !== $cursor ) ) {
+			throw HttpError::invalidQuery( 'keyset cursor must be a decimal integer ID string', '/cursor' );
 		}
 
-		return array( array( 'id' => array( ( 'asc' === $direction ? 'gt' : 'lt' ) => (int) $cursor ) ) );
+		$opts['orderBy'] = array( 'id' => $direction );
+		$operator        = 'asc' === $direction ? 'gt' : 'lt';
+		$rows            = array();
+		while ( true ) {
+			// Start each scan with the original options. Query hooks may consume search or with.
+			$batch  = $opts;
+			$guards = null === $cursor ? array() : array( array( 'id' => array( $operator => (int) $cursor ) ) );
+			$read   = $this->fetch( $collection, $batch, '', $viewer, guards: $guards, decoded: $decoded );
+			array_push( $rows, ...array_values( $read ) );
+			if ( count( $rows ) > $limit || array() === $decoded || count( $decoded ) < ( $batch['limit'] ?? PHP_INT_MAX ) ) {
+				break;
+			}
+			// A read extension hid rows. Seek past the scanned IDs until one more visible
+			// row proves continuation, growing the batch for sparse results.
+			$cursor        = $decoded[ array_key_last( $decoded ) ]['id'];
+			$opts['limit'] = min( self::MAX_PAGE_SIZE + 1, 2 * $opts['limit'] );
+		}
+
+		// Only expose the last returned ID, before projecting it out of the result.
+		$next = count( $rows ) > $limit ? (string) $rows[ $limit - 1 ]['id'] : null;
+		return array( $this->project( array_slice( $rows, 0, $limit ), $collection, $batch, '' ), $next );
 	}
 
 	public function findFirst( string $collection, array|JsObject $opts = array(), ?Viewer $viewer = null ): ?array { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Preserve the existing PHP method name.
@@ -554,8 +565,8 @@ final class Db {
 	/**
 	 * `findMany($collection, ['where' => $where], $viewer)`'s row count as SQL (`n`): the same read
 	 * rule, draft visibility and query extensions (a filter through a hidden field is the same 403),
-	 * without reading the rows. Read extensions never drop rows (onRead keeps membership), so this is
-	 * the list's count. The caller runs it on the store's connection.
+	 * without reading the rows. This count precedes any filtering by onRead extensions.
+	 * The caller runs it on the store's connection.
 	 *
 	 * @return array{sql: string, params: list<int|float|string|null>}
 	 */

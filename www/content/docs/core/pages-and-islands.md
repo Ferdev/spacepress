@@ -40,7 +40,9 @@ add an interactive island.
 
 Export `const search = { page: f.integer().default(1) }` to parse a typed
 query parameter. Use `PageProps<typeof search>` to infer the parsed values.
-A missing optional search value becomes `null`.
+A missing optional search value becomes `null`. Search fields accept scalar
+columns and literal defaults. Validate values in the page. The router rejects
+fields with `.validate()` or a default callback.
 Use `export const access = "authenticated"` to require sign-in.
 Import [per-route types](/docs/getting-started/project-structure#per-route-types-types)
 such as `PageProps` and `LayoutProps` from `"./$types"`.

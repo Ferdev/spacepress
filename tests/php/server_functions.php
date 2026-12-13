@@ -57,6 +57,11 @@ eq( 'the projected query resumes at the next record', $call( 'notePage', array( 
 	'rows'   => array( array( 'title' => 'one' ) ),
 	'cursor' => null,
 ) );
+eq(
+	'keyset captures the direction before limit changes it',
+	$call( 'orderedPage', array() )[1],
+	array( 'first' => 'one', 'direction' => 'desc' )
+);
 $query = wp_get_ability( 'fns/recent' );
 eq( 'a query is a read-only ability', array( (bool) ( $query->get_meta_item( 'annotations' )['readonly'] ?? false ) ), array( true ) );
 eq( 'its optional input fields are not required', $query->get_input_schema()['required'] ?? array(), array() );

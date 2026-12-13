@@ -13735,67 +13735,18 @@ impl<'a, 'p> Compiler<'a, 'p> {
         } else {
             &["where", "search", "locale", "with", "columns", "deleted"]
         };
-        let mut rest = Vec::new();
-        let mut extra = Vec::new();
-        for p in props {
-            let Prop::KV(PropKey::Static(k), v) = p else {
-                return err(e.span, "options can't be spread or computed");
-            };
-            if !allowed.contains(&k.as_str()) {
-                let mut d = Diag::new(v.span, format!("these options have no `{k}`"));
-                if let Some(s) = suggest(k, allowed.iter().copied()) {
-                    d = d.help(format!("did you mean `{s}`?"));
-                }
-                return Err(d);
-            }
-            match k.as_str() {
-                "keyset" => {
-                    if props
-                        .iter()
-                        .any(|p| matches!(p, Prop::KV(PropKey::Static(name), _) if name == "orderBy"))
-                    {
-                        return err(v.span, "`keyset` orders by id; remove `orderBy`");
-                    }
-                    let direction = self.expr(v)?;
-                    if !assignable(
-                        &direction.ty,
-                        &Ty::union([Ty::StrLit("asc".into()), Ty::StrLit("desc".into())]),
-                    ) {
-                        return err(v.span, "`keyset` must be \"asc\" or \"desc\"");
-                    }
-                    self.queried.insert((table.to_string(), "id".to_string()));
-                    extra.push(format!("'keyset' => {}", direction.wrapped()));
-                }
-                "search" | "cursor" => {
-                    if k == "search" {
-                        self.route_dep(RouteDependency::Search {
-                            collection: table.to_string(),
-                        });
-                    }
-                    let x = self.expr(v)?;
-                    if !assignable(&x.ty, &Ty::Str.nullable()) {
-                        return err(v.span, format!("`{k}` must be a string"));
-                    }
-                    extra.push(format!("{} => {}", php_str(k), x.wrapped()));
-                }
-                _ => rest.push(p.clone()),
-            }
-        }
-        let opts = Expr {
-            kind: ExprKind::Object(rest),
-            span: e.span,
-        };
-        let (php, ty) = self.query_opts(table, &opts, list, RowSource::Database)?;
-        if extra.is_empty() {
-            return Ok((php, ty));
-        }
-        let inner = php.strip_prefix('[').and_then(|x| x.strip_suffix(']')).unwrap_or("");
-        let sep = if inner.is_empty() { "" } else { ", " };
-        Ok((format!("[{inner}{sep}{}]", extra.join(", ")), ty))
+        self.query_opts(table, e, list, RowSource::Database, Some(allowed))
     }
 
     /// Compiles a query options literal, checking names against the schema and computing the result type.
-    fn query_opts(&mut self, table: &str, e: &Expr, many: bool, source: RowSource) -> Result<(String, Ty)> {
+    fn query_opts(
+        &mut self,
+        table: &str,
+        e: &Expr,
+        many: bool,
+        source: RowSource,
+        kind_keys: Option<&[&str]>,
+    ) -> Result<(String, Ty)> {
         let ExprKind::Object(props) = &e.kind else {
             return err_help(
                 e.span,
@@ -13811,7 +13762,45 @@ impl<'a, 'p> Compiler<'a, 'p> {
             let Prop::KV(PropKey::Static(k), v) = p else {
                 return err(e.span, "query options can't be spread or computed");
             };
+            if let Some(allowed) = kind_keys
+                && !allowed.contains(&k.as_str())
+            {
+                let mut d = Diag::new(v.span, format!("these options have no `{k}`"));
+                if let Some(s) = suggest(k, allowed.iter().copied()) {
+                    d = d.help(format!("did you mean `{s}`?"));
+                }
+                return Err(d);
+            }
             let php = match k.as_str() {
+                "keyset" if kind_keys.is_some() => {
+                    if props
+                        .iter()
+                        .any(|p| matches!(p, Prop::KV(PropKey::Static(name), _) if name == "orderBy"))
+                    {
+                        return err(v.span, "`keyset` orders by id; remove `orderBy`");
+                    }
+                    let direction = self.expr(v)?;
+                    if !assignable(
+                        &direction.ty,
+                        &Ty::union([Ty::StrLit("asc".into()), Ty::StrLit("desc".into())]),
+                    ) {
+                        return err(v.span, "`keyset` must be \"asc\" or \"desc\"");
+                    }
+                    self.queried.insert((table.to_string(), "id".to_string()));
+                    direction.wrapped()
+                }
+                "search" | "cursor" if kind_keys.is_some() => {
+                    if k == "search" {
+                        self.route_dep(RouteDependency::Search {
+                            collection: table.to_string(),
+                        });
+                    }
+                    let x = self.expr(v)?;
+                    if !assignable(&x.ty, &Ty::Str.nullable()) {
+                        return err(v.span, format!("`{k}` must be a string"));
+                    }
+                    x.wrapped()
+                }
                 "where" => self.filter(table, v, true)?,
                 "orderBy" => self.order_by(table, v)?,
                 "limit" | "offset" => {
@@ -13942,7 +13931,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     rels.push((rel.clone(), types::row(self.schema, &r.collection)));
                 }
                 ExprKind::Object(_) => {
-                    let (php, t) = self.query_opts(&r.collection, v, r.kind == RelKind::Many, source)?;
+                    let (php, t) = self.query_opts(&r.collection, v, r.kind == RelKind::Many, source, None)?;
                     parts.push(format!("{} => {php}", php_str(rel)));
                     rels.push((rel.clone(), t));
                 }

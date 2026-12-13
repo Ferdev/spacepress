@@ -333,7 +333,8 @@ pub(crate) fn names(schema: &Schema) -> ClientNames {
         globals: IndexMap::new(),
         actions: IndexMap::new(),
     };
-    let mut used = HashSet::new();
+    // Keep existing pageOptions globals valid when the browser client inlines its pagination helper.
+    let mut used = HashSet::from([String::from("PageOptions")]);
     if schema.store.is_some() {
         used.extend(
             [
@@ -1133,4 +1134,27 @@ fn browser_javascript(schema: &Schema) -> String {
         out.push_str(COMMERCE_RUNTIME_JS);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_options_global_keeps_its_key_without_shadowing_the_client_type() {
+        assert!(!reserved_type_name("pageOptions"));
+        let mut schema = Schema::default();
+        schema.globals.insert(
+            "pageOptions".into(),
+            crate::schema::Global {
+                name: "pageOptions".into(),
+                label: "Page options".into(),
+                agents: false,
+                fields: IndexMap::new(),
+                access: IndexMap::new(),
+                ui: None,
+            },
+        );
+        assert_eq!(names(&schema).globals["pageOptions"], "PageOptionsRow");
+    }
 }
