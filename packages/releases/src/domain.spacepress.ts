@@ -5,6 +5,12 @@ export type ReleaseArtifact = {
   role: string;
   mediaType: string;
   platform?: Platform;
+  abi?: string;
+  requires?: string[];
+  updater?: "tauri" | "sparkle" | "electron";
+  signature?: string;
+  build?: string;
+  sha512?: string;
   size: number;
   sha256: string;
   mode: "file" | "link" | "proxy";
@@ -17,9 +23,28 @@ export type PublishRelease = {
   releaseId: string;
   version: string;
   artifacts: ReleaseArtifact[];
+  proof?: { keyId: string; signature: string };
 };
 
-export type PromoteRelease = { product: string; channel: string; releaseId: string };
+export type PromoteRelease = {
+  product: string;
+  channel: string;
+  releaseId: string;
+  percent?: number;
+  fallbackReleaseIds?: string[];
+  minimumVersion?: string;
+};
+
+export type Publisher = {
+  product: string;
+  keyId: string;
+  publicKey?: string;
+  status: "active" | "retired" | "revoked";
+};
+
+export function validCapability(value: string) {
+  return /^[a-z0-9][a-z0-9._:-]{0,95}$/.test(value);
+}
 
 export function isSlug(value: string) {
   return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value);
@@ -44,6 +69,14 @@ export function validArtifact(asset: ReleaseArtifact) {
       !isSlug(asset.role) || !/^[a-z0-9.+-]+\/[A-Za-z0-9.+_-]+$/.test(asset.mediaType) ||
       asset.mediaType.length > 128 || !/^[0-9a-f]{64}$/.test(asset.sha256) ||
       !Number.isInteger(asset.size) || asset.size > 9007199254740991 || asset.size < 0) return false;
+  if (asset.abi !== undefined && !validCapability(asset.abi)) return false;
+  const requirements = asset.requires ?? [];
+  if (requirements.length > 32) return false;
+  const seen: string[] = [];
+  for (const requirement of requirements) {
+    if (!validCapability(requirement) || seen.includes(requirement)) return false;
+    seen.push(requirement);
+  }
   const platform = asset.platform;
   if (platform && (!isSlug(platform.os) || !isSlug(platform.architecture) ||
       (platform.libc !== undefined && !isSlug(platform.libc)) ||
@@ -64,8 +97,11 @@ export function publicArtifact(base: string, asset: ReleaseArtifact) {
     mediaType: asset.mediaType, digest: "sha256:" + asset.sha256, size: asset.size,
     urls: [downloadUrl(base, asset)],
   };
-  if (asset.platform) {
-    return { name: asset.name, role: asset.role, scope: "platform", platforms: [asset.platform], descriptor };
-  }
-  return { name: asset.name, role: asset.role, scope: "portable", descriptor };
+  return {
+    name: asset.name, role: asset.role, mode: asset.mode, descriptor,
+    scope: asset.platform ? "platform" : "portable",
+    platforms: asset.platform ? [asset.platform] : undefined,
+    abi: asset.abi, requires: asset.requires, updater: asset.updater,
+    signature: asset.signature, build: asset.build, sha512: asset.sha512,
+  };
 }

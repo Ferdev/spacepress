@@ -16,6 +16,7 @@
   "tags": [
     { "name": "Releases", "description": "A table of the app's own." },
     { "name": "Release Channels", "description": "A table of the app's own." },
+    { "name": "Release Publishers", "description": "A table of the app's own." },
     { "name": "Actions", "description": "The app's own server functions." },
     { "name": "Files", "description": "Private files, by bucket." },
     {
@@ -76,6 +77,15 @@
                           },
                           "required": ["os", "architecture"]
                         },
+                        "abi": { "type": "string" },
+                        "requires": {
+                          "type": "array",
+                          "items": { "type": "string" }
+                        },
+                        "updater": { "type": ["string"], "enum": ["tauri", "sparkle", "electron"] },
+                        "signature": { "type": "string" },
+                        "build": { "type": "string" },
+                        "sha512": { "type": "string" },
                         "size": { "type": "number" },
                         "sha256": { "type": "string" },
                         "mode": { "type": ["string"], "enum": ["file", "link", "proxy"] },
@@ -84,6 +94,14 @@
                       },
                       "required": ["name", "role", "mediaType", "size", "sha256", "mode"]
                     }
+                  },
+                  "proof": {
+                    "type": "object",
+                    "properties": {
+                      "keyId": { "type": "string" },
+                      "signature": { "type": "string" }
+                    },
+                    "required": ["keyId", "signature"]
                   }
                 },
                 "required": ["product", "releaseId", "version", "artifacts"]
@@ -148,7 +166,13 @@
                 "properties": {
                   "product": { "type": "string" },
                   "channel": { "type": "string" },
-                  "releaseId": { "type": "string" }
+                  "releaseId": { "type": "string" },
+                  "percent": { "type": "number" },
+                  "fallbackReleaseIds": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                  },
+                  "minimumVersion": { "type": "string" }
                 },
                 "required": ["product", "channel", "releaseId"]
               }
@@ -168,9 +192,143 @@
                       "properties": {
                         "product": { "type": "string" },
                         "channel": { "type": "string" },
-                        "releaseId": { "type": "string" }
+                        "releaseId": { "type": "string" },
+                        "percent": { "type": ["number", "null"] },
+                        "minimumVersion": { "type": ["string"] },
+                        "fallbackReleaseIds": {
+                          "type": "array",
+                          "items": { "type": "string" }
+                        }
                       },
-                      "required": ["product", "channel", "releaseId"]
+                      "required": ["product", "channel", "releaseId", "percent", "minimumVersion", "fallbackReleaseIds"]
+                    }
+                  },
+                  "required": ["data"]
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Problem" },
+          "401": { "$ref": "#/components/responses/Problem" },
+          "403": { "$ref": "#/components/responses/Problem" },
+          "422": { "$ref": "#/components/responses/Problem" },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/actions/withdrawRelease": {
+      "post": {
+        "tags": ["Actions"],
+        "operationId": "actions.withdrawRelease",
+        "summary": "Call withdrawRelease",
+        "x-spacepress-access": "admin",
+        "description": "Runs the `withdrawRelease` action with the input sent and returns its result.\n\nAccess: Users with the `admin` role or a higher one may do this.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "A key of 1 to 64 characters. A repeat of the request with the same key and body answers with the first result instead of running again; the same key with another body is refused.",
+            "schema": { "type": "string", "minLength": 1, "maxLength": 64 }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The action's input.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "product": { "type": "string" },
+                  "releaseId": { "type": "string" }
+                },
+                "required": ["product", "releaseId"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The action's result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "product": { "type": "string" },
+                        "releaseId": { "type": "string" },
+                        "withdrawn": { "type": "boolean" }
+                      },
+                      "required": ["product", "releaseId", "withdrawn"]
+                    }
+                  },
+                  "required": ["data"]
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Problem" },
+          "401": { "$ref": "#/components/responses/Problem" },
+          "403": { "$ref": "#/components/responses/Problem" },
+          "422": { "$ref": "#/components/responses/Problem" },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/actions/setReleasePublisher": {
+      "post": {
+        "tags": ["Actions"],
+        "operationId": "actions.setReleasePublisher",
+        "summary": "Call setReleasePublisher",
+        "x-spacepress-access": "admin",
+        "description": "Runs the `setReleasePublisher` action with the input sent and returns its result.\n\nAccess: Users with the `admin` role or a higher one may do this.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "A key of 1 to 64 characters. A repeat of the request with the same key and body answers with the first result instead of running again; the same key with another body is refused.",
+            "schema": { "type": "string", "minLength": 1, "maxLength": 64 }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The action's input.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "product": { "type": "string" },
+                  "keyId": { "type": "string" },
+                  "publicKey": { "type": "string" },
+                  "status": { "type": "string", "enum": ["active", "retired", "revoked"] }
+                },
+                "required": ["product", "keyId", "status"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The action's result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "product": { "type": "string" },
+                        "keyId": { "type": "string" },
+                        "status": { "type": ["string"], "enum": ["active", "retired", "revoked"] }
+                      },
+                      "required": ["product", "keyId", "status"]
                     }
                   },
                   "required": ["data"]
@@ -2421,7 +2579,7 @@
                       "properties": {
                         "kind": {
                           "type": "string",
-                          "enum": ["releases", "releaseChannels"],
+                          "enum": ["releases", "releaseChannels", "releasePublishers"],
                           "description": "The kind, by the name the typed client uses."
                         },
                         "op": { "type": "string", "enum": ["list", "paginate", "get", "count"] },
@@ -2725,6 +2883,8 @@
           "version": { "type": "string", "maxLength": 128 },
           "publishedAt": { "type": "string", "format": "date-time" },
           "artifacts": { "type": "string" },
+          "proof": { "type": "string" },
+          "withdrawn": { "type": "boolean" },
           "author": { "type": ["integer", "null"] },
           "createdAt": { "type": "string", "format": "date-time" },
           "updatedAt": { "type": "string", "format": "date-time" },
@@ -2744,7 +2904,9 @@
           "releaseId": { "type": "string", "maxLength": 64 },
           "version": { "type": "string", "maxLength": 128 },
           "publishedAt": { "type": ["string", "integer"] },
-          "artifacts": { "type": "string" }
+          "artifacts": { "type": "string" },
+          "proof": { "type": "string" },
+          "withdrawn": { "type": "boolean" }
         },
         "required": ["releaseKey", "product", "releaseId", "version", "artifacts"]
       },
@@ -2757,6 +2919,8 @@
           "version": { "type": "string", "maxLength": 128 },
           "publishedAt": { "type": ["string", "integer"] },
           "artifacts": { "type": "string" },
+          "proof": { "type": "string" },
+          "withdrawn": { "type": "boolean" },
           "_rev": {
             "type": "string",
             "description": "The `_rev` of your read: the write is refused with `409 stale_revision` if the row changed since."
@@ -2827,6 +2991,24 @@
           }
         }
       },
+      "BooleanFilter": {
+        "type": ["boolean", "object", "null"],
+        "properties": {
+          "eq": { "type": ["boolean", "null"] },
+          "ne": { "type": ["boolean", "null"] },
+          "isNull": { "type": "boolean" },
+          "isNotNull": { "type": "boolean" },
+          "NOT": { "type": "object" },
+          "OR": {
+            "type": "array",
+            "items": { "type": "object" }
+          },
+          "AND": {
+            "type": "array",
+            "items": { "type": "object" }
+          }
+        }
+      },
       "ReleaseFilter": {
         "type": "object",
         "properties": {
@@ -2837,6 +3019,8 @@
           "version": { "$ref": "#/components/schemas/StringFilter" },
           "publishedAt": { "$ref": "#/components/schemas/StringFilter" },
           "artifacts": { "$ref": "#/components/schemas/StringFilter" },
+          "proof": { "$ref": "#/components/schemas/StringFilter" },
+          "withdrawn": { "$ref": "#/components/schemas/BooleanFilter" },
           "author": { "$ref": "#/components/schemas/IntegerFilter" },
           "createdAt": { "$ref": "#/components/schemas/StringFilter" },
           "updatedAt": { "$ref": "#/components/schemas/StringFilter" },
@@ -2859,6 +3043,9 @@
           "id": { "type": "integer" },
           "channelKey": { "type": "string", "maxLength": 129 },
           "releaseKey": { "type": "string", "maxLength": 129 },
+          "percent": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "fallbackIds": { "type": "string" },
+          "minimumVersion": { "type": "string", "maxLength": 128 },
           "author": { "type": ["integer", "null"] },
           "createdAt": { "type": "string", "format": "date-time" },
           "updatedAt": { "type": "string", "format": "date-time" },
@@ -2874,7 +3061,10 @@
         "type": "object",
         "properties": {
           "channelKey": { "type": "string", "maxLength": 129 },
-          "releaseKey": { "type": "string", "maxLength": 129 }
+          "releaseKey": { "type": "string", "maxLength": 129 },
+          "percent": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "fallbackIds": { "type": "string" },
+          "minimumVersion": { "type": "string", "maxLength": 128 }
         },
         "required": ["channelKey", "releaseKey"]
       },
@@ -2883,6 +3073,9 @@
         "properties": {
           "channelKey": { "type": "string", "maxLength": 129 },
           "releaseKey": { "type": "string", "maxLength": 129 },
+          "percent": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "fallbackIds": { "type": "string" },
+          "minimumVersion": { "type": "string", "maxLength": 128 },
           "_rev": {
             "type": "string",
             "description": "The `_rev` of your read: the write is refused with `409 stale_revision` if the row changed since."
@@ -2895,6 +3088,9 @@
           "id": { "$ref": "#/components/schemas/IntegerFilter" },
           "channelKey": { "$ref": "#/components/schemas/StringFilter" },
           "releaseKey": { "$ref": "#/components/schemas/StringFilter" },
+          "percent": { "$ref": "#/components/schemas/IntegerFilter" },
+          "fallbackIds": { "$ref": "#/components/schemas/StringFilter" },
+          "minimumVersion": { "$ref": "#/components/schemas/StringFilter" },
           "author": { "$ref": "#/components/schemas/IntegerFilter" },
           "createdAt": { "$ref": "#/components/schemas/StringFilter" },
           "updatedAt": { "$ref": "#/components/schemas/StringFilter" },
@@ -2909,6 +3105,80 @@
             "items": { "$ref": "#/components/schemas/ReleaseChannelFilter" }
           },
           "NOT": { "$ref": "#/components/schemas/ReleaseChannelFilter" }
+        }
+      },
+      "ReleasePublisher": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer" },
+          "publisherKey": { "type": "string", "maxLength": 129 },
+          "fingerprint": { "type": "string", "maxLength": 129 },
+          "product": { "type": "string", "maxLength": 64 },
+          "keyId": { "type": "string", "maxLength": 64 },
+          "publicKey": { "type": "string" },
+          "status": { "type": "string", "enum": ["active", "retired", "revoked"] },
+          "author": { "type": ["integer", "null"] },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "deletedAt": { "type": ["string", "null"], "format": "date-time" },
+          "deletedBy": { "type": ["integer", "null"] },
+          "_rev": {
+            "type": "string",
+            "description": "A token of the row as read: send it back with a write to refuse the write if the row changed since."
+          }
+        }
+      },
+      "ReleasePublisherInsert": {
+        "type": "object",
+        "properties": {
+          "publisherKey": { "type": "string", "maxLength": 129 },
+          "fingerprint": { "type": "string", "maxLength": 129 },
+          "product": { "type": "string", "maxLength": 64 },
+          "keyId": { "type": "string", "maxLength": 64 },
+          "publicKey": { "type": "string" },
+          "status": { "type": "string", "enum": ["active", "retired", "revoked"] }
+        },
+        "required": ["publisherKey", "fingerprint", "product", "keyId", "publicKey", "status"]
+      },
+      "ReleasePublisherPatch": {
+        "type": "object",
+        "properties": {
+          "publisherKey": { "type": "string", "maxLength": 129 },
+          "fingerprint": { "type": "string", "maxLength": 129 },
+          "product": { "type": "string", "maxLength": 64 },
+          "keyId": { "type": "string", "maxLength": 64 },
+          "publicKey": { "type": "string" },
+          "status": { "type": "string", "enum": ["active", "retired", "revoked"] },
+          "_rev": {
+            "type": "string",
+            "description": "The `_rev` of your read: the write is refused with `409 stale_revision` if the row changed since."
+          }
+        }
+      },
+      "ReleasePublisherFilter": {
+        "type": "object",
+        "properties": {
+          "id": { "$ref": "#/components/schemas/IntegerFilter" },
+          "publisherKey": { "$ref": "#/components/schemas/StringFilter" },
+          "fingerprint": { "$ref": "#/components/schemas/StringFilter" },
+          "product": { "$ref": "#/components/schemas/StringFilter" },
+          "keyId": { "$ref": "#/components/schemas/StringFilter" },
+          "publicKey": { "$ref": "#/components/schemas/StringFilter" },
+          "status": { "$ref": "#/components/schemas/StringFilter" },
+          "author": { "$ref": "#/components/schemas/IntegerFilter" },
+          "createdAt": { "$ref": "#/components/schemas/StringFilter" },
+          "updatedAt": { "$ref": "#/components/schemas/StringFilter" },
+          "deletedAt": { "$ref": "#/components/schemas/StringFilter" },
+          "deletedBy": { "$ref": "#/components/schemas/IntegerFilter" },
+          "AND": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/ReleasePublisherFilter" }
+          },
+          "OR": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/ReleasePublisherFilter" }
+          },
+          "NOT": { "$ref": "#/components/schemas/ReleasePublisherFilter" }
         }
       },
       "WordPressPost": {

@@ -26,7 +26,14 @@ export const api = Object.freeze({
     get: liveQueryFn("releaseChannels", "get", (id, query) => liveQuery("releaseChannels", "get", query, id)),
     count: liveQueryFn("releaseChannels", "count", (query) => liveQuery("releaseChannels", "count", query)),
   }),
+  releasePublishers: Object.freeze({
+    list: liveQueryFn("releasePublishers", "list", (query) => liveQuery("releasePublishers", "list", query)),
+    get: liveQueryFn("releasePublishers", "get", (id, query) => liveQuery("releasePublishers", "get", query, id)),
+    count: liveQueryFn("releasePublishers", "count", (query) => liveQuery("releasePublishers", "count", query)),
+  }),
   publishRelease: actionRef("publishRelease", "mutation", "releases/publish-release"),
   promoteRelease: actionRef("promoteRelease", "mutation", "releases/promote-release"),
+  withdrawRelease: actionRef("withdrawRelease", "mutation", "releases/withdraw-release"),
+  setReleasePublisher: actionRef("setReleasePublisher", "mutation", "releases/set-release-publisher"),
   releaseFiles: Object.freeze({ __sp: "bucket", bucket: "releaseFiles" }),
 });

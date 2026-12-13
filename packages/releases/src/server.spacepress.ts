@@ -1,66 +1,115 @@
 import { createHash } from "node:crypto";
 import { db, HttpError } from "spacepress/server";
 import { home_url } from "spacepress/server/wp";
-import { mutation, type MutationCtx, type RouteRequest } from "spacepress";
-import { downloadUrl, isSlug, publicArtifact, validArtifact, type PublishRelease, type PromoteRelease, type ReleaseArtifact } from "./domain.spacepress";
+import type { RouteRequest } from "spacepress";
+import { downloadUrl, isSlug, validCapability, publicArtifact, type ReleaseArtifact } from "./domain.spacepress";
 
-async function publish(ctx: MutationCtx, input: PublishRelease) {
-  const { product, releaseId, version, artifacts } = input;
-  if (!isSlug(product) || !isSlug(releaseId) || !version.trim() || version.length > 128 ||
-      artifacts.length < 1 || artifacts.length > 100) {
-    throw new HttpError(422, "invalid_release", "Check the product, release ID, version and artifact count.");
-  }
-  const releaseKey = product + "/" + releaseId;
-  const names: string[] = [];
-  for (const asset of artifacts) {
-    if (!validArtifact(asset) || names.includes(asset.name)) {
-      throw new HttpError(422, "invalid_artifact", "Check artifact metadata and unique filenames.", "/artifacts");
-    }
-    names.push(asset.name);
-    if (asset.mode === "file") {
-      const file = await ctx.files.releaseFiles.get(asset.fileId ?? 0);
-      if (!file || file.size !== asset.size || file.sha256 !== asset.sha256) {
-        throw new HttpError(422, "file_mismatch", "The uploaded file does not match the release.", "/artifacts");
-      }
-    }
-  }
-  if (await db.system.releases.get({ releaseKey })) {
-    throw new HttpError(409, "release_exists", "This release ID is already published.");
-  }
-  await db.system.releases.create({ product, releaseId, releaseKey, version, artifacts: JSON.stringify(artifacts) });
-  return { product, releaseId, version };
-}
-
-async function promote(input: PromoteRelease) {
-  const { product, channel, releaseId } = input;
-  if (!isSlug(product) || !isSlug(channel) || !isSlug(releaseId)) {
-    throw new HttpError(422, "invalid_channel", "Check the product, channel and release ID.");
-  }
-  const releaseKey = product + "/" + releaseId;
-  const channelKey = product + "/" + channel;
-  if (!await db.system.releases.get({ releaseKey })) {
-    throw new HttpError(404, "not_found", "Release not found.");
-  }
-  const existing = await db.system.releaseChannels.get({ channelKey });
-  if (existing) await db.system.releaseChannels.update(existing.id, { releaseKey });
-  else await db.system.releaseChannels.create({ channelKey, releaseKey });
-  return { product, channel, releaseId };
-}
+import { nativeFeed } from "./feeds.spacepress";
+import { compareVersions, inRollout, selectArtifact, validVersion, type Target } from "./policy.spacepress";
+import { available, publication, type Release } from "./manage.spacepress";
+export { createPublishRelease, createPromoteRelease, createSetReleasePublisher, createWithdrawRelease } from "./manage.spacepress";
 
 function root(product: string) {
   return home_url("/releases/" + product);
 }
 
-async function selected(product: string, channel: string) {
+async function candidate(row: Release | null, product: string, target: Target | null, minimumVersion: string) {
+  if (!row) return null;
+  if (row.product !== product || !await available(row)) return null;
+  if (!target) return { row, asset: null, minimumVersion };
+  if (!row.proof || !validVersion(row.version)) return null;
+  const asset = selectArtifact(publication(row).artifacts, target);
+  if (!asset) return null;
+  return { row, asset, minimumVersion };
+}
+
+async function selected(product: string, channel: string, cohort: string, target: Target | null) {
   const pointer = await db.system.releaseChannels.get({ channelKey: product + "/" + channel });
   if (!pointer) return null;
-  return await db.system.releases.get({ releaseKey: pointer.releaseKey });
+  const fallbacks = JSON.parse(pointer.fallbackIds) as string[];
+  const keys = fallbacks.map((id) => product + "/" + id);
+  if (inRollout(product, channel, cohort, pointer.percent)) keys.unshift(pointer.releaseKey);
+  for (const releaseKey of keys) {
+    const row = await db.system.releases.get({ releaseKey });
+    const match = await candidate(row, product, target, pointer.minimumVersion);
+    if (match) return match;
+  }
+  return null;
+}
+
+function installation(request: RouteRequest) {
+  const value = request.headers["x-release-cohort"] ?? "";
+  if (value && !/^[a-zA-Z0-9_-]{1,128}$/.test(value)) {
+    throw new HttpError(400, "invalid_cohort", "Use an opaque installation token.");
+  }
+  return value;
+}
+
+function formatFor(filename: string, os: string, architecture: string) {
+  if (filename === "tauri.json") return "tauri";
+  if (filename === "appcast.xml" && os === "darwin") return "sparkle";
+  if (filename === "latest.yml" && os === "windows") return "electron";
+  if (filename === "latest-mac.yml" && os === "darwin") return "electron";
+  if (os === "linux" && filename === (architecture === "x64" ? "latest-linux.yml" : "latest-linux-" + architecture + ".yml")) return "electron";
+  throw new HttpError(404, "not_found", "Unknown update feed.");
+}
+
+function pointerFor(row: Release) {
+  const url = root(row.product) + "/versions/" + row.releaseId + "/release.json";
+  const digest = "sha256:" + createHash("sha256").update(JSON.stringify(manifest(row))).digest("hex");
+  return { releaseId: row.releaseId, version: row.version, publishedAt: row.publishedAt, url, digest };
+}
+
+async function resolveUpdate(product: string, parts: string[], request: RouteRequest) {
+  const channel = parts[1] ?? "";
+  const generic = parts.length === 3 && parts[2] === "resolve.json";
+  if (!isSlug(channel) || (!generic && parts.length !== 5)) {
+    throw new HttpError(404, "not_found", "Unknown update feed.");
+  }
+  const os = generic ? request.query.get("os") ?? "" : parts[2] ?? "";
+  const architecture = generic ? request.query.get("architecture") ?? "" : parts[3] ?? "";
+  const role = request.query.get("role") ?? "";
+  const abi = request.query.get("abi") ?? "";
+  const variant = request.query.get("variant") ?? "";
+  const libc = request.query.get("libc") ?? "";
+  const current = request.query.get("current") ?? "";
+  const capabilities = request.query.getAll("capability");
+  if (((!generic || os || architecture) && (!isSlug(os) || !isSlug(architecture))) ||
+      (role && !isSlug(role)) || (abi && !validCapability(abi)) ||
+      (variant && !isSlug(variant)) || (libc && !isSlug(libc)) ||
+      (current && !validVersion(current)) || capabilities.length > 32 ||
+      !capabilities.every((value) => validCapability(value))) {
+    throw new HttpError(400, "invalid_target", "Check the platform, ABI, capabilities and current version.");
+  }
+  const format = generic ? "" : formatFor(parts[4] ?? "", os, architecture);
+  const target: Target = {
+    os, architecture, role, capabilities, variant, libc,
+    abi: abi || undefined, updater: format || undefined,
+  };
+  const result = await selected(product, channel, installation(request), target);
+  if (!result) {
+    if (format === "tauri") return { status: 204 };
+    throw new HttpError(404, "no_compatible_release", "No compatible release is available.");
+  }
+  const { row, asset, minimumVersion } = result;
+  if (!asset) throw new HttpError(404, "no_compatible_release", "No compatible release is available.");
+  const base = root(product) + "/versions/" + row.releaseId;
+  if (current && validVersion(row.version) && compareVersions(current, row.version) >= 0) {
+    return { status: 204 };
+  }
+  if (format) return nativeFeed(format, row.version, row.publishedAt, asset, downloadUrl(base, asset));
+  return Response.json({
+    product, channel, ...pointerFor(row), artifact: publicArtifact(base, asset),
+    minimumVersion: minimumVersion || null,
+    required: current && minimumVersion ? compareVersions(current, minimumVersion) < 0 : false,
+  });
 }
 
 export async function channelDownloads(product: string, channel: string) {
   if (!isSlug(product) || !isSlug(channel)) return [];
-  const row = await selected(product, channel);
-  if (!row) return [];
+  const result = await selected(product, channel, "", null);
+  if (!result) return [];
+  const row = result.row;
   const base = root(product) + "/versions/" + row.releaseId;
   const assets = JSON.parse(row.artifacts) as ReleaseArtifact[];
   return assets.map((asset) => ({
@@ -69,24 +118,25 @@ export async function channelDownloads(product: string, channel: string) {
   }));
 }
 
-type Release = { product: string; releaseId: string; version: string; publishedAt: string; artifacts: string };
-
 function manifest(row: Release) {
   const { product, releaseId, version, publishedAt } = row;
   const base = root(product) + "/versions/" + releaseId;
-  const assets = JSON.parse(row.artifacts) as ReleaseArtifact[];
-  return { format: "releases.v1", product, releaseId, version, publishedAt,
+  const { artifacts: assets, proof } = publication(row);
+  return { format: "releases.v1", product, releaseId, version, publishedAt, proof,
     artifacts: assets.map((asset) => publicArtifact(base, asset)) };
 }
 
 async function history(product: string, feed: boolean, before: number) {
   const prefix = root(product);
   const rows = await db.system.releases.list({
-    where: { product, id: { lt: before } }, orderBy: { id: "desc" }, limit: 26,
+    where: { product, withdrawn: false, id: { lt: before } }, orderBy: { id: "desc" }, limit: 26,
   });
-  const page = rows.slice(0, 25);
+  const page: Release[] = [];
+  for (const row of rows.slice(0, 25)) {
+    if (await available(row)) page.push(row);
+  }
   const more = rows.length > 25;
-  const cursor = page[24]?.id ?? 0;
+  const cursor = rows[24]?.id ?? 0;
   if (feed) {
     const items = page.map((row) => ({
       id: product + "/" + row.releaseId, title: product + " " + row.version,
@@ -114,6 +164,7 @@ export async function serveRelease(request: RouteRequest) {
   const parts = path.split("/");
   if (!isSlug(product)) throw new HttpError(404, "not_found", "Product not found.");
   const prefix = root(product);
+  if (parts[0] === "updates") return await resolveUpdate(product, parts, request);
   if (path === "index.json" || path === "feed.json") {
     const before = Number(request.query.get("before") ?? "9007199254740991");
     if (!Number.isInteger(before) || before < 1 || before > 9007199254740991) {
@@ -124,20 +175,19 @@ export async function serveRelease(request: RouteRequest) {
   if (parts[0] === "channels" && parts.length === 2 && parts[1].endsWith(".json")) {
     const channel = parts[1].slice(0, -5);
     if (!isSlug(channel)) throw new HttpError(404, "not_found", "Channel not found.");
-    const row = await selected(product, channel);
-    if (!row) throw new HttpError(404, "not_found", "Channel not found.");
-    const url = prefix + "/versions/" + row.releaseId + "/release.json";
-    const digest = "sha256:" + createHash("sha256").update(JSON.stringify(manifest(row))).digest("hex");
+    const result = await selected(product, channel, installation(request), null);
+    if (!result) throw new HttpError(404, "not_found", "Channel not found.");
+    const pointer = pointerFor(result.row);
     return { headers: { "Content-Type": "application/json",
-      Link: '<' + prefix + '/index.json>; rel="version-history", <' + url + '>; rel="latest-version"' },
-      body: JSON.stringify({ product, channel, releaseId: row.releaseId, version: row.version,
-        publishedAt: row.publishedAt, url, digest }) };
+      Link: '<' + prefix + '/index.json>; rel="version-history", <' + pointer.url + '>; rel="latest-version"' },
+      body: JSON.stringify({ product, channel, ...pointer, minimumVersion: result.minimumVersion || null }) };
   }
   if (parts[0] !== "versions" || parts.length < 3 || !isSlug(parts[1] ?? "")) {
     throw new HttpError(404, "not_found", "Release not found.");
   }
   const row = await db.system.releases.get({ releaseKey: product + "/" + parts[1] });
   if (!row) throw new HttpError(404, "not_found", "Release not found.");
+  if (!await available(row)) throw new HttpError(410, "unavailable_release", "Release is unavailable.");
   if (parts.length === 3 && parts[2] === "release.json") {
     return { headers: { "Content-Type": "application/json" }, body: JSON.stringify(manifest(row)) };
   }
@@ -160,16 +210,4 @@ export async function serveRelease(request: RouteRequest) {
     }
   }
   throw new HttpError(404, "not_found", "Release resource not found.");
-}
-
-export function createPublishRelease() {
-  return mutation({ access: "admin", idempotent: true }, async (ctx, input: PublishRelease) => {
-    return await publish(ctx, input);
-  });
-}
-
-export function createPromoteRelease() {
-  return mutation({ access: "admin", idempotent: true }, async (_ctx, input: PromoteRelease) => {
-    return await promote(input);
-  });
 }

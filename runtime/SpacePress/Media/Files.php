@@ -327,7 +327,7 @@ final class Files {
 		if ( ! is_string( $filename ) || ! preg_match( '/\A[a-zA-Z0-9][a-zA-Z0-9._+-]{0,199}\z/', $filename )
 			|| ! is_string( $sha256 ) || ! preg_match( '/\A[a-f0-9]{64}\z/', $sha256 )
 			|| ! self::safe_integer( $size )
-			|| ! str_ends_with( $path, "/$sha256/$filename" ) ) {
+			|| ! str_ends_with( rawurldecode( $path ), "/$sha256/$filename" ) ) {
 			throw HttpError::notFound( 'Unknown download.' );
 		}
 		$size = (int) $size;

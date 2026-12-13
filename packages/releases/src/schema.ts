@@ -22,6 +22,8 @@ export function createReleases() {
     version: f.text().max(128),
     publishedAt: f.timestamp().defaultNow(),
     artifacts: f.text({ multiline: true }),
+    proof: f.text({ multiline: true }).default(""),
+    withdrawn: f.boolean().default(false),
   }, internal);
 }
 
@@ -29,5 +31,19 @@ export function createReleaseChannels() {
   return table({
     channelKey: f.text().max(129).unique(),
     releaseKey: f.text().max(129),
+    percent: f.integer().min(0).max(100).default(100),
+    fallbackIds: f.text().default("[]"),
+    minimumVersion: f.text().max(128).default(""),
+  }, internal);
+}
+
+export function createReleasePublishers() {
+  return table({
+    publisherKey: f.text().max(129).unique(),
+    fingerprint: f.text().max(129).unique(),
+    product: f.text().max(64),
+    keyId: f.text().max(64),
+    publicKey: f.text({ multiline: true }),
+    status: f.select(["active", "retired", "revoked"]),
   }, internal);
 }

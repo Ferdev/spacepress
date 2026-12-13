@@ -9,6 +9,8 @@ type Entities = {
     'version': ColumnBuilder<'text', string, true, false, false, false>;
     'publishedAt': ColumnBuilder<'timestamp', string, true, true, false, false>;
     'artifacts': ColumnBuilder<'text', string, true, false, false, false>;
+    'proof': ColumnBuilder<'text', string, true, true, false, false>;
+    'withdrawn': ColumnBuilder<'boolean', boolean, true, true, false, false>;
     'author': ColumnBuilder<'integer', number, false, true, false, false>;
     'createdAt': ColumnBuilder<'timestamp', string, true, true, false, false>;
     'updatedAt': ColumnBuilder<'timestamp', string, true, true, false, false>;
@@ -19,6 +21,23 @@ type Entities = {
     'id': ColumnBuilder<'id', Id<'releaseChannels'>, true, true, false, true>;
     'channelKey': ColumnBuilder<'text', string, true, false, false, false>;
     'releaseKey': ColumnBuilder<'text', string, true, false, false, false>;
+    'percent': ColumnBuilder<'integer', number, true, true, false, false>;
+    'fallbackIds': ColumnBuilder<'text', string, true, true, false, false>;
+    'minimumVersion': ColumnBuilder<'text', string, true, true, false, false>;
+    'author': ColumnBuilder<'integer', number, false, true, false, false>;
+    'createdAt': ColumnBuilder<'timestamp', string, true, true, false, false>;
+    'updatedAt': ColumnBuilder<'timestamp', string, true, true, false, false>;
+    'deletedAt': ColumnBuilder<'timestamp', string, false, true, false, false>;
+    'deletedBy': ColumnBuilder<'integer', number, false, true, false, false>;
+  }, false, 'table', false>;
+  'releasePublishers': Collection<'release_publishers', {
+    'id': ColumnBuilder<'id', Id<'releasePublishers'>, true, true, false, true>;
+    'publisherKey': ColumnBuilder<'text', string, true, false, false, false>;
+    'fingerprint': ColumnBuilder<'text', string, true, false, false, false>;
+    'product': ColumnBuilder<'text', string, true, false, false, false>;
+    'keyId': ColumnBuilder<'text', string, true, false, false, false>;
+    'publicKey': ColumnBuilder<'text', string, true, false, false, false>;
+    'status': ColumnBuilder<'text', "active" | "retired" | "revoked", true, false, false, false>;
     'author': ColumnBuilder<'integer', number, false, true, false, false>;
     'createdAt': ColumnBuilder<'timestamp', string, true, true, false, false>;
     'updatedAt': ColumnBuilder<'timestamp', string, true, true, false, false>;
@@ -31,6 +50,8 @@ type Graph = {
   };
   'releaseChannels': {
   };
+  'releasePublishers': {
+  };
 };
 type FilesMap = {
   'releaseFiles': FileBucket<'releaseFiles'>;
@@ -42,9 +63,12 @@ declare module "spacepress/server/wp" {
     "releases/media-delete": { input: { id: number }; output: Record<string, unknown> };
     "releases/media-get": { input: { id: number }; output: Record<string, unknown> };
     "releases/media-list": { input: { where?: unknown; orderBy?: unknown; limit?: number; offset?: number }; output: { rows: (Record<string, unknown>)[] } };
-    "releases/promote-release": { input: { product: string; channel: string; releaseId: string }; output: unknown };
-    "releases/publish-release": { input: { product: string; releaseId: string; version: string; artifacts: ({ name: string; role: string; mediaType: string; platform?: { os: string; architecture: string; libc?: string | undefined; variant?: string | undefined } | undefined; size: number; sha256: string; mode: "file" | "link" | "proxy"; fileId?: number | undefined; url?: string | undefined })[] }; output: unknown };
+    "releases/promote-release": { input: { product: string; channel: string; releaseId: string; percent?: number; fallbackReleaseIds?: string[]; minimumVersion?: string }; output: unknown };
+    "releases/publish-release": { input: { product: string; releaseId: string; version: string; artifacts: ({ name: string; role: string; mediaType: string; platform?: { os: string; architecture: string; libc?: string | undefined; variant?: string | undefined } | undefined; abi?: string | undefined; requires?: string[] | undefined; updater?: "tauri" | "sparkle" | "electron" | undefined; signature?: string | undefined; build?: string | undefined; sha512?: string | undefined; size: number; sha256: string; mode: "file" | "link" | "proxy"; fileId?: number | undefined; url?: string | undefined })[]; proof?: { keyId: string; signature: string } }; output: unknown };
     "releases/release-channels-revisions": { input: { id: number }; output: { revisions: ({ id: number; version: number; op: string; at: string; user: { id: number; name: string } | null; schemaMigration: string | null; changed: string[] | null })[] } };
+    "releases/release-publishers-revisions": { input: { id: number }; output: { revisions: ({ id: number; version: number; op: string; at: string; user: { id: number; name: string } | null; schemaMigration: string | null; changed: string[] | null })[] } };
     "releases/releases-revisions": { input: { id: number }; output: { revisions: ({ id: number; version: number; op: string; at: string; user: { id: number; name: string } | null; schemaMigration: string | null; changed: string[] | null })[] } };
+    "releases/set-release-publisher": { input: { product: string; keyId: string; publicKey?: string; status: "active" | "retired" | "revoked" }; output: unknown };
+    "releases/withdraw-release": { input: { product: string; releaseId: string }; output: unknown };
   }
 }

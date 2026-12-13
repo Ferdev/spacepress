@@ -1,0 +1,7 @@
+# Authorize each build offered by a release channel
+
+Publishing a build makes it public. Only promotion authorizes a channel to offer it. Each promotion names a primary release and an ordered set of fallbacks. Searching the entire history for a compatible version could offer an untested build or cross a channel boundary. With explicit fallbacks, a publisher has to keep supported versions on the channel. If no approved build works for a client, it receives no update.
+
+The publisher signs immutable release data with Ed25519. Clients pin the publisher keys independently, verify the full manifest and check the downloaded bytes. The site controls the rollout percentage, current minimum and channel membership separately. Operators can pause or reverse a rollout without asking CI to sign new artifacts. A valid signature alone cannot establish freshness. Clients that need downgrade protection must remember their own version floor.
+
+The same JavaScript rules select artifacts in Node and in compiled SpacePress handlers. Native feeds translate the selected artifact into each framework's wire format. The app's native updater remains responsible for installer verification. An emergency withdrawal stops new recommendations and origin delivery on release routes. A shared cache may continue serving previously verified bytes. Treat compromise as a key revocation and distribute that change to clients independently.

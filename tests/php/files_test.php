@@ -340,6 +340,12 @@ eq(
 	array( wp_remote_retrieve_response_code( $get ), wp_remote_retrieve_body( $get ), wp_remote_retrieve_header( $get, 'cache-control' ), wp_remote_retrieve_header( $get, 'a8c-edge-cache' ) ),
 	array( 200, 'everyone', $headers['Cache-Control'], 'cache' )
 );
+$encoded = wp_remote_get( $wp->url() . "/downloads/{$asset['fileId']}/{$asset['sha256']}/example%2B1.zip" );
+eq(
+	'encoded plus signs match the decoded filename',
+	array( wp_remote_retrieve_response_code( $encoded ), wp_remote_retrieve_header( $encoded, 'content-disposition' ) ),
+	array( 200, 'attachment; filename="example+1.zip"' )
+);
 $head = wp_remote_head( $url );
 eq( 'HEAD opts into the same cache with an empty body', array( wp_remote_retrieve_response_code( $head ), wp_remote_retrieve_header( $head, 'a8c-edge-cache' ), wp_remote_retrieve_body( $head ) ), array( 200, 'cache', '' ) );
 $conditional = wp_remote_get( $url, array( 'headers' => array( 'If-None-Match' => $headers['ETag'] ) ) );

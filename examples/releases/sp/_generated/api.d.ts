@@ -78,7 +78,14 @@ export declare const api: {
     readonly get: (id: number | string, query?: LiveGetQuery<Collections["releaseChannels"]>) => LiveQueryRef<Collections["releaseChannels"]["row"]>;
     readonly count: (query?: LiveCountQuery<Collections["releaseChannels"]>) => LiveQueryRef<number>;
   };
+  readonly releasePublishers: {
+    readonly list: (query?: LiveListQuery<Collections["releasePublishers"]>) => LiveQueryRef<Collections["releasePublishers"]["row"][]>;
+    readonly get: (id: number | string, query?: LiveGetQuery<Collections["releasePublishers"]>) => LiveQueryRef<Collections["releasePublishers"]["row"]>;
+    readonly count: (query?: LiveCountQuery<Collections["releasePublishers"]>) => LiveQueryRef<number>;
+  };
   readonly publishRelease: ActionRef<Actions["publishRelease"]["input"], Actions["publishRelease"]["output"], "mutation">;
   readonly promoteRelease: ActionRef<Actions["promoteRelease"]["input"], Actions["promoteRelease"]["output"], "mutation">;
+  readonly withdrawRelease: ActionRef<Actions["withdrawRelease"]["input"], Actions["withdrawRelease"]["output"], "mutation">;
+  readonly setReleasePublisher: ActionRef<Actions["setReleasePublisher"]["input"], Actions["setReleasePublisher"]["output"], "mutation">;
   readonly releaseFiles: BucketRef<"releaseFiles">;
 };

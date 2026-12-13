@@ -71,6 +71,8 @@ export interface Release {
 	version: string;
 	publishedAt: string;
 	artifacts: string;
+	proof: string;
+	withdrawn: boolean;
 	author: number | null;
 	createdAt: string;
 	updatedAt: string;
@@ -84,6 +86,8 @@ export interface ReleaseInsert {
 	version: string;
 	publishedAt?: string;
 	artifacts: string;
+	proof?: string;
+	withdrawn?: boolean;
 }
 export interface ReleasePatch {
 	releaseKey?: string;
@@ -92,6 +96,8 @@ export interface ReleasePatch {
 	version?: string;
 	publishedAt?: string;
 	artifacts?: string;
+	proof?: string;
+	withdrawn?: boolean;
 }
 export interface ReleaseWith {}
 export interface ReleaseFilter {
@@ -199,6 +205,34 @@ export interface ReleaseFilter {
 		isNull?: true;
 		isNotNull?: true;
 	};
+	proof?: string | null | {
+		eq?: string | null;
+		ne?: string | null;
+		gt?: string;
+		gte?: string;
+		lt?: string;
+		lte?: string;
+		in?: string[];
+		notIn?: string[];
+		like?: string;
+		ilike?: string;
+		notLike?: string;
+		notIlike?: string;
+		isNull?: true;
+		isNotNull?: true;
+	};
+	withdrawn?: boolean | null | {
+		eq?: boolean | null;
+		ne?: boolean | null;
+		gt?: boolean;
+		gte?: boolean;
+		lt?: boolean;
+		lte?: boolean;
+		in?: boolean[];
+		notIn?: boolean[];
+		isNull?: true;
+		isNotNull?: true;
+	};
 	author?: number | null | {
 		eq?: number | null;
 		ne?: number | null;
@@ -263,11 +297,14 @@ export interface ReleaseFilter {
 	OR?: ReleaseFilter[];
 	NOT?: ReleaseFilter;
 }
-export type ReleaseOrder = Partial<Record<"id" | "releaseKey" | "product" | "releaseId" | "version" | "publishedAt" | "artifacts" | "author" | "createdAt" | "updatedAt" | "deletedAt" | "deletedBy", "asc" | "desc">> | string;
+export type ReleaseOrder = Partial<Record<"id" | "releaseKey" | "product" | "releaseId" | "version" | "publishedAt" | "artifacts" | "proof" | "withdrawn" | "author" | "createdAt" | "updatedAt" | "deletedAt" | "deletedBy", "asc" | "desc">> | string;
 export interface ReleaseChannel {
 	id: Id<"releaseChannels">;
 	channelKey: string;
 	releaseKey: string;
+	percent: number;
+	fallbackIds: string;
+	minimumVersion: string;
 	author: number | null;
 	createdAt: string;
 	updatedAt: string;
@@ -277,10 +314,16 @@ export interface ReleaseChannel {
 export interface ReleaseChannelInsert {
 	channelKey: string;
 	releaseKey: string;
+	percent?: number;
+	fallbackIds?: string;
+	minimumVersion?: string;
 }
 export interface ReleaseChannelPatch {
 	channelKey?: string;
 	releaseKey?: string;
+	percent?: number;
+	fallbackIds?: string;
+	minimumVersion?: string;
 }
 export interface ReleaseChannelWith {}
 export interface ReleaseChannelFilter {
@@ -313,6 +356,50 @@ export interface ReleaseChannelFilter {
 		isNotNull?: true;
 	};
 	releaseKey?: string | null | {
+		eq?: string | null;
+		ne?: string | null;
+		gt?: string;
+		gte?: string;
+		lt?: string;
+		lte?: string;
+		in?: string[];
+		notIn?: string[];
+		like?: string;
+		ilike?: string;
+		notLike?: string;
+		notIlike?: string;
+		isNull?: true;
+		isNotNull?: true;
+	};
+	percent?: number | null | {
+		eq?: number | null;
+		ne?: number | null;
+		gt?: number;
+		gte?: number;
+		lt?: number;
+		lte?: number;
+		in?: number[];
+		notIn?: number[];
+		isNull?: true;
+		isNotNull?: true;
+	};
+	fallbackIds?: string | null | {
+		eq?: string | null;
+		ne?: string | null;
+		gt?: string;
+		gte?: string;
+		lt?: string;
+		lte?: string;
+		in?: string[];
+		notIn?: string[];
+		like?: string;
+		ilike?: string;
+		notLike?: string;
+		notIlike?: string;
+		isNull?: true;
+		isNotNull?: true;
+	};
+	minimumVersion?: string | null | {
 		eq?: string | null;
 		ne?: string | null;
 		gt?: string;
@@ -392,7 +479,212 @@ export interface ReleaseChannelFilter {
 	OR?: ReleaseChannelFilter[];
 	NOT?: ReleaseChannelFilter;
 }
-export type ReleaseChannelOrder = Partial<Record<"id" | "channelKey" | "releaseKey" | "author" | "createdAt" | "updatedAt" | "deletedAt" | "deletedBy", "asc" | "desc">> | string;
+export type ReleaseChannelOrder = Partial<Record<"id" | "channelKey" | "releaseKey" | "percent" | "fallbackIds" | "minimumVersion" | "author" | "createdAt" | "updatedAt" | "deletedAt" | "deletedBy", "asc" | "desc">> | string;
+export interface ReleasePublisher {
+	id: Id<"releasePublishers">;
+	publisherKey: string;
+	fingerprint: string;
+	product: string;
+	keyId: string;
+	publicKey: string;
+	status: "active" | "retired" | "revoked";
+	author: number | null;
+	createdAt: string;
+	updatedAt: string;
+	deletedAt: string | null;
+	deletedBy: number | null;
+}
+export interface ReleasePublisherInsert {
+	publisherKey: string;
+	fingerprint: string;
+	product: string;
+	keyId: string;
+	publicKey: string;
+	status: "active" | "retired" | "revoked";
+}
+export interface ReleasePublisherPatch {
+	publisherKey?: string;
+	fingerprint?: string;
+	product?: string;
+	keyId?: string;
+	publicKey?: string;
+	status?: "active" | "retired" | "revoked";
+}
+export interface ReleasePublisherWith {}
+export interface ReleasePublisherFilter {
+	id?: number | null | {
+		eq?: number | null;
+		ne?: number | null;
+		gt?: number;
+		gte?: number;
+		lt?: number;
+		lte?: number;
+		in?: number[];
+		notIn?: number[];
+		isNull?: true;
+		isNotNull?: true;
+	};
+	publisherKey?: string | null | {
+		eq?: string | null;
+		ne?: string | null;
+		gt?: string;
+		gte?: string;
+		lt?: string;
+		lte?: string;
+		in?: string[];
+		notIn?: string[];
+		like?: string;
+		ilike?: string;
+		notLike?: string;
+		notIlike?: string;
+		isNull?: true;
+		isNotNull?: true;
+	};
+	fingerprint?: string | null | {
+		eq?: string | null;
+		ne?: string | null;
+		gt?: string;
+		gte?: string;
+		lt?: string;
+		lte?: string;
+		in?: string[];
+		notIn?: string[];
+		like?: string;
+		ilike?: string;
+		notLike?: string;
+		notIlike?: string;
+		isNull?: true;
+		isNotNull?: true;
+	};
+	product?: string | null | {
+		eq?: string | null;
+		ne?: string | null;
+		gt?: string;
+		gte?: string;
+		lt?: string;
+		lte?: string;
+		in?: string[];
+		notIn?: string[];
+		like?: string;
+		ilike?: string;
+		notLike?: string;
+		notIlike?: string;
+		isNull?: true;
+		isNotNull?: true;
+	};
+	keyId?: string | null | {
+		eq?: string | null;
+		ne?: string | null;
+		gt?: string;
+		gte?: string;
+		lt?: string;
+		lte?: string;
+		in?: string[];
+		notIn?: string[];
+		like?: string;
+		ilike?: string;
+		notLike?: string;
+		notIlike?: string;
+		isNull?: true;
+		isNotNull?: true;
+	};
+	publicKey?: string | null | {
+		eq?: string | null;
+		ne?: string | null;
+		gt?: string;
+		gte?: string;
+		lt?: string;
+		lte?: string;
+		in?: string[];
+		notIn?: string[];
+		like?: string;
+		ilike?: string;
+		notLike?: string;
+		notIlike?: string;
+		isNull?: true;
+		isNotNull?: true;
+	};
+	status?: "active" | "retired" | "revoked" | null | {
+		eq?: "active" | "retired" | "revoked" | null;
+		ne?: "active" | "retired" | "revoked" | null;
+		gt?: "active" | "retired" | "revoked";
+		gte?: "active" | "retired" | "revoked";
+		lt?: "active" | "retired" | "revoked";
+		lte?: "active" | "retired" | "revoked";
+		in?: ("active" | "retired" | "revoked")[];
+		notIn?: ("active" | "retired" | "revoked")[];
+		like?: string;
+		ilike?: string;
+		notLike?: string;
+		notIlike?: string;
+		isNull?: true;
+		isNotNull?: true;
+	};
+	author?: number | null | {
+		eq?: number | null;
+		ne?: number | null;
+		gt?: number;
+		gte?: number;
+		lt?: number;
+		lte?: number;
+		in?: number[];
+		notIn?: number[];
+		isNull?: true;
+		isNotNull?: true;
+	};
+	createdAt?: string | null | {
+		eq?: string | null;
+		ne?: string | null;
+		gt?: string;
+		gte?: string;
+		lt?: string;
+		lte?: string;
+		in?: string[];
+		notIn?: string[];
+		isNull?: true;
+		isNotNull?: true;
+	};
+	updatedAt?: string | null | {
+		eq?: string | null;
+		ne?: string | null;
+		gt?: string;
+		gte?: string;
+		lt?: string;
+		lte?: string;
+		in?: string[];
+		notIn?: string[];
+		isNull?: true;
+		isNotNull?: true;
+	};
+	deletedAt?: string | null | {
+		eq?: string | null;
+		ne?: string | null;
+		gt?: string;
+		gte?: string;
+		lt?: string;
+		lte?: string;
+		in?: string[];
+		notIn?: string[];
+		isNull?: true;
+		isNotNull?: true;
+	};
+	deletedBy?: number | null | {
+		eq?: number | null;
+		ne?: number | null;
+		gt?: number;
+		gte?: number;
+		lt?: number;
+		lte?: number;
+		in?: number[];
+		notIn?: number[];
+		isNull?: true;
+		isNotNull?: true;
+	};
+	AND?: ReleasePublisherFilter[];
+	OR?: ReleasePublisherFilter[];
+	NOT?: ReleasePublisherFilter;
+}
+export type ReleasePublisherOrder = Partial<Record<"id" | "publisherKey" | "fingerprint" | "product" | "keyId" | "publicKey" | "status" | "author" | "createdAt" | "updatedAt" | "deletedAt" | "deletedBy", "asc" | "desc">> | string;
 export interface PublishReleaseInput {
 	product: string;
 	releaseId: string;
@@ -407,12 +699,22 @@ export interface PublishReleaseInput {
 			libc?: string;
 			variant?: string;
 		};
+		abi?: string;
+		requires?: string[];
+		updater?: "tauri" | "sparkle" | "electron";
+		signature?: string;
+		build?: string;
+		sha512?: string;
 		size: number;
 		sha256: string;
 		mode: "file" | "link" | "proxy";
 		fileId?: number;
 		url?: string;
 	})[];
+	proof?: {
+		keyId: string;
+		signature: string;
+	};
 }
 export type PublishReleaseOutput = {
 	product: string;
@@ -423,11 +725,37 @@ export interface PromoteReleaseInput {
 	product: string;
 	channel: string;
 	releaseId: string;
+	percent?: number;
+	fallbackReleaseIds?: string[];
+	minimumVersion?: string;
 }
 export type PromoteReleaseOutput = {
 	product: string;
 	channel: string;
 	releaseId: string;
+	percent: number | number;
+	minimumVersion: string | "";
+	fallbackReleaseIds: string[];
+};
+export interface WithdrawReleaseInput {
+	product: string;
+	releaseId: string;
+}
+export type WithdrawReleaseOutput = {
+	product: string;
+	releaseId: string;
+	withdrawn: boolean;
+};
+export interface SetReleasePublisherInput {
+	product: string;
+	keyId: string;
+	publicKey?: string;
+	status: "active" | "retired" | "revoked";
+}
+export type SetReleasePublisherOutput = {
+	product: string;
+	keyId: string;
+	status: "active" | "retired" | "revoked";
 };
 export interface Collections {
 	releases: {
@@ -446,6 +774,14 @@ export interface Collections {
 		filter: ReleaseChannelFilter;
 		order: ReleaseChannelOrder;
 	};
+	releasePublishers: {
+		row: ReleasePublisher;
+		insert: ReleasePublisherInsert;
+		patch: ReleasePublisherPatch;
+		with: ReleasePublisherWith;
+		filter: ReleasePublisherFilter;
+		order: ReleasePublisherOrder;
+	};
 }
 export interface Globals {}
 export interface Actions {
@@ -456,6 +792,14 @@ export interface Actions {
 	promoteRelease: {
 		input: PromoteReleaseInput;
 		output: PromoteReleaseOutput;
+	};
+	withdrawRelease: {
+		input: WithdrawReleaseInput;
+		output: WithdrawReleaseOutput;
+	};
+	setReleasePublisher: {
+		input: SetReleasePublisherInput;
+		output: SetReleasePublisherOutput;
 	};
 }
 export declare const SCHEMA: {
@@ -469,6 +813,14 @@ export declare const SCHEMA: {
 			};
 			readonly promoteRelease: {
 				readonly ability: "promote-release";
+				readonly idempotent: true;
+			};
+			readonly withdrawRelease: {
+				readonly ability: "withdraw-release";
+				readonly idempotent: true;
+			};
+			readonly setReleasePublisher: {
+				readonly ability: "set-release-publisher";
 				readonly idempotent: true;
 			};
 		};
@@ -501,9 +853,22 @@ export declare const SCHEMA: {
 			readonly files: readonly [];
 			readonly ability: "release-channels";
 		};
+		readonly releasePublishers: {
+			readonly path: "release_publishers";
+			readonly primaryKey: "id";
+			readonly drafts: false;
+			readonly revisions: true;
+			readonly softDelete: true;
+			readonly localized: false;
+			readonly relations: {};
+			readonly media: readonly [];
+			readonly mediaList: readonly [];
+			readonly files: readonly [];
+			readonly ability: "release-publishers";
+		};
 	};
 	readonly globals: readonly [];
-	readonly actions: readonly ["publishRelease", "promoteRelease"];
+	readonly actions: readonly ["publishRelease", "promoteRelease", "withdrawRelease", "setReleasePublisher"];
 	readonly buckets: readonly ["releaseFiles"];
 };
 export type SchemaDescriptor = typeof SCHEMA;

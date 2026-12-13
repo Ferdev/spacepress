@@ -17,7 +17,7 @@ $wp   = wpSite(
 	)
 );
 $home = $wp->url();
-$get  = static function ( string $url ) use ( $home ): array {
+$get  = static function ( string $url, string $cohort = '' ) use ( $home ): array {
 	if ( ! str_starts_with( $url, "$home/" ) ) {
 		throw new RuntimeException( 'Expected a URL on the local WordPress site.' );
 	}
@@ -27,6 +27,7 @@ $get  = static function ( string $url ) use ( $home ): array {
 		$curl,
 		array(
 			CURLOPT_RETURNTRANSFER => true,
+			CURLOPT_HTTPHEADER     => $cohort ? array( "X-Release-Cohort: $cohort" ) : array(),
 			CURLOPT_TIMEOUT        => 30,
 			CURLOPT_HEADERFUNCTION => static function ( $handle, string $line ) use ( &$headers ): int {
 				if ( str_contains( $line, ':' ) ) {
@@ -199,5 +200,93 @@ eq( 'the JSON Feed uses the published product and artifacts', array( $status, $f
 check( 'the feed hides private origins', ! str_contains( $body, 'origin.example.test' ) && str_starts_with( $headers['content-type'] ?? '', 'application/feed+json' ) );
 eq( 'a different digest cannot select a published download', $get( "$base/downloads/" . str_repeat( 'a', 64 ) . '/hello.txt' )[0], 404 );
 eq( 'a direct link has no proxy route', $get( "$downloads/direct.txt" )[0], 404 );
+
+// Exercise a real Ed25519 publisher, the compiled handlers and an independent Node client.
+$publisher = static function ( ?array $input = null ): mixed {
+	$process = proc_open(
+		array( 'node', __DIR__ . '/../../packages/releases/test/publisher.mjs', $input ? 'verify' : 'generate' ),
+		array( array( 'pipe', 'r' ), array( 'pipe', 'w' ), STDERR ),
+		$pipes
+	);
+	fwrite( $pipes[0], json_encode( $input, JSON_THROW_ON_ERROR ) );
+	fclose( $pipes[0] );
+	$body = stream_get_contents( $pipes[1] );
+	fclose( $pipes[1] );
+	if ( proc_close( $process ) !== 0 ) {
+		throw new RuntimeException( 'Node publisher failed.' );
+	}
+	return json_decode( $body, true, 512, JSON_THROW_ON_ERROR );
+};
+$fixture  = $publisher();
+$enroll   = '/actions/setReleasePublisher';
+$withdraw = '/actions/withdrawRelease';
+$post     = static fn ( string $path, array $input ) => $wp->call( 'POST', $path, $input, 'admin' )[0];
+$first    = $fixture['first'];
+$second   = $fixture['second'];
+$initial  = $fixture['old'];
+$latest   = $fixture['next'];
+$identity = array( 'product' => 'sample', 'releaseId' => 'new' );
+$promotion = $identity + array( 'channel' => 'stable', 'fallbackReleaseIds' => array( 'old' ), 'minimumVersion' => '1.4.0' );
+$updates  = "$home/releases/sample/updates/stable";
+$resolve  = "$updates/resolve.json?role=compiler&abi=wasm:1";
+$modern   = "$resolve&capability=host:2&capability=files";
+$read     = static function ( string $url, string $cohort = '' ) use ( $get ): array {
+	[$status, $body] = $get( $url, $cohort );
+	return array( $status, json_decode( $body, true )['releaseId'] ?? null );
+};
+
+eq( 'unsigned downloads are never executable update candidates', $get( "$home/releases/demo/updates/stable/resolve.json" )[0], 404 );
+eq( 'an editor cannot enroll a signing key', $wp->call( 'POST', $enroll, $first, 'editor' )[0], 403 );
+eq( 'a release with an unknown publisher fails closed', $post( $publish, $initial ), 422 );
+eq( 'enroll an Ed25519 publisher', $post( $enroll, $first ), 200 );
+eq( 'key material cannot be replaced in place', $post( $enroll, array( 'publicKey' => $second['publicKey'] ) + $first ), 409 );
+$unsigned = $initial;
+unset( $unsigned['proof'] );
+eq( 'enrollment rules out unsigned new publications', $post( $publish, $unsigned ), 422 );
+eq( 'a modified version fails verification', $post( $publish, array( 'version' => '1.0.0' ) + $initial ), 422 );
+eq( 'publish the signed compatible release', $post( $publish, $initial ), 200 );
+eq( 'enroll the replacement key', $post( $enroll, $second ), 200 );
+eq( 'retire the original key', $post( $enroll, array( 'status' => 'retired' ) + $first ), 200 );
+eq( 'retired publishers cannot sign new releases', $post( $publish, $fixture['retired'] ), 422 );
+eq( 'publish signed native and portable artifacts', $post( $publish, $latest ), 200 );
+eq( 'publish a prerelease', $post( $publish, $fixture['beta'] ), 200 );
+eq( 'prereleases cannot enter stable', $post( $promote, array( 'releaseId' => 'beta' ) + $promotion ), 422 );
+eq( 'a separate channel can serve prereleases', $post( $promote, array( 'releaseId' => 'beta', 'channel' => 'beta' ) + $promotion ), 200 );
+eq( 'a fallback below the minimum is invalid', $post( $promote, array( 'minimumVersion' => '1.6.0' ) + $promotion ), 422 );
+eq( 'a partial rollout needs an approved fallback', $post( $promote, array( 'percent' => 50, 'fallbackReleaseIds' => array() ) + $promotion ), 422 );
+eq( 'stage the new release', $post( $promote, array( 'percent' => 50 ) + $promotion ), 200 );
+eq( 'without a cohort the previous build is offered', $read( $modern ), array( 200, 'old' ) );
+eq( 'stable cohort enters the new release', $read( $modern, 'local' ), array( 200, 'new' ) );
+eq( 'incompatible hosts use the approved fallback', $read( "$resolve&capability=host:2", 'local' ), array( 200, 'old' ) );
+eq( 'an unknown ABI cannot receive an update', $get( "$updates/resolve.json?role=compiler&abi=unknown" )[0], 404 );
+eq( 'complete rollout', $post( $promote, $promotion ), 200 );
+[$status, $body, $headers] = $get( "$modern&current=1.0.0" );
+$selection = json_decode( $body, true );
+eq( 'a version below the supported floor must update', array( $status, $selection['required'] ?? null, $selection['artifact']['name'] ?? null ), array( 200, true, 'new.wasm' ) );
+check( 'personalized update responses are not shared', str_contains( $headers['cache-control'] ?? '', 'no-store' ) );
+eq( 'never offer a downgrade', $get( "$modern&current=3.0.0" )[0], 204 );
+[$status, $body] = $get( "$home/releases/sample/versions/new/release.json" );
+$document = json_decode( $body, true );
+eq( 'the resolved manifest is pinned by its exact bytes', $selection['digest'] ?? null, 'sha256:' . hash( 'sha256', $body ) );
+eq( 'Node accepts the signed public manifest emitted by WordPress', $publisher( array( 'keys' => array( $second ), 'baseUrl' => $home, 'manifest' => $document ) ), true );
+$tauri = "$updates/linux/x86_64/tauri.json";
+eq( 'Tauri receives the native signature', json_decode( $get( "$tauri?current=1.0.0" )[1], true )['signature'] ?? null, $latest['artifacts'][1]['signature'] );
+eq( 'Tauri gets an empty response for a current build', $get( "$tauri?current=2.0.0" )[0], 204 );
+$appcast = simplexml_load_string( $get( "$updates/darwin/arm64/appcast.xml" )[1] );
+eq( 'Sparkle reads the signed enclosure', (string) $appcast->channel->item->enclosure->attributes( 'sparkle', true )->edSignature, $latest['artifacts'][2]['signature'] );
+eq( 'Electron gets the matching installer integrity', str_contains( $get( "$updates/windows/x64/latest.yml" )[1], $latest['artifacts'][3]['sha512'] ), true );
+eq( 'an editor cannot withdraw software', $wp->call( 'POST', $withdraw, $identity, 'editor' )[0], 403 );
+eq( 'withdraw the release from all channels', $post( $withdraw, $identity ), 200 );
+eq( 'the channel falls back immediately', $read( $modern ), array( 200, 'old' ) );
+eq( 'a withdrawn version returns Gone', $get( "$home/releases/sample/versions/new/release.json" )[0], 410 );
+eq( 'withdrawn releases cannot be promoted', $post( $promote, $promotion ), 410 );
+eq( 'revoke the old publisher', $post( $enroll, array( 'status' => 'revoked' ) + $first ), 200 );
+eq( 'revocation is final', $post( $enroll, $first ), 409 );
+$alias = array( 'keyId' => 'alias', 'publicKey' => str_replace( "\n", "\r\n", trim( $first['publicKey'] ) ) ) + $first;
+eq( 'a new key ID cannot revive a revoked key', $post( $enroll, $alias ), 409 );
+eq( 'another product has its own key registry', $post( $enroll, array( 'product' => 'independent' ) + $alias ), 200 );
+eq( 'revocation removes the last compatible release', $get( $modern )[0], 404 );
+eq( 'a revoked key invalidates the historical manifest', $get( "$home/releases/sample/versions/old/release.json" )[0], 410 );
+eq( 'history excludes both withdrawn and revoked builds', array_column( json_decode( $get( "$home/releases/sample/index.json" )[1], true )['releases'], 'releaseId' ), array( 'beta' ) );
 
 finish( 'releases example' );

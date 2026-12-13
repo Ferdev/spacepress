@@ -1072,31 +1072,47 @@ pub fn route_query() -> Ty {
 
 /// Web responses, verified public downloads, and ordinary text responses.
 pub fn route_response() -> Ty {
+    // Structural assignments also accept inferred variables with extra fields. Keep
+    // conflicting fields optional-never, just like the authoring declarations.
+    fn variant(required: &[(&str, Ty)], excluded: &[&str]) -> Ty {
+        let Ty::Obj(mut fields) = obj(required) else {
+            unreachable!()
+        };
+        for key in excluded {
+            fields.insert(key.to_string(), (Ty::Never, true));
+        }
+        Ty::Obj(fields)
+    }
+    let download = Ty::union([
+        variant(
+            &[
+                ("filename", Ty::Str),
+                ("sha256", Ty::Str),
+                ("size", Ty::Num),
+                ("bucket", Ty::Str),
+                ("fileId", Ty::Num),
+            ],
+            &["url"],
+        ),
+        variant(
+            &[
+                ("filename", Ty::Str),
+                ("sha256", Ty::Str),
+                ("size", Ty::Num),
+                ("url", Ty::Str),
+            ],
+            &["bucket", "fileId"],
+        ),
+    ]);
     Ty::union([
         Ty::Host(HostTy::Response),
-        obj(&[(
-            "download",
-            Ty::union([
-                obj(&[
-                    ("filename", Ty::Str),
-                    ("sha256", Ty::Str),
-                    ("size", Ty::Num),
-                    ("bucket", Ty::Str),
-                    ("fileId", Ty::Num),
-                ]),
-                obj(&[
-                    ("filename", Ty::Str),
-                    ("sha256", Ty::Str),
-                    ("size", Ty::Num),
-                    ("url", Ty::Str),
-                ]),
-            ]),
-        )]),
+        variant(&[("download", download)], &["status", "headers", "body"]),
         Ty::Obj(
             [
                 ("status".to_string(), (Ty::Num, true)),
                 ("headers".to_string(), (Ty::Map(Box::new(Ty::Str)), true)),
                 ("body".to_string(), (Ty::Str, true)),
+                ("download".to_string(), (Ty::Never, true)),
             ]
             .into_iter()
             .collect(),

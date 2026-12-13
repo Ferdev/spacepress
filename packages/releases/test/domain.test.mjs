@@ -32,16 +32,17 @@ test("one delivery source, safe attachment metadata and a bounded spool", () => 
 test("only direct links publish the source, and platform descriptors preserve target details", () => {
   const platform = { os: "linux", architecture: "amd64", libc: "musl" };
   const expected = {
-    name: artifact.name, role: artifact.role, scope: "portable",
+    name: artifact.name, role: artifact.role, scope: "portable", mode: "proxy",
     descriptor: {
       mediaType: artifact.mediaType, digest: "sha256:" + artifact.sha256, size: artifact.size,
       urls: [base + "/downloads/" + artifact.sha256 + "/" + artifact.name],
     },
   };
-  assert.deepEqual(publicArtifact(base, artifact), expected);
+  const published = (asset) => JSON.parse(JSON.stringify(publicArtifact(base, asset)));
+  assert.deepEqual(published(artifact), expected);
   const { url, ...rest } = artifact;
-  assert.deepEqual(publicArtifact(base, { ...rest, mode: "file", fileId: 7 }), expected);
-  assert.deepEqual(publicArtifact(base, { ...artifact, mode: "link", platform }), {
-    ...expected, scope: "platform", platforms: [platform], descriptor: { ...expected.descriptor, urls: [url] },
+  assert.deepEqual(published({ ...rest, mode: "file", fileId: 7 }), { ...expected, mode: "file" });
+  assert.deepEqual(published({ ...artifact, mode: "link", platform }), {
+    ...expected, mode: "link", scope: "platform", platforms: [platform], descriptor: { ...expected.descriptor, urls: [url] },
   });
 });

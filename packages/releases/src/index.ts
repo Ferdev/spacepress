@@ -1,1 +1,1 @@
-export { createReleaseFiles, createReleases, createReleaseChannels } from "./schema";
+export { createReleaseFiles, createReleases, createReleaseChannels, createReleasePublishers } from "./schema";

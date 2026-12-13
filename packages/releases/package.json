@@ -29,11 +29,24 @@
     "./server": {
       "types": "./src/server.spacepress.ts",
       "default": "./src/server.spacepress.ts"
+    },
+    "./signing": {
+      "types": "./src/signing.d.ts",
+      "default": "./src/signing.js"
+    },
+    "./trust": {
+      "types": "./src/trust.spacepress.ts",
+      "default": "./src/trust.spacepress.ts"
+    },
+    "./policy": {
+      "types": "./src/policy.spacepress.ts",
+      "node": "./src/policy.js",
+      "default": "./src/policy.spacepress.ts"
     }
   },
   "files": [
     "src",
-    "README.md",
+    "*.md",
     "LICENSE"
   ],
   "scripts": {

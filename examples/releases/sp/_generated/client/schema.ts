@@ -13,6 +13,14 @@ export const SCHEMA = {
       "promoteRelease": {
         "ability": "promote-release",
         "idempotent": true
+      },
+      "withdrawRelease": {
+        "ability": "withdraw-release",
+        "idempotent": true
+      },
+      "setReleasePublisher": {
+        "ability": "set-release-publisher",
+        "idempotent": true
       }
     },
     "globals": {}
@@ -43,12 +51,27 @@ export const SCHEMA = {
       "mediaList": [],
       "files": [],
       "ability": "release-channels"
+    },
+    "releasePublishers": {
+      "path": "release_publishers",
+      "primaryKey": "id",
+      "drafts": false,
+      "revisions": true,
+      "softDelete": true,
+      "localized": false,
+      "relations": {},
+      "media": [],
+      "mediaList": [],
+      "files": [],
+      "ability": "release-publishers"
     }
   },
   "globals": [],
   "actions": [
     "publishRelease",
-    "promoteRelease"
+    "promoteRelease",
+    "withdrawRelease",
+    "setReleasePublisher"
   ],
   "buckets": [
     "releaseFiles"
