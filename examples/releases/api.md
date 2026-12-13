@@ -1,47 +1,10 @@
-# @spacepress/releases
+# Downloads Space API
 
-Publish software from a SpacePress site. Each product has an immutable release history and named channels such as stable and beta. Use generated actions to publish from CI, rotate signing keys and promote releases in stages. The site can serve downloads, signed updates for custom clients and native feeds for Tauri, Sparkle and Electron. The package adds no admin screens.
+Publish software from a SpacePress site. Each product has an immutable release history and named channels such as stable and beta. Use generated actions to publish from CI, rotate signing keys and promote releases in stages. The site can serve downloads, signed updates for custom clients and native feeds for Tauri, Sparkle and Electron. Manage releases through the generated administrator actions.
 
-## Mount it in an app
+## App structure
 
-Use a compiler that supports typed `*.spacepress.ts` packages and `fields()` action inputs, with a matching runtime for verified downloads. Install this package in the site project. In this repository the [example](../../examples/releases) uses a local file dependency.
-
-Add these exports to `sp/schema.ts`. The server handlers use these exact export names.
-
-```ts
-import { createReleaseFiles, createReleases, createReleaseChannels, createReleasePublishers } from "@spacepress/releases";
-
-export const releaseFiles = createReleaseFiles();
-export const releases = createReleases();
-export const releaseChannels = createReleaseChannels();
-export const releasePublishers = createReleasePublishers();
-```
-
-Add the publishing actions to `sp/server.ts`. A read-only mirror using an existing database can omit them.
-
-```ts
-import { createPublishRelease, createPromoteRelease, createWithdrawRelease, createSetReleasePublisher } from "@spacepress/releases/server";
-
-export const publishRelease = createPublishRelease();
-export const promoteRelease = createPromoteRelease();
-export const withdrawRelease = createWithdrawRelease();
-export const setReleasePublisher = createSetReleasePublisher();
-```
-
-Mount the public GET handler at `sp/app/releases/[product]/[...path]/route.ts`.
-
-```ts
-import type { RouteRequest } from "spacepress";
-import { serveRelease } from "@spacepress/releases/server";
-
-export const access = "anyone";
-
-export async function GET(request: RouteRequest) {
-  return await serveRelease(request);
-}
-```
-
-Run `spacepress build` and commit the generated migration, OpenAPI document and typed client with your site.
+The [Downloads Space](README.md) includes its data model in `sp/schema.ts`, generated actions in `sp/server.ts` and the public handler in `sp/app/releases/[product]/[...path]/route.ts`. All three share the modules in `sp/lib`. The app uses its own origin to construct absolute URLs.
 
 ## Publish from CI
 
@@ -140,8 +103,8 @@ On Spacefast, count successful GET requests to the versioned download paths in e
 ## Render downloads
 
 ```tsx
-import { channelDownloads } from "@spacepress/releases/server";
-import { DownloadPicker } from "@spacepress/releases/ui";
+import { channelDownloads } from "../lib/server.spacepress";
+import { DownloadPicker } from "../components/ui";
 
 export default async function Downloads() {
   const assets = await channelDownloads("demo", "stable");
@@ -149,4 +112,4 @@ export default async function Downloads() {
 }
 ```
 
-Use `<CopyChecksum sha256={digest} />` from the same UI entry point for a standalone copy button. The picker handles an empty channel and includes the checksum as selectable text.
+Use `<CopyChecksum sha256={digest} />` from the same component module for a standalone copy button. The picker handles an empty channel and includes the checksum as selectable text.

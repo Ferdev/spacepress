@@ -15,6 +15,7 @@ final class Builtins {
 		'spacepress.table'                => null,
 		'spacepress.extend'               => null,
 		'spacepress.global'               => null,
+		'spacepress.fields'               => null,
 		'spacepress.defineRelations'      => null,
 		'spacepress.ref'                  => null,
 		'spacepress.store'                => null,

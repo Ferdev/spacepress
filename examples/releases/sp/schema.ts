@@ -1,4 +1,4 @@
-import { createReleaseFiles, createReleases, createReleaseChannels, createReleasePublishers } from "@spacepress/releases";
+import { createReleaseFiles, createReleases, createReleaseChannels, createReleasePublishers } from "./lib/schema.spacepress";
 
 export const releaseFiles = createReleaseFiles();
 export const releases = createReleases();

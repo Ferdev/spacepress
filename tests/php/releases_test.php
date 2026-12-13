@@ -69,7 +69,7 @@ $asset   = array(
 $link    = 'https://downloads.example.test/direct.txt';
 $proxy   = 'https://origin.example.test/private.txt';
 $release = array(
-	'product'   => 'demo',
+	'product'   => 'spacefast-cli',
 	'releaseId' => 'r1',
 	'version'   => '1.0',
 	'artifacts' => array(
@@ -92,7 +92,7 @@ $release = array(
 	),
 );
 $channel = array(
-	'product'   => 'demo',
+	'product'   => 'spacefast-cli',
 	'channel'   => 'stable',
 	'releaseId' => 'r1',
 );
@@ -130,8 +130,8 @@ foreach ( array( '/releases', '/release_channels' ) as $path ) {
 check( 'the public file exposes only its own metadata and grant', 200 === $status && 'hello.txt' === $record['filename'] && ! isset( $record['artifacts'] ) && ! str_contains( json_encode( $record ), 'origin.example.test' ), $status );
 eq( 'release records cannot be read as files', $wp->call( 'GET', '/files/releases/1' )[0], 404 );
 
-$base            = "$home/releases/demo/versions/r1";
-[$status, $body] = $get( "$home/releases/demo/channels/stable.json" );
+$base            = "$home/releases/spacefast-cli/versions/r1";
+[$status, $body] = $get( "$home/releases/spacefast-cli/channels/stable.json" );
 $pointer         = json_decode( $body, true );
 eq( 'the public channel pins the original version', array( $status, $pointer['releaseId'] ?? null, $pointer['version'] ?? null, $pointer['url'] ?? null ), array( 200, 'r1', '1.0', "$base/release.json" ) );
 [$status, $body] = $get( $pointer['url'] ?? "$base/release.json" );
@@ -182,19 +182,19 @@ $changed['releaseId'] = 'r2';
 $next                 = $channel;
 $next['releaseId']    = 'r2';
 eq( 'a second release can be published', $wp->call( 'POST', $publish, $changed, 'admin' )[0], 200 );
-eq( 'publishing leaves the active channel unchanged', $stable( 'demo' ), array( 200, 'r1', '1.0' ) );
+eq( 'publishing leaves the active channel unchanged', $stable( 'spacefast-cli' ), array( 200, 'r1', '1.0' ) );
 eq( 'promoting updates the existing channel', $wp->call( 'POST', $promote, $next, 'admin' )[0], 200 );
-eq( 'the channel serves the new version', $stable( 'demo' ), array( 200, 'r2', '2.0' ) );
+eq( 'the channel serves the new version', $stable( 'spacefast-cli' ), array( 200, 'r2', '2.0' ) );
 eq( 'the previous version remains immutable', json_decode( $get( "$base/release.json" )[1], true ), $manifest );
 eq( 'an administrator can roll the pointer back', $wp->call( 'POST', $promote, $channel, 'admin' )[0], 200 );
-eq( 'rollback restores the old version', $stable( 'demo' ), array( 200, 'r1', '1.0' ) );
+eq( 'rollback restores the old version', $stable( 'spacefast-cli' ), array( 200, 'r1', '1.0' ) );
 eq( 'the other product still serves its own version', $stable( 'other' ), array( 200, 'r1', '9.0' ) );
 
-[$status, $body] = $get( "$home/releases/demo/index.json" );
+[$status, $body] = $get( "$home/releases/spacefast-cli/index.json" );
 $history         = json_decode( $body, true );
 eq( 'history follows publication order after rollback', array( $status, array_column( $history['releases'] ?? array(), 'releaseId' ) ), array( 200, array( 'r2', 'r1' ) ) );
-eq( 'an invalid history cursor is rejected', $get( "$home/releases/demo/index.json?before=-1" )[0], 400 );
-[$status, $body, $headers] = $get( "$home/releases/demo/feed.json" );
+eq( 'an invalid history cursor is rejected', $get( "$home/releases/spacefast-cli/index.json?before=-1" )[0], 400 );
+[$status, $body, $headers] = $get( "$home/releases/spacefast-cli/feed.json" );
 $feed                      = json_decode( $body, true );
 eq( 'the JSON Feed uses the published product and artifacts', array( $status, $feed['version'] ?? null, $feed['items'][1]['attachments'][2]['url'] ?? null ), array( 200, 'https://jsonfeed.org/version/1.1', "$downloads/mirror.txt" ) );
 check( 'the feed hides private origins', ! str_contains( $body, 'origin.example.test' ) && str_starts_with( $headers['content-type'] ?? '', 'application/feed+json' ) );
@@ -202,9 +202,9 @@ eq( 'a different digest cannot select a published download', $get( "$base/downlo
 eq( 'a direct link has no proxy route', $get( "$downloads/direct.txt" )[0], 404 );
 
 // Exercise a real Ed25519 publisher, the compiled handlers and an independent Node client.
-$publisher = static function ( ?array $input = null ): mixed {
+$publisher = static function ( ?array $input = null, string $operation = 'verify' ): mixed {
 	$process = proc_open(
-		array( 'node', __DIR__ . '/../../packages/releases/test/publisher.mjs', $input ? 'verify' : 'generate' ),
+		array( 'node', __DIR__ . '/../../examples/releases/test/publisher.mjs', $input ? $operation : 'generate' ),
 		array( array( 'pipe', 'r' ), array( 'pipe', 'w' ), STDERR ),
 		$pipes
 	);
@@ -235,7 +235,7 @@ $read     = static function ( string $url, string $cohort = '' ) use ( $get ): a
 	return array( $status, json_decode( $body, true )['releaseId'] ?? null );
 };
 
-eq( 'unsigned downloads are never executable update candidates', $get( "$home/releases/demo/updates/stable/resolve.json" )[0], 404 );
+eq( 'unsigned downloads are never executable update candidates', $get( "$home/releases/spacefast-cli/updates/stable/resolve.json" )[0], 404 );
 eq( 'an editor cannot enroll a signing key', $wp->call( 'POST', $enroll, $first, 'editor' )[0], 403 );
 eq( 'a release with an unknown publisher fails closed', $post( $publish, $initial ), 422 );
 eq( 'enroll an Ed25519 publisher', $post( $enroll, $first ), 200 );
@@ -288,5 +288,13 @@ eq( 'another product has its own key registry', $post( $enroll, array( 'product'
 eq( 'revocation removes the last compatible release', $get( $modern )[0], 404 );
 eq( 'a revoked key invalidates the historical manifest', $get( "$home/releases/sample/versions/old/release.json" )[0], 410 );
 eq( 'history excludes both withdrawn and revoked builds', array_column( json_decode( $get( "$home/releases/sample/index.json" )[1], true )['releases'], 'releaseId' ), array( 'beta' ) );
+
+// The same generated client a release job uses talks to the isolated site's real Abilities.
+$installed = $publisher( array( 'origin' => $home, 'credential' => $wp->appPassword( 'admin' ) ), 'install' );
+eq( 'the installer promotes the signed CLI release', $installed['releaseId'] ?? null, 'v1-2-3' );
+[$status, $body] = $get( "$home/" );
+check( 'the catalog follows promotion and keeps the other product empty', 200 === $status && str_contains( $body, 'Spacefast CLI' ) && str_contains( $body, 'spacefast-linux-x64.tar.gz' ) && str_contains( $body, '/versions/v1-2-3/release.json' ) && str_contains( $body, 'No stable release available.' ) && ! str_contains( $body, 'hello.txt' ), $status );
+[$status, $body] = $get( "$home/releases/spacefast-cli/updates/stable/resolve.json?os=linux&architecture=amd64&role=cli" );
+eq( 'an updater resolves the promoted CLI archive', array( $status, json_decode( $body, true )['artifact']['name'] ?? null ), array( 200, 'spacefast-linux-x64.tar.gz' ) );
 
 finish( 'releases example' );

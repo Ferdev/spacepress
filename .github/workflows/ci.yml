@@ -53,12 +53,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y php-cli php-xml php-mbstring php-sqlite3 php-curl php-gd php-zip php-intl composer
           composer install --working-dir=tools/php-standards --no-interaction --prefer-dist
-      - name: Compile the releases package and exercise WordPress and the client island
+      - name: Build a standalone copy of the Downloads Space and test WordPress and the client island
         run: |
-          npm ci --prefix examples/releases --ignore-scripts --no-audit --no-fund
-          target/debug/spacepress build examples/releases --out "$RUNNER_TEMP/releases" --frozen
+          cp -R examples/releases "$RUNNER_TEMP/downloads"
+          target/debug/spacepress build "$RUNNER_TEMP/downloads" --out "$RUNNER_TEMP/releases" --frozen
           php -d memory_limit=512M tests/php/releases_test.php "$RUNNER_TEMP/releases"
-          node tests/differential/client/drive.mjs "$RUNNER_TEMP/releases"/plugins/spacepress-app-releases/sp/app/client/releasedownload.*.js packages/releases/test/ui.mjs
+          node tests/differential/client/drive.mjs "$RUNNER_TEMP/releases"/plugins/spacepress-app-releases/sp/app/client/releasedownload.*.js examples/releases/test/ui.mjs
       - name: Compare Node built-ins with generated PHP
         run: |
           cargo test --locked --test compiler_contracts -- --exact \
@@ -434,8 +434,8 @@ jobs:
           path: tests/wp/cache/catalog
           key: wordpress-catalog-${{ hashFiles('scripts/wordpress-catalog.py') }}
       - run: python3 scripts/wordpress-catalog.py --check
-      - run: tsc -p examples/releases
-      - run: node --test packages/releases/test/*.test.mjs
+      - run: tsc -p tests/releases-tsconfig.json
+      - run: npm test --prefix examples/releases
       - run: tsc -p examples/pantry
       - run: tsc -p examples/kitchen-sink
       - run: tsc -p examples/blog

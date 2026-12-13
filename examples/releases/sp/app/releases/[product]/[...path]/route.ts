@@ -1,5 +1,5 @@
 import type { RouteRequest } from "spacepress";
-import { serveRelease } from "@spacepress/releases/server";
+import { serveRelease } from "../../../../lib/server.spacepress";
 
 export const access = "anyone";
 

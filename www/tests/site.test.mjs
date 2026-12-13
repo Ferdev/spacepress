@@ -497,7 +497,8 @@ test("edits to the form, client button and mutation run together without posting
     assert.ok(text.includes(before));
     await host.getByRole("textbox").focus();
     await page.keyboard.press("ControlOrMeta+a");
-    await page.keyboard.insertText(text.replace(before, after));
+    const edited = text.replace(before, after);
+    await page.keyboard.insertText(tab === "Mutation" ? edited.replace(".max(5)", ".max(3)") : edited);
     await chapter.locator(".live-reset:visible").waitFor();
   }
   const preview = chapter.locator(".local-preview");
@@ -505,6 +506,10 @@ test("edits to the form, client button and mutation run together without posting
   await preview.getByRole("spinbutton").fill("3");
   await preview.getByRole("button", { name: "Count seats" }).click();
   await preview.getByText("1 of 5 left").waitFor();
+  // The form still allows four seats, but the edited mutation only accepts three.
+  await preview.getByRole("spinbutton").fill("4");
+  await preview.getByRole("button", { name: "Count seats" }).click();
+  await preview.getByRole("alert").waitFor();
   assert.deepEqual(requests, []);
 });
 

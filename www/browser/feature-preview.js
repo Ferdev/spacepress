@@ -1,19 +1,10 @@
 // Runs in QuickJS. Bind just the APIs in the examples to local sample data.
 async function preview(modules, state, chapter) {
-  function field() {
-    return {
-      access(rules) { this.read = rules.read; return this; },
-      optional() { return this; },
-      default(value) { this.value = value; return this; },
-    };
-  }
   const sdk = {
-    f: { text: field, boolean: field, richText: field, integer: field, number: field },
+    ...previewSdk(),
     collection: (fields, options) => ({ fields, ...options }),
-    table: (fields) => fields,
     store: (options) => options, product: (options) => options, order: () => ({}),
     job: (options) => ({ ...options, enqueue(args, { delay }) { Object.assign(this, { args, delay }); } }),
-    mutation: (_, run) => run,
     extend: (_, options) => options,
   };
   const exports = {};

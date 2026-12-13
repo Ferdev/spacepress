@@ -188,7 +188,7 @@ A public GET handler can return an attachment from a public file bucket or a rem
 return { download: { filename, size, sha256, bucket: "releaseFiles", fileId } };
 ```
 
-For remote downloads, supply `url` in place of `bucket` and `fileId`. Never forward an arbitrary request URL. SpacePress checks each redirect, verifies the bytes before sending headers and handles HEAD and conditional requests. The runtime controls content type, disposition and caching. Public anonymous downloads opt into immutable caching for a year. Keep mutable channel pointers on separate paths. See the [releases package](https://github.com/spacefast/spacepress/tree/main/packages/releases) for a complete app.
+For remote downloads, supply `url` in place of `bucket` and `fileId`. Never forward an arbitrary request URL. SpacePress checks each redirect, verifies the bytes before sending headers and handles HEAD and conditional requests. The runtime controls content type, disposition and caching. Public anonymous downloads opt into immutable caching for a year. Keep mutable channel pointers on separate paths. See the [Downloads Space](https://github.com/spacefast/spacepress/tree/main/examples/releases) for a complete app.
 
 ## Connectors
 

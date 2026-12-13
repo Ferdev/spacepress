@@ -1,5 +1,5 @@
-import type { PublishRelease } from "@spacepress/releases/domain";
-import type { promotion, publication } from "@spacepress/releases/schema";
+import type { PublishRelease } from "../sp/lib/domain.spacepress";
+import type { promotion, publication } from "../sp/lib/schema.spacepress";
 import type { InferFields } from "spacepress";
 import type { PromoteReleaseInput, PromoteReleaseOutput, PublishReleaseInput } from "../sp/_generated/client/types";
 

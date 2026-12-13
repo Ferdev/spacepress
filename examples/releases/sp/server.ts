@@ -1,4 +1,4 @@
-import { createPublishRelease, createPromoteRelease, createWithdrawRelease, createSetReleasePublisher } from "@spacepress/releases/server";
+import { createPublishRelease, createPromoteRelease, createWithdrawRelease, createSetReleasePublisher } from "./lib/manage.spacepress";
 
 export const publishRelease = createPublishRelease();
 export const promoteRelease = createPromoteRelease();

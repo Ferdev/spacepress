@@ -7,7 +7,6 @@ import { downloadUrl, isSlug, validCapability, publicArtifact } from "./domain.s
 import { nativeFeed } from "./feeds.spacepress";
 import { compareVersions, inRollout, selectArtifact, validVersion, type Target } from "./policy.spacepress";
 import { available, type Release } from "./manage.spacepress";
-export { createPublishRelease, createPromoteRelease, createSetReleasePublisher, createWithdrawRelease } from "./manage.spacepress";
 
 function root(product: string) {
   return home_url("/releases/" + product);
@@ -104,16 +103,28 @@ async function resolveUpdate(product: string, parts: string[], request: RouteReq
   });
 }
 
-export async function channelDownloads(product: string, channel: string) {
-  if (!isSlug(product) || !isSlug(channel)) return [];
+// A public page has no installation cohort. Use the same fallback policy as the channel endpoint.
+export async function channelRelease(product: string, channel: string) {
+  if (!isSlug(product) || !isSlug(channel)) return null;
   const result = await selected(product, channel, "", null);
-  if (!result) return [];
+  if (!result) return null;
   const row = result.row;
   const base = root(product) + "/versions/" + row.releaseId;
-  return row.artifacts.map((asset) => ({
-    name: asset.name, sha256: asset.sha256, size: asset.size, url: downloadUrl(base, asset),
-    platform: asset.platform ? asset.platform.os + " " + asset.platform.architecture : "All platforms",
-  }));
+  return {
+    version: row.version,
+    manifest: base + "/release.json",
+    checksums: base + "/SHA256SUMS",
+    feed: root(product) + "/feed.json",
+    assets: row.artifacts.map((asset) => ({
+      name: asset.name, sha256: asset.sha256, size: asset.size, url: downloadUrl(base, asset),
+      platform: asset.platform ? asset.platform.os + " " + asset.platform.architecture : "All platforms",
+    })),
+  };
+}
+
+export async function channelDownloads(product: string, channel: string) {
+  const release = await channelRelease(product, channel);
+  return release ? release.assets : [];
 }
 
 function manifest(row: Release) {

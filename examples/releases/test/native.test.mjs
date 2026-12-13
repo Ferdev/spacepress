@@ -13,7 +13,7 @@ const hooks = registerHooks({
     return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(source) };
   },
 });
-const { nativeFeed, validNative } = await import("../src/feeds.spacepress.ts");
+const { nativeFeed, validNative } = await import("../sp/lib/feeds.spacepress.ts");
 hooks.deregister();
 
 const version = "1.2.3";

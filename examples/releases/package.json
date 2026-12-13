@@ -1,8 +1,23 @@
 {
-  "name": "spacepress-example-releases",
+  "name": "@spacepress/releases",
   "private": true,
   "type": "module",
-  "dependencies": {
-    "@spacepress/releases": "file:../../packages/releases"
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "dev": "spacepress dev",
+    "build": "spacepress build"
+  },
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "exports": {
+    "./domain": "./sp/lib/domain.spacepress.ts",
+    "./policy": "./sp/lib/policy.js",
+    "./signing": "./sp/lib/signing.js",
+    "./schema": "./sp/lib/schema.spacepress.ts",
+    "./server": "./sp/lib/server.spacepress.ts",
+    "./manage": "./sp/lib/manage.spacepress.ts",
+    "./ui": "./sp/components/ui.tsx"
   }
 }

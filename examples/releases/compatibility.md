@@ -1,9 +1,9 @@
 # Selecting a compatible release artifact
 
-Use `@spacepress/releases/policy` to apply the same selection rules on a build worker and a SpacePress site. Node 22 loads plain JavaScript with no TypeScript loader. The SpacePress compiler uses a typed adapter around that same module. Given the artifacts of one release, `selectArtifact(artifacts, target)` returns one compatible artifact or `null`. The caller decides which releases to try and in which order.
+Use `sp/lib/policy.js` to apply the same selection rules on a build worker and a SpacePress site. Node 22 loads plain JavaScript with no TypeScript loader. The SpacePress compiler uses a typed adapter around that same module. Given the artifacts of one release, `selectArtifact(artifacts, target)` returns one compatible artifact or `null`. The caller decides which releases to try and in which order.
 
 ```ts
-import { selectArtifact } from "@spacepress/releases/policy";
+import { selectArtifact } from "./sp/lib/policy.js";
 
 const compiler = selectArtifact(artifacts, {
   role: "compiler",

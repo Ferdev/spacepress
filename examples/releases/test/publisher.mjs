@@ -21,7 +21,22 @@ function artifact(name, extra) {
   };
 }
 
-if (process.argv[2] === "verify") {
+if (process.argv[2] === "install") {
+  const { site, publish } = await import("../scripts/release.mjs");
+  const { publication } = await import("../scripts/spacefast-cli.mjs");
+  const { distribution } = await import("./distribution.mjs");
+  const { origin, credential } = JSON.parse(readFileSync(0, "utf8"));
+  const actions = site(origin, credential);
+  const input = publication(distribution());
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const keyId = "cli-test";
+  await actions.setReleasePublisher({
+    product: input.product, keyId, status: "active", publicKey: publicKey.export({ type: "spki", format: "pem" }),
+  });
+  const result = await publish(actions, input, keyId, privateKey);
+  const pointer = await actions.promoteRelease({ product: input.product, releaseId: result.releaseId, channel: "stable" });
+  process.stdout.write(JSON.stringify(pointer));
+} else if (process.argv[2] === "verify") {
   const { manifest, keys, baseUrl } = JSON.parse(readFileSync(0, "utf8"));
   process.stdout.write(JSON.stringify(verifyManifest(manifest, { product: "sample", releaseId: "new", baseUrl, keys })));
 } else {

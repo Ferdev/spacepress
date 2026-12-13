@@ -1,6 +1,6 @@
 # Publisher signatures
 
-Use `@spacepress/releases/signing` in Node.js for CI and update clients. The same Ed25519 verifier runs in the SpacePress publication action. The site stores public keys only. Keep the private key in your build system or signing service and distribute the public key to update clients independently of the release website.
+Use `sp/lib/signing.js` in Node.js for CI and update clients. The same Ed25519 verifier runs in the SpacePress publication action. The site stores public keys only. Keep the private key in your build system or signing service and distribute the public key to update clients independently of the release website.
 
 ## Enroll a product
 
@@ -20,21 +20,21 @@ The first registration requires signatures for all subsequent publications of th
 Prepare the complete publication input, including native updater metadata. Sign only after calculating artifact hashes and byte sizes. The signing helper accepts an Ed25519 private KeyObject or PEM string or buffer. The resulting object contains the original publication input and its proof.
 
 ```js
-import { signRelease } from "@spacepress/releases/signing";
+import { signRelease } from "./sp/lib/signing.js";
 
 const signed = signRelease(input, "release-a", privateKey);
 await client.actions.publishRelease(signed);
 ```
 
-A proof contains `keyId` and a standard base64 Ed25519 `signature`. It authenticates the product, release ID, version, key ID and ordered artifacts. Each artifact binds its filename, role, content type, size, SHA-256, delivery mode, platform, ABI, capabilities, native updater data and direct-link URL. Site-generated URLs are checked against the trusted site base. Internal file IDs and private proxy origins are omitted. For an external signer, use the exact UTF-8 bytes from the fixed field order in the package's `payload` function. Publication time and rollout policy belong to the site.
+A proof contains `keyId` and a standard base64 Ed25519 `signature`. It authenticates the product, release ID, version, key ID and ordered artifacts. Each artifact binds its filename, role, content type, size, SHA-256, delivery mode, platform, ABI, capabilities, native updater data and direct-link URL. Site-generated URLs are checked against the trusted site base. Internal file IDs and private proxy origins are omitted. For an external signer, use the exact UTF-8 bytes from the fixed field order in the signing module’s `payload` function. Publication time and rollout policy belong to the site.
 
 ## Verify on the client
 
 Start with a locally trusted product, site base URL, key ring and selected release ID. Use the complete version manifest. A filtered artifact list cannot validate a signature over the full release.
 
 ```js
-import { verifiedArtifacts } from "@spacepress/releases/signing";
-import { selectArtifact } from "@spacepress/releases/policy";
+import { verifiedArtifacts } from "./sp/lib/signing.js";
+import { selectArtifact } from "./sp/lib/policy.js";
 
 const artifacts = verifiedArtifacts(manifest, {
   product: "demo", releaseId: selectedId, baseUrl: "https://downloads.example.org",

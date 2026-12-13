@@ -1,15 +1,18 @@
-import { channelDownloads } from "@spacepress/releases/server";
-import { DownloadPicker } from "@spacepress/releases/ui";
+import { catalog } from "../catalog";
+import { Product } from "../components/Product";
 
-export default async function Downloads() {
-  const assets = await channelDownloads("demo", "stable");
+export default function Downloads() {
   return (
     <main>
-      <h1>Download Demo</h1>
-      {assets.length > 0 && (
-        <p>Choose a platform for the stable release. Verify the SHA-256 checksum before installing.</p>
-      )}
-      <DownloadPicker assets={assets} />
+      <header>
+        <p className="publisher">{catalog.publisher}</p>
+        <h1>Downloads</h1>
+      </header>
+      {catalog.products.map((product) => <Product key={product.id} product={product} />)}
+      <footer>
+        <h2>Verify a download</h2>
+        <p>Compare the file’s SHA-256 with the checksum shown for your platform before installing.</p>
+      </footer>
     </main>
   );
 }
