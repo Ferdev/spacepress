@@ -389,8 +389,41 @@ final class ContentPages {
 		throw $failure;
 	}
 
+	/**
+	 * The dashboard needs only the most recent saved revision dates. Filter autosaves
+	 * before limiting, as in wp_is_post_autosave(), and never load revision bodies.
+	 */
+	private static function history( \WP_Post $post ): array {
+		global $wpdb;
+		$dates = array();
+		if ( wp_revisions_enabled( $post ) ) {
+			$rows = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT ID, post_date_gmt FROM {$wpdb->posts}
+					WHERE post_parent = %d AND post_type = 'revision' AND post_status = 'inherit'
+					AND post_name NOT LIKE %s ORDER BY post_date DESC, ID DESC LIMIT 5",
+					$post->ID,
+					'%' . $wpdb->esc_like( "$post->ID-autosave" ) . '%'
+				)
+			);
+			foreach ( $rows as $row ) {
+				$dates[] = array(
+					'id'   => (int) $row->ID,
+					'date' => str_replace( ' ', 'T', $row->post_date_gmt ) . '.000Z',
+				);
+			}
+		}
+
+		return array(
+			'postId'     => $post->ID,
+			'title'      => $post->post_title,
+			'modifiedAt' => str_replace( ' ', 'T', $post->post_modified_gmt ) . '.000Z',
+			'revisions'  => $dates,
+		);
+	}
+
 	/** Each page of this read examines a bounded slice of the build, including unchanged routes. */
-	public static function changes( array $query ): array {
+	public static function changes( array $query, bool $history = false ): array {
 		if ( ! self::can_export() ) {
 			throw Access::deny( CoreAccess::viewer()?->user, 'sync pages' );
 		}
@@ -408,7 +441,7 @@ final class ContentPages {
 				|| ! current_user_can( 'read_post', $post->ID ) || ! current_user_can( 'edit_post', $post->ID ) ) {
 				continue;
 			}
-			$records[] = array(
+			$records[] = $history ? self::history( $post ) : array(
 				'file'   => $page['file'],
 				'base'   => $entry['sourceHash'] ?? null,
 				'source' => self::source( $route, $page, $post ),
