@@ -930,6 +930,11 @@ test('restored native WordPress routes persist settings and published content an
     await page.reload();
     await expect(canvas.getByRole('textbox', { name: 'Add title', exact: true })).toHaveText(`${title} saved`);
     await expect(canvas.locator('[data-type="core/paragraph"]')).toHaveText('Native WordPress edited body');
+    // A cold editor cannot rely on a previous visit to the Posts list. The
+    // saved byline must also be available outside the assignable users query.
+    expect(await page.evaluate(`wp.data.select('core/editor').getCurrentPost()._embedded?.author?.[0]`))
+        .toMatchObject({ id: post.author, name: expect.any(String) });
+    await expect(save).toBeDisabled();
     const publicPage = await request.get(post.link);
     expect(publicPage.status()).toBe(200);
     expect(await publicPage.text()).toContain(`${title} saved`);
