@@ -349,9 +349,17 @@ eq(
 $head = wp_remote_head( $url );
 eq( 'HEAD opts into the same cache with an empty body', array( wp_remote_retrieve_response_code( $head ), wp_remote_retrieve_header( $head, 'a8c-edge-cache' ), wp_remote_retrieve_body( $head ) ), array( 200, 'cache', '' ) );
 $conditional = wp_remote_get( $url, array( 'headers' => array( 'If-None-Match' => $headers['ETag'] ) ) );
-eq( 'an unchanged download needs no response body', array( wp_remote_retrieve_response_code( $conditional ), wp_remote_retrieve_body( $conditional ) ), array( 304, '' ) );
+eq(
+	'an unchanged download has no body and cannot be cached at the edge',
+	array( wp_remote_retrieve_response_code( $conditional ), wp_remote_retrieve_body( $conditional ), wp_remote_retrieve_header( $conditional, 'cache-control' ), wp_remote_retrieve_header( $conditional, 'a8c-edge-cache' ) ),
+	array( 304, '', 'private, no-store, max-age=0', 'no-cache' )
+);
 $private_get = wp_remote_get( $url, array( 'headers' => array( 'Cookie' => 'session=private' ) ) );
-eq( 'a cookie request opts out of WP Cloud edge caching', array( wp_remote_retrieve_header( $private_get, 'cache-control' ), wp_remote_retrieve_header( $private_get, 'a8c-edge-cache' ) ), array( 'private, no-store', 'no-cache' ) );
+eq(
+	'a cookie request downloads the file without enabling WP Cloud edge caching',
+	array( wp_remote_retrieve_response_code( $private_get ), wp_remote_retrieve_body( $private_get ), wp_remote_retrieve_header( $private_get, 'cache-control' ), wp_remote_retrieve_header( $private_get, 'a8c-edge-cache' ) ),
+	array( 200, 'everyone', 'private, no-store, max-age=0', 'no-cache' )
+);
 $alice = $wp->user( 'alice' );
 eq( 'a signed-in request cannot seed a public cache', $serve( $asset, user: $alice )[1]['Cache-Control'], 'private, no-store' );
 eq( 'a private bucket cannot publish bytes even at the owner’s request', $serve( $attachment( $deck ), user: $alice )[0], 403 );
