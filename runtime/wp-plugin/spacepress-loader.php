@@ -21,6 +21,9 @@ if ( ! class_exists( Store::class, false ) ) {
 
 		public const FORMAT = 'spacepress.build.v1';
 
+		/** @var array<string, array{mtime: int, size: int, ino: int, manifest: array}> */
+		private static array $manifests = array();
+
 		public static function validId( mixed $id ): bool { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Preserve the existing PHP method name.
 			return is_string( $id ) && preg_match( '/\A[0-9a-f]{64}\z/D', $id ) === 1;
 		}
@@ -30,7 +33,17 @@ if ( ! class_exists( Store::class, false ) ) {
 			if ( ! self::validId( $build ) ) {
 				throw new \InvalidArgumentException( 'Invalid SpacePress build ID' );
 			}
-			$bytes = @file_get_contents( $root . '/build/' . $build . '.json' );
+			$path = $root . '/build/' . $build . '.json';
+			$stat = @stat( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing build manifests report a typed error below.
+			if ( false === $stat ) {
+				throw new \RuntimeException( "Unknown SpacePress build $build" );
+			}
+			$cache_key = $root . "\0" . $build;
+			$cached    = self::$manifests[ $cache_key ] ?? null;
+			if ( null !== $cached && $cached['mtime'] === (int) $stat['mtime'] && $cached['size'] === (int) $stat['size'] && $cached['ino'] === (int) $stat['ino'] ) {
+				return $cached['manifest'];
+			}
+			$bytes = @file_get_contents( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing build manifests report a typed error below.
 			if ( ! is_string( $bytes ) ) {
 				throw new \RuntimeException( "Unknown SpacePress build $build" );
 			}
@@ -46,6 +59,12 @@ if ( ! class_exists( Store::class, false ) ) {
 				&& array_filter( $manifest['sealed'], static fn ( $s ): bool => ! is_string( $s ) || preg_match( '/\A[a-z0-9._-]+\z/D', $s ) !== 1 ) === array() ) ) ) {
 				throw new \RuntimeException( "Invalid SpacePress build manifest $build" );
 			}
+			self::$manifests[ $cache_key ] = array(
+				'mtime'    => (int) $stat['mtime'],
+				'size'     => (int) $stat['size'],
+				'ino'      => (int) $stat['ino'],
+				'manifest' => $manifest,
+			);
 			return $manifest;
 		}
 

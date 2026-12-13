@@ -405,11 +405,34 @@ final class WpMedia implements Media {
 		$rows = $this->db->run( $q['sql'], $q['params'] );
 
 		$ids = array_map( 'intval', array_column( $rows, 'id' ) );
-		if ( count( $ids ) > 1 && ! $this->db->inTransaction() ) {
+		if ( array() === $ids ) {
+			return array();
+		}
+		if ( ! $this->db->inTransaction() ) {
 			// row() uses core attachment and metadata APIs. Warm both caches in bulk.
 			_prime_post_caches( $ids, false, true );
+
+			return array_map( fn ( int $id ): array => $this->row( $id ), $ids );
 		}
-		return array_map( $this->row( ... ), $ids );
+		// Inside a transaction, avoid polluting WP's object cache with uncommitted reads while
+		// still batch-fetching wp_posts + wp_postmeta in 2 queries instead of 2N+1 per-row calls.
+		$wpdb  = $this->db->wpdb();
+		$in    = implode( ', ', array_fill( 0, count( $ids ), '?' ) );
+		$posts = array();
+		foreach ( $this->db->run( "SELECT * FROM `{$wpdb->posts}` WHERE ID IN ($in)", $ids ) as $post_row ) {
+			$posts[ (int) $post_row['ID'] ] = new \WP_Post( (object) $post_row );
+		}
+		$meta = array_fill_keys( $ids, array() );
+		foreach ( $this->db->run( "SELECT post_id, meta_key, meta_value FROM `{$wpdb->postmeta}` WHERE post_id IN ($in)", $ids ) as $meta_row ) {
+			$meta[ (int) $meta_row['post_id'] ][ (string) $meta_row['meta_key'] ][] = $meta_row['meta_value'];
+		}
+		$uploads = wp_get_upload_dir();
+		$out     = array();
+		foreach ( $ids as $id ) {
+			$out[] = $this->row( $id, $posts[ $id ] ?? null, $meta[ $id ] ?? array(), $uploads );
+		}
+
+		return $out;
 	}
 
 	public function update( int $id, array $patch ): ?array {
@@ -475,21 +498,62 @@ final class WpMedia implements Media {
 		);
 	}
 
-	/** media row: { id, url, mime, size, width, height, alt, filename, createdAt, sizes, focal, author, caption } */
-	private function row( int $id ): array {
-		$post     = get_post( $id );
-		$meta     = wp_get_attachment_metadata( $id ) ?: array(); // phpcs:ignore Universal.Operators.DisallowShortTernary.Found -- Keep the existing falsey fallback.
-		$file     = (string) get_attached_file( $id, true );
-		$alt      = get_post_meta( $id, '_wp_attachment_image_alt', true );
-		$focal    = self::focalOf( $id );
+	/**
+	 * media row: { id, url, mime, size, width, height, alt, filename, createdAt, sizes, focal, author, caption }
+	 *
+	 * @param ?array<string, list<mixed>> $prefetched_meta
+	 * @param ?array<string, mixed>       $uploads
+	 */
+	private function row( int $id, ?\WP_Post $prefetched_post = null, ?array $prefetched_meta = null, ?array $uploads = null ): array {
+		if ( null !== $prefetched_meta ) {
+			$post       = $prefetched_post;
+			$meta_first = static fn ( string $key ): mixed => isset( $prefetched_meta[ $key ][0] ) ? maybe_unserialize( $prefetched_meta[ $key ][0] ) : '';
+			$raw_meta   = $meta_first( '_wp_attachment_metadata' );
+			$meta       = is_array( $raw_meta ) ? $raw_meta : array();
+			$alt        = $meta_first( '_wp_attachment_image_alt' );
+			$rel        = (string) $meta_first( '_wp_attached_file' );
+			$focal_raw  = $meta_first( self::FOCAL );
+			$focal_dec  = is_string( $focal_raw ) && '' !== $focal_raw ? json_decode( $focal_raw, true ) : null;
+			$focal      = is_array( $focal_dec ) && isset( $focal_dec['x'], $focal_dec['y'] )
+				? array(
+					'x' => $focal_dec['x'],
+					'y' => $focal_dec['y'],
+				)
+				: null;
+			$file       = $rel;
+			if ( '' !== $file && ! str_starts_with( $file, '/' ) && ! preg_match( '|^.:\\\\|', $file ) && is_string( $uploads['basedir'] ?? null ) && '' !== $uploads['basedir'] ) {
+				$file = $uploads['basedir'] . '/' . $file;
+			}
+			$url = '';
+			if ( '' !== $rel ) {
+				if ( str_starts_with( $rel, 'http://' ) || str_starts_with( $rel, 'https://' ) ) {
+					$url = $rel;
+				} elseif ( is_string( $uploads['baseurl'] ?? null ) && '' !== $uploads['baseurl'] ) {
+					$url = $uploads['baseurl'] . '/' . $rel;
+				}
+			}
+			if ( '' === $url && $post instanceof \WP_Post ) {
+				$url = (string) $post->guid;
+			}
+			if ( '' !== $url ) {
+				$url = (string) apply_filters( 'wp_get_attachment_url', $url, $id );
+			}
+		} else {
+			$post  = get_post( $id );
+			$meta  = wp_get_attachment_metadata( $id ) ?: array(); // phpcs:ignore Universal.Operators.DisallowShortTernary.Found -- Keep the existing falsey fallback.
+			$file  = (string) get_attached_file( $id, true );
+			$alt   = get_post_meta( $id, '_wp_attachment_image_alt', true );
+			$focal = self::focalOf( $id );
+			$rel   = (string) get_post_meta( $id, '_wp_attached_file', true );
+			$url   = (string) wp_get_attachment_url( $id );
+		}
 		$mime     = (string) $post?->post_mime_type;
-		$rel      = (string) get_post_meta( $id, '_wp_attached_file', true );
 		$object   = Uploads::active() ? ( Uploads::manifest( $id )[ $rel ] ?? null ) : null;
 		$animated = 'image/gif' === $mime && ! ( Uploads::active() ? ( $object['resizable'] ?? false ) : Images::resizable( $file, $mime ) );
-		$url      = (string) wp_get_attachment_url( $id );
 		$sizes    = array();
 		if ( isset( $meta['width'], $meta['height'] ) && in_array( $mime, Images::RESIZABLE, true ) && ! $animated ) {
-			$cdn = ImageCdn::for_attachment( $id, $url );
+			$cdn           = ImageCdn::for_attachment( $id, $url );
+			$direct_resize = null !== $prefetched_meta && ! Uploads::active() && ! has_filter( 'image_downsize' ) && ! has_filter( 'wp_get_attachment_image_src' );
 			foreach ( self::sizes() as $name => $size ) {
 				if ( $cdn ) {
 					$sizes[ $name ] = $cdn->size( (int) $meta['width'], (int) $meta['height'], $size, $focal );
@@ -498,7 +562,9 @@ final class WpMedia implements Media {
 				$variant        = $meta['sizes'][ 'sp_' . $name ] ?? null;
 				$src            = null === $variant ? false : ( Uploads::active()
 					? array( Uploads::url( $id, dirname( $rel ) . '/' . $variant['file'] ), $variant['width'], $variant['height'] )
-					: wp_get_attachment_image_src( $id, 'sp_' . $name ) );
+					: ( $direct_resize
+						? array( dirname( $url ) . '/' . $variant['file'], (int) $variant['width'], (int) $variant['height'] )
+						: wp_get_attachment_image_src( $id, 'sp_' . $name ) ) );
 				$sizes[ $name ] = false === $src
 					? array(
 						'url'    => $url,

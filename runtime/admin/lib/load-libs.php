@@ -87,7 +87,20 @@ require_once __DIR__ . '/screens.php';
 // Composable dashboards and declarative widgets.
 require_once __DIR__ . '/dashboards.php';
 
-// Build output: registers the modules, routes and fields. Absent until the build is committed.
-if ( is_file( __DIR__ . '/../build/index.php' ) ) {
-	require_once __DIR__ . '/../build/index.php';
+/**
+ * Load the generated build entry point (`build/index.php`) on demand.
+ * Its callbacks register admin routes, modules, widgets, and field collections on `sp_admin_init`
+ * (or when a classic screen or field-collections caller needs them), avoiding parsing the build
+ * manifest and 68 field definition files on frontend SSR and non-admin REST requests.
+ */
+function sp_admin_load_build_index() {
+	static $loaded = false;
+	if ( $loaded ) {
+		return;
+	}
+	$loaded = true;
+	if ( is_file( __DIR__ . '/../build/index.php' ) ) {
+		require_once __DIR__ . '/../build/index.php';
+	}
 }
+add_action( 'sp_admin_init', 'sp_admin_load_build_index', 1 );

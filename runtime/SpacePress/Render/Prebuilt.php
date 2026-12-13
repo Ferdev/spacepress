@@ -116,7 +116,7 @@ final class Prebuilt {
 							'at'    => time(),
 							'retry' => (int) ( $state['retry'] ?? 60 ),
 						),
-						false
+						true
 					);
 					as_enqueue_async_action( self::ACTION, array( array() ), 'spacepress' );
 				}
@@ -196,13 +196,14 @@ final class Prebuilt {
 			'app'     => $manifest['app'],
 			'runtime' => $manifest['runtime'],
 		);
+		$mu_stat  = defined( 'WPMU_PLUGIN_DIR' ) ? @stat( WPMU_PLUGIN_DIR ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing mu-plugins dir is valid.
 		$key      = array(
 			$trees ?? ( defined( 'SP_RUNTIME_HASH' ) ? SP_RUNTIME_HASH : '' ),
 			get_bloginfo( 'version' ),
 			get_option( 'stylesheet' ),
 			get_option( 'active_plugins' ),
 			get_site_option( 'active_sitewide_plugins' ),
-			wp_get_mu_plugins(),
+			false === $mu_stat ? false : array( (int) $mu_stat['mtime'], (int) $mu_stat['ctime'], (int) $mu_stat['ino'] ),
 		);
 		$map_hash = '-';
 		if ( null === $trees ) {
@@ -727,7 +728,7 @@ final class Prebuilt {
 						'at'    => time(),
 						'retry' => $retry,
 					),
-					false
+					true
 				);
 				return;
 			}
@@ -742,7 +743,7 @@ final class Prebuilt {
 					'at'    => time(),
 					'retry' => 60,
 				),
-				false
+				true
 			);
 		}
 	}

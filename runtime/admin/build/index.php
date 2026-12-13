@@ -892,9 +892,14 @@ function wp_plugin_build_apps_discover_field_collections() {
 }
 
 /**
- * Register field collections.
+ * Register field collections (idempotent so REST endpoint can load lazily on demand).
  */
 function wp_plugin_build_apps_register_field_collections() {
+	static $registered = false;
+	if ( $registered ) {
+		return;
+	}
+	$registered = true;
 	foreach ( wp_plugin_build_apps_discover_field_collections() as $collection ) {
 		sp_admin_register_field_collection(
 			$collection['id'],
@@ -932,7 +937,6 @@ function wp_plugin_build_apps_register_field_collection_modules() {
 }
 
 add_action( 'sp_admin_init', 'wp_plugin_build_apps_register_routes', 20 );
-add_action( 'rest_api_init', 'wp_plugin_build_apps_register_field_collections', 20 );
 add_action( 'sp_admin_init', 'wp_plugin_build_apps_register_field_collections', 20 );
 add_action( 'sp_admin_init', 'wp_plugin_build_apps_register_field_collection_modules', 20 );
 add_action( 'sp_admin_init', 'wp_plugin_build_apps_register_wp_modules', 20 );

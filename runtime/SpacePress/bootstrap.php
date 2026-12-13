@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+namespace SpacePress;
+
 spl_autoload_register(
 	static function ( string $class ): void { // phpcs:ignore Universal.NamingConventions.NoReservedKeywordParameterNames.classFound -- Preserve the existing PHP parameter name.
 		if ( str_starts_with( $class, 'SpacePress\\Vendor\\' ) || str_starts_with( $class, 'SpacePress_Vendor_' ) ) {
@@ -20,7 +22,11 @@ spl_autoload_register(
 	}
 );
 
-// Db.php also defines the function SpacePress\db(); functions cannot be autoloaded.
-require_once __DIR__ . '/Db.php';
+if ( ! function_exists( __NAMESPACE__ . '\\db' ) ) {
+	/** Returns the active SpacePress database instance (autoloads Db.php on first use). */
+	function db(): Db {
+		return Db::instance();
+	}
+}
 
-\SpacePress\Features::register();
+Features::register();

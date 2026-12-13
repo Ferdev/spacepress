@@ -657,6 +657,91 @@ final class KindUrls {
 		return '/' . implode( '/', $parts );
 	}
 
+	/**
+	 * Fast-path canonical term path computed from an already-fetched term row without calling `get_term()`.
+	 * Returns `false` when the pattern requires a DB/hierarchy lookup (e.g. `:path`).
+	 *
+	 * @param array<string, mixed> $row
+	 */
+	public function termPathFromRow( string $name, array $row ): string|false|null { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Matches termPath().
+		if ( ! isset( $this->terms[ $name ] ) ) {
+			return null;
+		}
+		$parts = array();
+		foreach ( $this->terms[ $name ]['segments'] as $segment ) {
+			if ( ':path' === $segment ) {
+				return false;
+			}
+			$parts[] = match ( $segment ) {
+				':slug' => rawurlencode( (string) ( $row['slug'] ?? '' ) ),
+				':id' => (string) ( $row['id'] ?? '' ),
+				default => $segment,
+			};
+		}
+
+		return '/' . implode( '/', $parts );
+	}
+
+	/**
+	 * Fast-path canonical post path computed from an already-fetched row without calling `get_post()`.
+	 * Returns `false` when the pattern needs hierarchy (`:path`) or custom field/relation lookups.
+	 *
+	 * @param array<string, mixed> $row
+	 * @param array<string, mixed> $spec
+	 */
+	public function pathFromRow( string $name, array $row, array $spec ): string|false|null { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Matches path().
+		if ( ! isset( $this->kinds[ $name ] ) ) {
+			return false;
+		}
+		$kind    = $this->kinds[ $name ];
+		$slugcol = $spec['slug'] ?? null;
+		$parts   = array();
+		$date    = null;
+		foreach ( $kind['segments'] as $segment ) {
+			if ( ! str_starts_with( $segment, ':' ) ) {
+				$parts[] = $segment;
+				continue;
+			}
+			$field = substr( $segment, 1 );
+			if ( 'slug' === $field ) {
+				if ( ! is_string( $slugcol ) || ! array_key_exists( $slugcol, $row ) ) {
+					return false;
+				}
+				$value = (string) ( $row[ $slugcol ] ?? '' );
+			} elseif ( 'id' === $field ) {
+				$value = (string) ( $row[ $spec['primaryKey'] ] ?? '' );
+			} elseif ( 'year' === $field || 'month' === $field || 'day' === $field ) {
+				if ( 'published' !== ( $row['status'] ?? null ) ) {
+					return false;
+				}
+				$raw_date = $row['createdAt'] ?? null;
+				if ( ! is_string( $raw_date ) || strlen( $raw_date ) < 10 ) {
+					return false;
+				}
+				$date ??= array(
+					'year'  => substr( $raw_date, 0, 4 ),
+					'month' => substr( $raw_date, 5, 2 ),
+					'day'   => substr( $raw_date, 8, 2 ),
+				);
+				$value = $date[ $field ];
+			} else {
+				return false;
+			}
+			if ( '' === $value ) {
+				return null;
+			}
+			$parts[] = rawurlencode( $value );
+		}
+		if ( self::root( $kind ) ) {
+			$first = strtolower( rawurldecode( explode( '/', $parts[0] ?? '', 2 )[0] ) );
+			if ( in_array( $first, $kind['reserved'], true ) || str_starts_with( $first, 'wp-' ) ) {
+				return null;
+			}
+		}
+
+		return '/' . implode( '/', $parts );
+	}
+
 	/** `post_type_link`: the item's URL from its kind's pattern. */
 	public function link( string $link, \WP_Post $post ): string {
 		foreach ( $this->kinds as $name => $kind ) {
