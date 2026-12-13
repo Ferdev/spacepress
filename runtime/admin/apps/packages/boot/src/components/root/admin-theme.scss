@@ -1,34 +1,21 @@
-// The admin document owns the controls and their portals. Gutenberg loads
-// the site's block styles in a separate canvas document.
+// The shared admin stylesheet owns the palette and WPDS tokens. Keep this
+// bridge in the admin document, outside the block editor canvas.
 html:has( > body.spacepress-admin ) {
 	color-scheme: light dark;
-	--sp-shell-font: var( --sp-admin-font, "Strichpunkt Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif );
-	--sp-shell-bg: light-dark( #fff, #141414 );
-	--sp-shell-panel: light-dark( #f6f6f6, #202020 );
-	--sp-shell-fg: light-dark( #141414, #fff );
-	--sp-shell-secondary: light-dark( #636363, #aaa );
-	--sp-shell-line: light-dark( #14141414, #ffffff1a );
-	--sp-shell-hover: light-dark( #14141412, #ffffff1a );
-	--sp-shell-primary: var( --sp-admin-primary, #1efe57 );
-	--sp-shell-on-primary: var( --sp-admin-primary-foreground, #141414 );
-	--wpds-typography-font-family-body: var( --sp-shell-font );
-	--wpds-typography-font-family-heading: var( --sp-shell-font );
-	--wpds-typography-font-weight-emphasis: 500;
-	background: var( --sp-shell-bg );
-	color: var( --sp-shell-fg );
-	font-family: var( --sp-shell-font );
+	background: var( --sp-bg );
+	color: var( --sp-fg );
+	font-family: var( --sp-font-sans );
 
 	&.sp-admin-theme-dark { color-scheme: dark; }
 	&.sp-admin-theme-light { color-scheme: light; }
 
-	// Each WPDS ThemeProvider sets inline colors, including nested stages.
-	// Keep its neutral link and focus palette. Green is a fill, never text.
+	// Each ThemeProvider sets inline legacy aliases. The default accent also
+	// colors text and selected controls, so only primary buttons get brand fill.
 	&, [data-wpds-corner-radius] {
-		--wpds-color-background-interactive-brand-strong: var( --sp-shell-primary ) !important;
-		--wpds-color-background-interactive-brand-strong-active: color-mix( in srgb, var( --sp-shell-primary ) 92%, black ) !important;
-		--wpds-color-foreground-interactive-brand-strong: var( --sp-shell-on-primary ) !important;
-		--wpds-color-foreground-interactive-brand-strong-active: var( --sp-shell-on-primary ) !important;
-		--wpds-color-stroke-surface-neutral: var( --sp-shell-line ) !important;
+		--wp-components-color-accent: var( --sp-fg ) !important;
+		--wp-components-color-accent-darker-10: var( --sp-fg ) !important;
+		--wp-components-color-accent-darker-20: var( --sp-fg ) !important;
+		--wp-components-color-accent-inverted: var( --sp-bg ) !important;
 	}
 }
 
@@ -48,13 +35,13 @@ body.spacepress-admin {
 	.components-panel,
 	.editor-post-publish-panel,
 	.editor-post-publish-panel__header {
-		background: var( --sp-shell-bg );
-		border-color: var( --sp-shell-line );
-		color: var( --sp-shell-fg );
+		background: var( --sp-bg );
+		border-color: var( --sp-border );
+		color: var( --sp-fg );
 	}
 
 	.interface-interface-skeleton__header {
-		box-shadow: 0 1px var( --sp-shell-line );
+		box-shadow: 0 1px var( --sp-border );
 	}
 
 	.editor-header {
@@ -63,12 +50,12 @@ body.spacepress-admin {
 
 	.editor-document-bar,
 	.editor-document-bar .components-button {
-		border-radius: 999px;
+		border-radius: var( --sp-button-radius );
 	}
 
 	.editor-document-bar {
-		background: var( --sp-shell-panel );
-		color: var( --sp-shell-fg );
+		background: var( --sp-card );
+		color: var( --sp-fg );
 	}
 
 	.spacepress-admin-layout.is-embedded .editor-document-bar:not(:hover) {
@@ -78,76 +65,114 @@ body.spacepress-admin {
 	.editor-document-bar__title,
 	.editor-document-bar__title h1,
 	.editor-sidebar__panel-tabs [role="tab"] {
-		color: var( --sp-shell-fg );
-		font: 500 13px/1.4 var( --sp-shell-font );
+		color: var( --sp-fg );
+		font: var( --wpds-typography-font-weight-emphasis ) 13px/1.4 var( --sp-font-sans );
 	}
 
 	.editor-document-bar__post-type-label,
 	.editor-post-content-information,
 	.editor-post-saved-state,
 	.editor-post-card-panel .editor-post-card-panel__description {
-		color: var( --sp-shell-secondary );
+		color: var( --sp-muted-fg );
 	}
 
 	.components-panel__body,
 	.block-editor-tabbed-sidebar__tablist-and-close-button,
 	.interface-complementary-area hr {
-		border-color: var( --sp-shell-line );
+		border-color: var( --sp-border );
 	}
 
 	.components-panel__body-toggle.components-button,
 	.components-panel__body-toggle.components-button .components-panel__arrow,
 	.interface-complementary-area :is(h2, h3),
 	.block-editor-block-card {
-		color: var( --sp-shell-fg );
+		color: var( --sp-fg );
 	}
 
 	.editor-header .components-button.has-icon,
 	.components-popover .components-menu-item__button {
-		border-radius: 8px;
+		border-radius: var( --sp-radius-md );
 	}
 
 	.editor-document-bar:hover,
 	.editor-document-bar .components-button:hover,
 	.components-panel__body > .components-panel__body-title:hover {
-		background: var( --sp-shell-hover );
+		background: var( --sp-muted-hover );
 	}
 
-	.components-button.is-primary:not(.is-destructive):not(.is-pressed) {
-		background: var( --sp-shell-primary );
-		color: var( --sp-shell-on-primary );
-		border-radius: 999px;
-		font-weight: 500;
-		box-shadow: none;
+	// Gutenberg still uses @wordpress/components for these actions. Use its
+	// own hover, busy animation and focus ring, including in forced colors.
+	.components-button:is(.is-primary, .is-secondary):not(.has-icon, .is-small, .is-pressed) {
+		border-radius: var( --sp-button-radius );
+		height: var( --sp-button-height );
+		font-size: 13px;
+		padding-inline: 16px;
 
-		&:not(.has-icon) { padding-inline: 16px; }
-		&:enabled:not([aria-disabled="true"]):hover { filter: brightness(.92); }
-		&:disabled, &[aria-disabled="true"] {
-			background: var( --sp-shell-panel );
-			color: var( --sp-shell-secondary );
+		&.is-compact {
+			height: var( --sp-button-compact-height );
+			padding-inline: 12px;
 		}
-		&:focus-visible {
-			outline: 2px solid var( --sp-shell-fg );
-			outline-offset: 2px;
+	}
+
+	.components-button.is-primary:not(.is-pressed) {
+		--wp-components-color-accent: var( --sp-primary );
+		--wp-components-color-accent-darker-10: var( --sp-primary-hover );
+		--wp-components-color-accent-darker-20: var( --sp-primary-hover );
+		--wp-components-color-accent-inverted: var( --sp-primary-fg );
+
+		&.is-destructive {
+			--wp-components-color-accent: var( --sp-destructive );
+			--wp-components-color-accent-darker-10: var( --wpds-color-background-interactive-error-strong-active );
+			--wp-components-color-accent-darker-20: var( --wpds-color-background-interactive-error-strong-active );
+			--wp-components-color-accent-inverted: var( --sp-destructive-fg );
 		}
+
+		&:is(:disabled, [aria-disabled="true"]):not(.is-busy) {
+			background: var( --sp-muted );
+			color: var( --sp-muted-fg );
+		}
+	}
+
+	.components-button.is-secondary:not(.is-destructive, .is-pressed, .is-busy, .has-icon) {
+		background: var( --sp-muted );
+		border-color: transparent;
+		color: var( --sp-fg );
+
+		&:not(:disabled, [aria-disabled="true"]):hover { background: var( --sp-muted-hover ); }
+		&:is(:disabled, [aria-disabled="true"]) { color: var( --sp-muted-fg ); }
+	}
+
+	.components-button.is-destructive:not(.is-primary) {
+		--wp-components-color-accent: var( --sp-destructive-text );
+		--wp-components-color-accent-darker-10: var( --sp-destructive-text );
+		--wp-components-color-accent-darker-20: var( --sp-destructive-text );
+	}
+
+	.components-menu-group__label,
+	.components-menu-item__info {
+		color: var( --sp-muted-fg );
+	}
+
+	.components-menu-group + .components-menu-group {
+		border-color: var( --sp-border );
 	}
 
 	.components-popover__content,
 	.components-modal__frame,
 	.components-modal__header,
 	.block-editor-block-contextual-toolbar {
-		background: var( --sp-shell-bg );
-		color: var( --sp-shell-fg );
-		border-color: var( --sp-shell-line );
+		background: var( --sp-popover );
+		color: var( --sp-fg );
+		border-color: var( --sp-border );
 	}
 
-	.components-popover__content,
+	.components-popover:not(.block-editor-block-list__block-popover, .is-expanded) .components-popover__content,
 	.components-modal__frame {
-		border-radius: var( --sp-admin-radius, 12px );
-		box-shadow: 0 0 0 1px var( --sp-shell-line ), 0 8px 32px #0002;
+		border-radius: var( --sp-radius );
+		box-shadow: 0 0 0 1px var( --sp-border ), var( --shadow-lg, 0 8px 32px #0002 );
 	}
 
-	.block-editor-block-contextual-toolbar { border-radius: 10px; }
+	.block-editor-block-contextual-toolbar { border-radius: var( --sp-radius ); }
 
 	// Keep Gutenberg's preview and publish actions reachable in narrow frames.
 	// Longer translations and plugin buttons can scroll instead of overlapping.

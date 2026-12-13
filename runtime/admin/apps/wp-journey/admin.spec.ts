@@ -123,6 +123,72 @@ test('normal WordPress login reaches the shipped admin and root navigation', asy
 // The subdirectory lane proves mounting/login/navigation with the same owner. Writes are
 // exercised once on the standard install, alongside the API's existing storage/access owners.
 if (!subdir) {
+	test('shared control colors and sizing reach nested themes, menus and dialogs', async ({ page, request }) => {
+		const title = `Theme journey ${Date.now()}`;
+		const event = await request.post(`${site}/wp-json/spacepress/v1/events`, {
+			headers: { Authorization: `Basic ${Buffer.from(`admin:${harness.users.admin.appPassword}`).toString('base64')}` },
+			data: { title },
+		});
+		expect(event.status(), await event.text()).toBe(201);
+		await login(page, 'admin');
+		await page.goto(`${site}/wp-admin/new/collections/events`);
+		const create = page.getByRole('button', { name: 'New Event', exact: true });
+		await expect(create).toBeEnabled();
+		await expect(create).toHaveCSS('background-color', 'rgb(30, 254, 87)');
+		await page.emulateMedia({ colorScheme: 'dark' });
+		await expect(page.locator('.sp-ui-page')).toHaveCSS('background-color', 'rgb(20, 20, 20)');
+		await expect(create).toHaveCSS('color', 'rgb(20, 20, 20)');
+
+		await page.addStyleTag({ content: `:root {
+			--sp-admin-foreground: #fafbfc;
+			--sp-admin-primary: #124578;
+			--sp-admin-primary-foreground: white;
+			--sp-admin-button-height: 42px;
+			--sp-admin-button-radius: 7px;
+			--sp-admin-muted-foreground: #ccddee;
+			--sp-admin-field: #183048;
+			--sp-admin-ring: #40aaff;
+			--sp-admin-popover: #123456;
+			--sp-admin-destructive: #aa2244;
+			--sp-admin-destructive-text: #ffccdd;
+		}` });
+		// The shell sits in WordPress's nested sidebar theme, outside the collection.
+		await expect(page.locator('.spacepress-admin-layout')).toHaveCSS('color', 'rgb(250, 251, 252)');
+		await expect(create).toHaveCSS('background-color', 'rgb(18, 69, 120)');
+		await expect(create).toHaveCSS('color', 'rgb(255, 255, 255)');
+		await expect(create).toHaveCSS('border-radius', '7px');
+		await expect(create).toHaveCSS('min-height', '42px');
+		await expect(page.locator('.sp-ui-search')).toHaveCSS('background-color', 'rgb(24, 48, 72)');
+		await expect(page.getByRole('checkbox', { name: `Select ${title}`, exact: true }))
+			.toHaveCSS('border-top-color', 'rgb(204, 221, 238)');
+		await create.focus();
+		await expect(create).toHaveCSS('outline-color', 'rgb(64, 170, 255)');
+		await expect(create).not.toHaveCSS('background-color', 'rgb(18, 69, 120)');
+		await page.getByRole('button', { name: 'View options', exact: true }).click();
+		const reset = page.getByRole('button', { name: 'Reset view', exact: true });
+		await expect(reset).toBeDisabled();
+		await expect(reset).toHaveCSS('color', 'rgb(204, 221, 238)');
+		await page.keyboard.press('Escape');
+
+		const actions = page.getByRole('button', { name: `Actions for ${title}`, exact: true });
+		await actions.click();
+		const menu = page.getByRole('menu');
+		await expect(menu).toHaveCSS('background-color', 'rgb(18, 52, 86)');
+		const remove = menu.getByRole('menuitem', { name: 'Delete' });
+		await expect(remove).toHaveCSS('color', 'rgb(255, 204, 221)');
+		await remove.click();
+		const dialog = page.getByRole('alertdialog');
+		await expect(dialog).toHaveCSS('background-color', 'rgb(18, 52, 86)');
+		const confirm = dialog.getByRole('button', { name: 'Delete', exact: true });
+		await expect(confirm).toHaveCSS('background-color', 'rgb(170, 34, 68)');
+		await expect(confirm).toHaveCSS('border-radius', '7px');
+		await page.keyboard.press('Escape');
+		await expect(actions).toBeFocused();
+		await page.emulateMedia({ forcedColors: 'active' });
+		await create.focus();
+		await expect(create).toHaveCSS('outline-style', 'solid');
+	});
+
 	test('collection and table creation, native editing, save and reload persist through REST', async ({
 		page,
 		request,
@@ -897,6 +963,7 @@ test('restored native WordPress routes persist settings and published content an
     await expect(save).toBeEnabled();
     await expect(save).toHaveCSS('color', 'rgb(20, 20, 20)');
     await expect(save).toHaveCSS('background-color', 'rgb(30, 254, 87)');
+    await expect(save).toHaveCSS('border-radius', '999px');
     const editorHeader = page.locator('.editor-header');
     await editorHeader.locator('.editor-document-bar__command').click();
     const commands = page.getByRole('dialog', { name: 'Command palette' });

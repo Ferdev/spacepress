@@ -671,6 +671,9 @@ importers:
       '@spacepress-admin/schema':
         specifier: workspace:*
         version: link:../schema
+      '@spacepress/admin-ui':
+        specifier: workspace:*
+        version: link:../../../../../packages/admin-ui
       '@tanstack/history':
         specifier: ^1.120.17
         version: 1.162.5

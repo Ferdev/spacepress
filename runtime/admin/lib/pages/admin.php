@@ -360,8 +360,10 @@ wp_enqueue_script_module( 'spacepress-admin-boot' );
 		}
 
 		html {
-			background: #f1f1f1;
-			color: #444;
+			/* Match the editor before the application stylesheet loads. */
+			color-scheme: light dark;
+			background: var(--sp-admin-background, light-dark(#fff, #141414));
+			color: var(--sp-admin-foreground, light-dark(#141414, #fff));
 			font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
 			font-size: 13px;
 			line-height: 1.4em;
@@ -371,12 +373,8 @@ wp_enqueue_script_module( 'spacepress-admin-boot' );
 			margin: 0;
 		}
 
-		/* Embed mode in the host's dark theme: no light flash before the app paints. */
-		html.sp-admin-theme-dark {
-			background: #1e1e1e;
-			color: #f0f0f0;
-			color-scheme: dark;
-		}
+		html.sp-admin-theme-dark { color-scheme: dark; }
+		html.sp-admin-theme-light { color-scheme: light; }
 	</style>
 <?php
 

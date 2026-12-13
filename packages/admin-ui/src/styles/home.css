@@ -31,7 +31,7 @@
   margin-bottom: 12px;
 }
 :is(.sp-home, .sp-home-actions) svg { fill: currentColor; flex-shrink: 0; }
-.sp-home .sp-home-new, :is(.sp-home, .sp-home-actions) .sp-home-link {
+:is(.sp-home, .sp-home-actions) .sp-home-link {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -39,15 +39,22 @@
   color: inherit;
   font: 500 14px/1.4 var(--sp-font-sans);
 }
-.sp-home .sp-home-new {
-  background: var(--sp-primary);
-  color: var(--sp-primary-fg);
-  border-radius: var(--sp-button-radius, 999px);
-  min-height: var(--sp-button-height, 36px);
+/* Only the static PHP home uses a plain link or summary before WPDS boots. */
+:where(#spacepress-admin-app > .sp-home) .sp-home-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+  background: var(--wpds-color-background-interactive-brand-strong);
+  color: var(--wpds-color-foreground-interactive-brand-strong);
+  border-radius: var(--sp-button-radius);
+  min-height: var(--sp-button-height);
   padding: 0 16px;
-  font-weight: 600;
+  font: var(--wpds-typography-font-weight-emphasis) 13px/1.4 var(--sp-font-sans);
 }
-.sp-home .sp-home-new:hover { filter: brightness(.9); }
+:where(#spacepress-admin-app > .sp-home) .sp-home-new:is(:hover, :focus) {
+  background: var(--wpds-color-background-interactive-brand-strong-active);
+}
 .sp-home-sections {
   display: grid;
   align-items: start;
@@ -61,9 +68,9 @@
   margin: 0;
   padding: 6px;
   list-style: none;
-  background: var(--sp-card);
-  border-radius: var(--sp-admin-radius, 16px);
+  border-radius: var(--sp-radius);
 }
+.sp-home-section ul { background: var(--sp-card); }
 .sp-home-section li, .sp-home-actions li { margin: 0; }
 :is(.sp-home, .sp-home-actions) .sp-home-link {
   padding: 12px;
@@ -73,7 +80,7 @@
 }
 :is(.sp-home, .sp-home-actions) .sp-home-link svg { color: var(--sp-muted-fg); }
 :is(.sp-home, .sp-home-actions) .sp-home-link:hover { background: var(--sp-muted); }
-:is(.sp-home, .sp-home-actions) a:focus-visible { outline: 2px solid var(--sp-ring); outline-offset: 2px; }
+:is(.sp-home, .sp-home-actions) :is(a, summary):focus-visible { outline: 2px solid var(--sp-ring); outline-offset: 2px; }
 
 @container (min-width: 39rem) {
   .sp-home-section:has(li:nth-child(7)) {
@@ -87,16 +94,24 @@
 }
 
 .sp-ui-root.sp-home-actions, .sp-home-header .sp-home-actions {
+  --wpds-dimension-padding-lg: 0px;
   box-sizing: border-box;
-  padding: 0;
-  max-height: min(60vh, 26rem);
   min-width: min(15rem, 80vw);
   max-width: min(24rem, 90vw);
+  background: transparent;
+}
+.sp-home-actions ul {
+  max-height: min(60vh, 26rem);
   overflow: auto;
-  box-shadow: 0 4px 20px #0002;
-  border-radius: var(--sp-admin-radius, 16px);
-  background: var(--sp-card);
 }
 .sp-home-header details { position: relative; }
 .sp-home-header summary { cursor: pointer; list-style: none; }
-.sp-home-header details .sp-home-actions { position: absolute; inset-inline-end: 0; z-index: 1; }
+.sp-home-header details .sp-home-actions {
+  position: absolute;
+  inset-inline-end: 0;
+  z-index: 1;
+  border: 1px solid var(--sp-border);
+  border-radius: var(--sp-radius-md);
+  box-shadow: 0 4px 20px #0002;
+  background: var(--sp-popover);
+}

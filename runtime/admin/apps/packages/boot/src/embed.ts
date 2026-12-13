@@ -5,7 +5,7 @@
  * host's theme as the host changes it:
  *
  *     frame.contentWindow.postMessage(
- *         { type: 'spacepress:theme', theme: 'dark' },
+ *         { type: 'spacepress:theme', theme: 'dark', colors: { primary: '#82efab' } },
  *         'https://<space-origin>'
  *     );
  *
@@ -27,8 +27,17 @@ export type HostTheme = 'light' | 'dark';
 
 const KEYS = [ 'embed', 'theme' ] as const;
 
+// Hosts can theme the editor's controls. Never copy a host stylesheet or
+// arbitrary property names into the admin or the document being edited.
+const COLOR_ROLES = [
+	'background', 'foreground', 'muted', 'muted-hover', 'muted-foreground',
+	'card', 'popover', 'field', 'border', 'input', 'ring',
+	'primary', 'primary-foreground', 'destructive', 'destructive-text', 'destructive-soft',
+] as const;
+
 let embedded = false;
 let theme: HostTheme | undefined;
+const hostColors = new Set< string >();
 
 export function isEmbedded(): boolean {
 	return embedded;
@@ -38,14 +47,37 @@ function parseTheme( value: unknown ): HostTheme | undefined {
 	return value === 'light' || value === 'dark' ? value : undefined;
 }
 
-/** Applies a host theme to the admin and to the page behind it. */
-export function applyHostTheme( next: HostTheme | undefined ): void {
+function hostColor( value: unknown ): value is string {
+	return (
+		typeof value === 'string' &&
+		value.length <= 256 &&
+		/^[a-z0-9#(),.%+/\s-]+$/i.test( value ) &&
+		! /\b(?:url|var|attr|env|light-dark|currentcolor|inherit|initial|revert|unset)\b/i.test( value ) &&
+		CSS.supports( 'color', value )
+	);
+}
+
+/** Each message replaces the palette. A mode-only host keeps the defaults. */
+export function applyHostTheme( next: HostTheme | undefined, colors?: unknown ): void {
 	theme = next;
 	setHostThemeColorSettings( next ? HOST_THEME_PRESETS[ next ] : undefined );
 	const root = document.documentElement;
 	root.classList.toggle( 'sp-admin-theme-dark', next === 'dark' );
 	root.classList.toggle( 'sp-admin-theme-light', next === 'light' );
 	root.style.colorScheme = next ?? '';
+	for ( const role of COLOR_ROLES ) {
+		const name = `--sp-admin-${ role }`;
+		const color: unknown =
+			colors && typeof colors === 'object' && Object.hasOwn( colors, role )
+				? Reflect.get( colors, role )
+				: undefined;
+		if ( hostColor( color ) ) {
+			root.style.setProperty( name, color );
+			hostColors.add( name );
+		} else if ( hostColors.delete( name ) ) {
+			root.style.removeProperty( name );
+		}
+	}
 }
 
 /** The query the admin keeps on its URLs in embed mode. */
@@ -144,9 +176,10 @@ export function configureEmbed( context: {
 		) {
 			return;
 		}
-		const next = parseTheme( ( data as { theme?: unknown } ).theme );
+		const { theme: mode, colors } = data as { theme?: unknown; colors?: unknown };
+		const next = parseTheme( mode );
 		if ( next ) {
-			applyHostTheme( next );
+			applyHostTheme( next, colors );
 		}
 	} );
 }
