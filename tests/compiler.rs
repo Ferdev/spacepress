@@ -1127,6 +1127,7 @@ fn db_globals_read_defaults_and_write_typed_fields() {
     copy(&root().join("tests/fixtures/db-globals"), &tmp);
     let built = first().arg("build").arg(&tmp).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    assert!(String::from_utf8_lossy(&built.stdout).contains("1 deprecated global"));
     // One site, three trusted CLI actions in a row (the global's first write, its second, a json filter).
     let out = wp_eval_json(
         &tmp.join("sp/dist/wp-content"),

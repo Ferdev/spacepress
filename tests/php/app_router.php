@@ -447,17 +447,21 @@ $out       = array(
 	// The same page in SpacePress's own document, which prints its early tags itself.
 	'note plain head'     => $head_of( fetch( "$url/notes/hello/?plain=1" )['body'] ),
 	// Computed metadata a literal would refuse: the page fails (500) and prints none of it.
-	'computed head'       => ( static function () use ( $url ): array {
+	'computed head'       => ( static function () use ( $url, $head_of ): array {
 		$out = array();
-		foreach ( array( 'ok', 'comment', 'close', 'both', 'deferInline', 'badSrc', 'badStrategy', 'jsonFn', 'jsonNested', 'robots', 'graph' ) as $case ) {
+		foreach ( array( 'ok', 'comment', 'close', 'both', 'deferInline', 'badSrc', 'badStrategy', 'jsonFn', 'jsonNested', 'robots', 'graph', 'ogImage' ) as $case ) {
 			$response     = fetch( "$url/head/$case/" );
 			$out[ $case ] = array(
 				$response['status'],
 				str_contains( $response['body'], 'void "<!--"' ) || str_contains( $response['body'], "void '</SCRIPT>'" ) || str_contains( $response['body'], 'javascript:alert' ),
 			);
 		}
-		// The section's layout returned undefined scripts: the root layout's still load.
-		$out['inherited'] = str_contains( fetch( "$url/head/ok/" )['body'], 'dataset.hint' );
+		// An absent card inherits the layout's. An explicit openGraph.image wins on the same page.
+		$card = static fn ( string $body ): ?string => array_column( $head_of( $body )['meta'], 1, 0 )['og:image'] ?? null;
+		$ok   = fetch( "$url/head/ok/" )['body'];
+		$out['inherited']    = str_contains( $ok, 'dataset.hint' );
+		$out['layoutCard']   = $card( $ok );
+		$out['explicitCard'] = $card( fetch( "$url/head/bothImages/" )['body'] );
 		return $out;
 	} )(),
 	'note as editor'      => page( fetch( "$url/notes/hello/", headers: array( $cookie( 'chief' ) ) ) ),

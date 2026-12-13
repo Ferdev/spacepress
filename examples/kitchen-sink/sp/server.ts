@@ -47,15 +47,16 @@ export const bookSeats = mutation({ access: "authenticated" }, async ({ db, user
   const allergens = parseCsv(allergies ?? "", ",").flat().map((entry) => sanitize_text_field(entry)).filter((entry) => entry !== "");
   const booking = await db.system.registrations.create({ eventId, memberId: member.id, seats, preferences: { allergens } });
   const kitchen = await db.settings.get();
+  const siteTitle = String(get_option("blogname"));
   const body = mail.render(Reservation, {
     name: account.display_name, workshop: event.title, startsOn: event.startsOn, seats,
-    code: booking.code, url: get_permalink(event.id) || "", kitchen: kitchen.siteTitle,
+    code: booking.code, url: get_permalink(event.id) || "", kitchen: siteTitle,
   });
   await mail.send({
     to: { email: account.user_email, name: account.display_name },
     subject: `Reservation for ${event.title}`,
     html: body.html, text: body.text,
-    from: kitchen.mailFrom ? { email: kitchen.mailFrom, name: kitchen.siteTitle } : null,
+    from: kitchen.mailFrom ? { email: kitchen.mailFrom, name: siteTitle } : null,
     replyTo: kitchen.replyTo,
   });
   return { code: booking.code };

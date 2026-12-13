@@ -17,9 +17,9 @@ If a plugin hides a collection's taxonomy from core REST, SpacePress uses its ow
 
 ## Sidebar icons
 
-Set `ui: { icon: "calendar" }` in the options for a collection, table or global to add an icon beside its label. For example, use `calendar` for events, `people` for authors, `location` for venues and `postList` for articles. SpacePress Admin also accepts WordPress names such as `dashicons-admin-media`.
+Set `ui: { icon: "calendar" }` in the options for a collection or table to add an icon beside its label. For example, use `calendar` for events, `people` for authors, `location` for venues and `postList` for articles. SpacePress Admin also accepts WordPress names such as `dashicons-admin-media`.
 
-Custom collections, tables and globals use text labels when you omit the icon. Built-in destinations and commerce items have their own icons.
+Custom collections and tables use text labels when you omit the icon. Built-in destinations and commerce items have their own icons.
 
 ## Gutenberg experiment defaults
 

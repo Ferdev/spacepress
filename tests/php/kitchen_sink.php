@@ -193,7 +193,7 @@ eq( 'the visit page enumerates its static route', array( $status, array_column( 
 [$status, $body] = visit( '/wp-login.php' );
 eq( 'WordPress login renders', $status, 200 );
 check( 'WordPress uses the app login component', str_contains( $body, 'Sign in to the Community Kitchen' ) );
-check( 'the login_message hook adds its escaped notice', str_contains( $body, 'sign in to reserve seats' ) && str_contains( $body, 'title="About SpacePress test site"' ), $body );
+check( 'the login_message hook sees the configured site title', str_contains( $body, 'sign in to reserve seats' ) && str_contains( $body, 'title="About Community Kitchen"' ), $body );
 
 // ---- the home page: its client component, and the layout's assets
 [, $home] = visit( '/' );

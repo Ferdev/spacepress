@@ -15,6 +15,10 @@ $site       = wpSite(
 			'meta'        => array(
 				'title'       => 'Kitchen',
 				'description' => 'Recipes and more',
+				'logo'        => array(
+					'kind' => 'url',
+					'url'  => 'https://cdn.example.test/logo.svg',
+				),
 				'favicon'     => array(
 					'kind' => 'url',
 					'url'  => 'https://cdn.example.test/icon.svg',
@@ -264,15 +268,18 @@ eq( 'a page title wins, inside the layout template', $head['title'], 'Soup · Ki
 eq( 'a page description wins', $head['description'], 'Hot' );
 eq( 'a page card wins', $head['openGraph']['image'], '/soup.png' );
 eq( 'a template does not wrap the site title', \SpacePress\Wp\AppRouter::head( array( array( 'title' => array( 'template' => '%s · X' ) ) ) )['title'], 'Kitchen' );
-update_option( 'blogname', '' );
-eq( 'an empty site name reads as the meta title', get_bloginfo( 'name' ), 'Kitchen' );
 update_option( 'blogname', 'Owner Name' );
-eq( 'the owner\'s site name wins', get_bloginfo( 'name' ), 'Owner Name' );
-eq( 'and reaches page heads', \SpacePress\Wp\AppRouter::head( array() )['title'], 'Owner Name' );
-update_option( 'blogname', '' );
+update_option( 'blogdescription', 'Owner Description' );
+eq( 'the configured name wins over a saved option', get_bloginfo( 'name' ), 'Kitchen' );
+eq( 'the configured tagline wins over a saved option', get_bloginfo( 'description' ), 'Recipes and more' );
+eq( 'and reaches page heads', \SpacePress\Wp\AppRouter::head( array() )['title'], 'Kitchen' );
+eq( 'the site icon uses the config', get_site_icon_url(), 'https://cdn.example.test/icon.svg' );
 ob_start();
-\SpacePress\Wp\SiteMeta::favicon();
-eq( 'the favicon link', ob_get_clean(), "<link rel=\"icon\" href=\"https://cdn.example.test/icon.svg\">\n" );
+wp_site_icon();
+$icons = ob_get_clean();
+check( 'WordPress emits the configured icon', str_contains( $icons, 'https://cdn.example.test/icon.svg' ), $icons );
+$logo = get_custom_logo();
+check( 'WordPress emits the configured logo', str_contains( $logo, 'https://cdn.example.test/logo.svg' ), $logo );
 
 // A layout's generic links and the page's canonical share one document head.
 $head = \SpacePress\Wp\AppRouter::head(
@@ -341,6 +348,10 @@ check( 'the CDN font loads', wp_style_is( 'spacepress-login-font-0', 'enqueued' 
 check( 'another host does not', ! wp_style_is( 'spacepress-login-font-1', 'registered' ) );
 $login = implode( '', wp_styles()->get_data( 'spacepress-login', 'after' ) );
 eq( 'the form takes the sans stack, and an unsafe stack is dropped', $login, "body.login{font-family:'Inter', system-ui, -apple-system, sans-serif;}" );
+
+do_action( 'login_enqueue_scripts' );
+$branding = implode( '', wp_styles()->get_data( 'login', 'after' ) );
+check( 'the sign-in screen uses the configured logo', str_contains( $branding, 'https://cdn.example.test/logo.svg' ), $branding );
 
 $site->destroy();
 finish( 'theme_styles' );

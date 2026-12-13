@@ -18,7 +18,6 @@ import type * as Types from "./sp/_generated/client/types.ts";
 
 export const createClient = bind<{
   collections: Types.Collections;
-  globals: Types.Globals;
   actions: Types.Actions;
   schema: typeof SCHEMA;
 }>(SCHEMA);

@@ -310,10 +310,11 @@ export type Client = { readonly [K in CollectionKey]: CollectionClient<K> } & {
   readonly media: MediaClient;
   readonly files: FilesClient;
   readonly actions: ActionsClient;
+  /** @deprecated Scheduled for removal alongside `global()`. */
   readonly globals: GlobalsClient;
   readonly auth: AuthClient;
   readonly cache: ClientCache;
-  /** `GET /wp-json/spacepress/v1`: the app's description (kinds, fields, globals, actions), as `spacepress pull` reads it. */
+  /** `GET /wp-json/spacepress/v1`: the app's description (kinds, fields, actions), as `spacepress pull` reads it. */
   schema(): Promise<unknown>;
 };
 
