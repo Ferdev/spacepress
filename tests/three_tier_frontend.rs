@@ -501,6 +501,69 @@ export default function Home() {
 }
 
 #[test]
+fn capture_requires_the_react_islands_browser_assets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "spacepress.config.ts",
+        r#"import { defineConfig } from "spacepress"; export default defineConfig({ name: "capture" });"#,
+    );
+    write(
+        root,
+        "sp/app/page.tsx",
+        r#"import { Counter } from "../components/Counter"; export default function Home() { return <Counter />; }"#,
+    );
+    write(
+        root,
+        "sp/components/Counter.tsx",
+        r#""use client";
+import { useActionState } from "react";
+export function Counter() {
+  const [count, increment] = useActionState(async (n: number) => n + 1, 0);
+  return <form action={increment}><button>{count}</button></form>;
+}"#,
+    );
+    let capture = || spacepress::bundle::capture(std::rc::Rc::new(loader::Disk), root, true);
+    let failure = || match capture() {
+        Err(ds) => render_diags(&ds, root),
+        Ok(_) => panic!("a capture without the React island bundle would leave an empty counter"),
+    };
+    let missing = failure();
+    assert!(
+        missing.contains("capture/Counter") && missing.contains("spacepress frontend"),
+        "{missing}"
+    );
+
+    write(
+        root,
+        "sp/_generated/react-islands.json",
+        r#"{"generatedBy":"spacepress-frontend","islands":{
+          "capture/Counter":{"scripts":["/spacepress-islands/entrypoints/counter.js?v=1#module"],
+             "links":[
+               {"rel":"modulepreload","href":"/spacepress-islands/assets/counter.js#main"},
+               {"rel":"stylesheet","href":"/spacepress-islands/assets/counter.css?ver=2"},
+               {"rel":"stylesheet","href":"/theme.css"},
+               {"rel":"modulepreload","href":"//cdn.example.org/shared.js"},
+               {"rel":"modulepreload","href":"https://cdn.example.org/lib.js"}
+             ]},
+          "capture/Unused":{"scripts":["/spacepress-islands/unused.js"]}
+        }}"#,
+    );
+    let launcher = "public/spacepress-islands/entrypoints/counter.js";
+    let module = "public/spacepress-islands/assets/counter.js";
+    let style = "public/spacepress-islands/assets/counter.css";
+    assert!(failure().contains(launcher));
+    write(root, launcher, "import '../assets/counter.js';");
+    assert!(failure().contains(module));
+    write(root, module, "export {};");
+    assert!(failure().contains(style));
+    write(root, style, "button { color: teal; }");
+    let captured = capture().unwrap_or_else(|ds| panic!("{}", render_diags(&ds, root)));
+    assert_eq!(captured.public_files, [style, module, launcher]);
+}
+
+#[test]
 fn app_link_selects_a_react_island_and_keeps_server_helpers_out() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
