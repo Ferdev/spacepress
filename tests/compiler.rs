@@ -3374,8 +3374,9 @@ fn compiled_tsx_renders_the_html_react_renders() {
     let strings = body("static__TemplateStrings");
     assert_eq!(strings.matches("\\implode(").count(), 1, "{strings}");
     let slots = body("static__TemplateSlots");
-    assert_eq!(slots.matches("\\SpacePress\\Html::template(").count(), 2, "{slots}");
-    assert!(!slots.contains("\\SpacePress\\Html::raw("), "{slots}");
+    assert_eq!(slots.matches("\\SpacePress\\Html::raw(").count(), 1, "{slots}");
+    assert_eq!(slots.matches("\\SpacePress\\Html::tpl(").count(), 1, "{slots}");
+    assert!(!slots.contains("\\SpacePress\\Html::template("), "{slots}");
     let folded = body("static__Static");
     for element in [
         "'main'",
@@ -3383,6 +3384,7 @@ fn compiled_tsx_renders_the_html_react_renders() {
         "'h1'",
         "'nav'",
         "'a'",
+        "'li'",
         "'svg'",
         "'table'",
         "'details'",
@@ -3392,12 +3394,13 @@ fn compiled_tsx_renders_the_html_react_renders() {
         assert!(!has_element(&folded, element), "{element} not folded:\n{folded}");
     }
     assert!(folded.contains("<main class=\"page\" id=\"top\""), "{folded}");
-    // Left to the runtime: a custom element, a list item with a dynamic key, a void element with children.
-    assert!(folded.contains("\\SpacePress\\Html::element( 'link-like'"), "{folded}");
     assert!(
-        folded.contains("'className' => 'item',") && folded.contains("'key'       => $item,"),
+        folded
+            .contains("\\SpacePress\\Html::raw( '<li class=\"item\">' . \\SpacePress\\Html::text( $item ) . '</li>' )"),
         "{folded}"
     );
+    // Left to the runtime: a custom element and a void element with children.
+    assert!(folded.contains("\\SpacePress\\Html::element( 'link-like'"), "{folded}");
     assert!(
         body("static__VoidChildren").contains("\\SpacePress\\Html::element( 'br', array(), "),
         "{}",
@@ -3567,6 +3570,266 @@ fn html_runtime_select_value_and_default_value() {
          <select><option value=\"a\" selected=\"\">A</option><select><option value=\"a\">InnerA</option><option value=\"b\" selected=\"\">InnerB</option></select></select>\n\
          <option value=\"a\">After</option>\n"
     );
+}
+
+#[test]
+fn mixed_static_jsx_lowering_and_typed_child_fast_paths() {
+    let tmp = std::env::temp_dir().join(format!("sp-mixed-jsx-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let src = tmp.join("project");
+    std::fs::create_dir_all(src.join("sp/components")).unwrap();
+    std::fs::write(src.join("spacepress.config.ts"), "export default {};\n").unwrap();
+    std::fs::write(
+        src.join("sp/components/Mixed.tsx"),
+        r#"
+function Counter({ log }: { log: string[] }) {
+  log.push("render");
+  return <span>{log.length}</span>;
+}
+
+function Bomb(): JSX.Element {
+  throw new Error("should not run when unplaced");
+}
+
+function Ignore({ children }: { children?: JSX.Element }) {
+  return <div>ignored</div>;
+}
+
+export function Card({
+  slug,
+  title,
+  cls,
+  views,
+  hidden,
+  subtitle,
+  color,
+  imgSrc,
+}: {
+  slug: string;
+  title: string;
+  cls: string;
+  views: number;
+  hidden: boolean;
+  subtitle: string | null;
+  color: string;
+  imgSrc: string;
+}) {
+  return (
+    <article className={cls} data-slug={slug} aria-hidden={hidden}>
+      <a href={`/posts/${slug}`} title={title} className="link">
+        <h2>{title}</h2>
+        <p>{subtitle}</p>
+        <span data-views={views} hidden={hidden} style={{ color }}>{views}</span>
+      </a>
+      <img src="/static.png" alt={title} />
+      <img src={imgSrc} alt={title} />
+      <img src="/hero.png" alt={title} fetchPriority="high" />
+      <div><span>{title}</span><span>{title}</span></div>
+    </article>
+  );
+}
+
+export function OrderAndLaziness() {
+  const log: string[] = [];
+  const step = (label: string): string => {
+    log.push(label);
+    return label;
+  };
+  const unused = <div className={step("unused-attr")}><Bomb /></div>;
+  const counter = <div className={step("counter-attr")}><Counter log={log} /></div>;
+  return (
+    <section
+      key={step("sec-key")}
+      id={step("sec-id")}
+      className="wrap"
+    >
+      <Ignore>{unused}</Ignore>
+      {counter}
+      <p title={step("after-slot-attr")}>{step("after-slot-child")}</p>
+      {counter}
+      <span id={step("dup-1")} className="x" id={step("dup-2")} />
+      <footer data-log={log.join(",")}>{log.join(",")}</footer>
+    </section>
+  );
+}
+export function LeakedCasts({ raw, maybe }: { raw: string; maybe: string | null | undefined }) {
+  const data = JSON.parse(raw) as {
+    title: string;
+    count: number;
+    flag: boolean;
+    url: string;
+    dl: string;
+  };
+  const forcedStr = maybe as string;
+  const nonNullStr = maybe!;
+  return (
+    <div
+      className={data.title}
+      title={forcedStr}
+      data-count={data.count}
+      data-flag={data.flag}
+      aria-hidden={data.flag}
+      hidden={data.flag}
+    >
+      <a href={data.url} download={data.dl}>
+        <span>{data.title}</span>
+        <span>{data.count}</span>
+        <span>{data.flag}</span>
+        <span>{forcedStr}</span>
+        <span>{nonNullStr}</span>
+      </a>
+    </div>
+  );
+}
+"#,
+    )
+    .unwrap();
+    let out_dir = tmp.join("out");
+    let program = spacepress::loader::load(&src.join("spacepress.config.ts")).unwrap();
+    let built =
+        spacepress::pipeline::build(&src, &program, || Ok(spacepress::pipeline::Previous::none()), |_| None).unwrap();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let fn_php = out_dir.join("functions.php");
+    std::fs::write(&fn_php, &built.functions_php).unwrap();
+
+    // Verify generated PHP shape for Card:
+    // - article, a, h2, p, span, static-src img, div+duplicate spans all fold into Html::raw / Html::template (no Html::element)
+    // - dynamic-src img (without width/height+srcSet) and fetchPriority img stay on Html::element
+    let card_body = built
+        .functions_php
+        .split("function component__components_mixed__card(")
+        .nth(1)
+        .and_then(|s| s.split("\n}\n").next())
+        .expect("Card function");
+    assert_eq!(
+        card_body.matches("\\SpacePress\\Html::element(").count(),
+        2,
+        "only dynamic-src img and fetchPriority img should call Html::element:\n{card_body}"
+    );
+    assert!(
+        card_body.contains("\\SpacePress\\Html::url_attr( 'href'"),
+        "href should use url_attr:\n{card_body}"
+    );
+    assert!(
+        card_body.contains("\\SpacePress\\Html::style_attr("),
+        "style should use style_attr:\n{card_body}"
+    );
+    assert!(
+        card_body.contains("\\SpacePress\\Html::attr("),
+        "dynamic attributes should use Html::attr:\n{card_body}"
+    );
+    assert!(
+        card_body.contains("\\SpacePress\\Html::bool_attr("),
+        "dynamic boolean attributes should use Html::bool_attr:\n{card_body}"
+    );
+    assert!(
+        card_body.contains("\\SpacePress\\Html::text("),
+        "string children should use Html::text:\n{card_body}"
+    );
+    assert!(
+        card_body.contains("\\SpacePress\\Html::scalar("),
+        "number children should use Html::scalar:\n{card_body}"
+    );
+
+    // Run all components in PHP and assert exact HTML, evaluation order, and leaked-cast parity with Html::element.
+    let runtime = root().join("runtime/SpacePress/bootstrap.php");
+    let script = r#"
+        require $argv[1];
+        require $argv[2];
+        $card = \SpacePressApp\component__components_mixed__card(new \SpacePress\JsObject([
+            'slug' => 'a-b',
+            'title' => "Hi & <'\"x\">",
+            'cls' => 'card',
+            'views' => 42,
+            'hidden' => true,
+            'subtitle' => null,
+            'color' => 'red',
+            'imgSrc' => '/dyn.png',
+        ]))->html();
+        $card2 = \SpacePressApp\component__components_mixed__card(new \SpacePress\JsObject([
+            'slug' => 'x',
+            'title' => 'T',
+            'cls' => 'c',
+            'views' => -0.0,
+            'hidden' => false,
+            'subtitle' => 'Sub & 1',
+            'color' => 'blue',
+            'imgSrc' => 'javascript:alert(1)',
+        ]))->html();
+        $order = \SpacePressApp\component__components_mixed__order_and_laziness()->html();
+
+        $leaked_cases = [
+            ['{"title":null,"count":null,"flag":null,"url":null,"dl":null}', null],
+            ['{}', \SpacePress\JsUndefined::Value],
+            ['{"title":123,"count":"4&5","flag":"yes","url":false,"dl":true}', null],
+            ['{"title":false,"count":true,"flag":0,"url":"/ok","dl":"file.txt"}', 'hi & <x>'],
+        ];
+        $leaked_mismatches = [];
+        foreach ($leaked_cases as $idx => [$raw, $maybe]) {
+            $got = \SpacePressApp\component__components_mixed__leaked_casts(new \SpacePress\JsObject([
+                'raw' => $raw,
+                'maybe' => $maybe,
+            ]))->html();
+            $d = \SpacePress\Js::jsonParse($raw);
+            $title = $d->p['title'] ?? \SpacePress\JsUndefined::Value;
+            $count = $d->p['count'] ?? \SpacePress\JsUndefined::Value;
+            $flag  = $d->p['flag'] ?? \SpacePress\JsUndefined::Value;
+            $url   = $d->p['url'] ?? \SpacePress\JsUndefined::Value;
+            $dl    = $d->p['dl'] ?? \SpacePress\JsUndefined::Value;
+            $want = \SpacePress\Html::element('div', [
+                'className' => $title,
+                'title' => $maybe,
+                'data-count' => $count,
+                'data-flag' => $flag,
+                'aria-hidden' => $flag,
+                'hidden' => $flag,
+            ], \SpacePress\Html::element('a', [
+                'href' => $url,
+                'download' => $dl,
+            ],
+                \SpacePress\Html::element('span', [], $title),
+                \SpacePress\Html::element('span', [], $count),
+                \SpacePress\Html::element('span', [], $flag),
+                \SpacePress\Html::element('span', [], $maybe),
+                \SpacePress\Html::element('span', [], $maybe)
+            ))->html();
+            if ($got !== $want) {
+                $leaked_mismatches[] = "case $idx: want=$want got=$got";
+            }
+        }
+        echo json_encode(['card' => $card, 'card2' => $card2, 'order' => $order, 'leaked_mismatches' => $leaked_mismatches]);
+    "#;
+    let out = Command::new("php")
+        .args(["-r", script])
+        .arg(&runtime)
+        .arg(&fn_php)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let res: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("unexpected PHP output ({e}):\n{stdout}"));
+    assert_eq!(res["leaked_mismatches"], serde_json::json!([]));
+    assert_eq!(
+        res["card"],
+        "<article class=\"card\" data-slug=\"a-b\" aria-hidden=\"true\"><a href=\"/posts/a-b\" title=\"Hi &amp; &lt;&#x27;&quot;x&quot;&gt;\" class=\"link\"><h2>Hi &amp; &lt;&#x27;&quot;x&quot;&gt;</h2><p></p><span data-views=\"42\" hidden=\"\" style=\"color:red\">42</span></a><img src=\"/static.png\" alt=\"Hi &amp; &lt;&#x27;&quot;x&quot;&gt;\"/><img src=\"/dyn.png\" alt=\"Hi &amp; &lt;&#x27;&quot;x&quot;&gt;\"/><img src=\"/hero.png\" alt=\"Hi &amp; &lt;&#x27;&quot;x&quot;&gt;\" fetchPriority=\"high\"/><div><span>Hi &amp; &lt;&#x27;&quot;x&quot;&gt;</span><span>Hi &amp; &lt;&#x27;&quot;x&quot;&gt;</span></div></article>"
+    );
+    assert_eq!(
+        res["card2"],
+        "<article class=\"c\" data-slug=\"x\" aria-hidden=\"false\"><a href=\"/posts/x\" title=\"T\" class=\"link\"><h2>T</h2><p>Sub &amp; 1</p><span data-views=\"0\" style=\"color:blue\">0</span></a><img src=\"/static.png\" alt=\"T\"/><img alt=\"T\"/><img src=\"/hero.png\" alt=\"T\" fetchPriority=\"high\"/><div><span>T</span><span>T</span></div></article>"
+    );
+    // OrderAndLaziness:
+    // 1. unused-attr, counter-attr evaluate when building unused/counter (Bomb does NOT run!)
+    // 2. sec-key, sec-id evaluate before children
+    // 3. after-slot-attr, after-slot-child evaluate after first counter slot's creation (before lazy renders!)
+    // 4. dup-1, dup-2 evaluate in order and keep first position with last value (`id="dup-2" class="x"`)
+    // 5. footer captures log before lazy Counter renders; then when section->html() runs,
+    //    Counter runs TWICE (once per placement: log lengths 9 and 10)!
+    assert_eq!(
+        res["order"],
+        "<section id=\"sec-id\" class=\"wrap\"><div>ignored</div><div class=\"counter-attr\"><span>9</span></div><p title=\"after-slot-attr\">after-slot-child</p><div class=\"counter-attr\"><span>10</span></div><span id=\"dup-2\" class=\"x\"></span><footer data-log=\"unused-attr,counter-attr,sec-key,sec-id,after-slot-attr,after-slot-child,dup-1,dup-2\">unused-attr,counter-attr,sec-key,sec-id,after-slot-attr,after-slot-child,dup-1,dup-2</footer></section>"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 /// Server HTML with generator B's additions removed: every `data-wp-*` attribute, the

@@ -583,9 +583,9 @@ pub struct Compiler<'a, 'p> {
     /// next unused number so addresses of different kinds never collide.
     data_helpers: HashMap<(usize, u8, usize), String>,
     effects: effects::Effects,
-    /// A folded element with dynamic children (`fold_element`), by the PHP it compiled to: its
-    /// parts, so an enclosing folded element can place them inline.
-    folded_parts: HashMap<String, Vec<String>>,
+    /// A folded element or fragment (`fold_element` / `fold_parts`), by the PHP it compiled to:
+    /// its parts, so an enclosing folded element can splice them inline.
+    folded_parts: HashMap<String, Vec<FoldPart>>,
     used_names: HashSet<String>,
     pending: Vec<(Rc<Closure>, String, Option<Vec<Ty>>)>,
     pub output: String,
@@ -1271,6 +1271,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
     pub fn compile_roots(&mut self, roots: &[Root]) -> std::result::Result<Vec<(Slot, String)>, Vec<Diag>> {
         // Solve all roots together before emitting shared helper signatures.
         self.effects = effects::Effects::analyze(roots, self.schema, self.ev_program());
+        self.route_columns = projection::analyze_roots(roots, self.ev_program());
         let mut out = Vec::new();
         let mut errors = Vec::new();
         for i in 0..self.plugin_names.len() {
@@ -2010,10 +2011,12 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 self.route_effects.literal_markup.insert(name.to_string());
             }
         }
-        if matches!(slot, Some(Slot::AppPage { .. }))
-            && let Some((call, fields)) = projection::list_fields(&f)
-        {
-            self.route_columns.insert(call, fields);
+        if slot.is_none() {
+            for query in projection::analyze_function(closure, self.ev_program()) {
+                if let Some(fields) = query.fields {
+                    self.route_columns.entry(query.span).or_insert(fields);
+                }
+            }
         }
         let result = self.compile_function_body(&f, name, &param_tys, slot);
         self.form_scope = saved_form;
@@ -8271,8 +8274,21 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 ))
             }
             JsxKind::Fragment => {
-                let children = self.jsx_client_children(&jsx.children, false)?.0;
-                Ok(Out::atom(self.fold_children(children), Ty::Html))
+                if self.client.is_none() {
+                    let children = self.jsx_children_typed(&jsx.children)?;
+                    let parts = children
+                        .iter()
+                        .flat_map(|c| self.child_to_fold_parts(&c.php, &c.ty, c.lit_empty))
+                        .collect();
+                    Ok(Out::atom(self.fold_parts(parts), Ty::Html))
+                } else {
+                    let children = self.jsx_client_children(&jsx.children, false)?.0;
+                    let parts = children
+                        .into_iter()
+                        .flat_map(|php| self.untyped_child_to_fold_parts(php))
+                        .collect();
+                    Ok(Out::atom(self.fold_parts(parts), Ty::Html))
+                }
             }
             JsxKind::Intrinsic(tag) => self.jsx_element(tag, jsx, span),
         }
@@ -8323,19 +8339,28 @@ impl<'a, 'p> Compiler<'a, 'p> {
         Ok((merge_static(out), text_directive))
     }
 
-    fn jsx_children(&mut self, children: &[Expr]) -> Result<Vec<String>> {
-        let mut out = Vec::new();
+    fn jsx_children_typed(&mut self, children: &[Expr]) -> Result<Vec<CompiledChild>> {
+        let mut out = Vec::with_capacity(children.len());
         for child in children {
             if let ExprKind::Str(text) = &child.kind {
-                out.push(format!("\\SpacePress\\Html::raw({})", php_str(&jsx_escape(text))));
+                out.push(CompiledChild {
+                    php: format!("\\SpacePress\\Html::raw({})", php_str(&jsx_escape(text))),
+                    ty: Ty::Html,
+                    lit_empty: false,
+                });
                 continue;
             }
             let v = self.expr(child)?;
             let v = self.finish_value(v, child.span)?;
             self.jsx_child_type(&v.ty, child.span)?;
-            out.push(v.php);
+            let lit_empty = matches!(child.kind, ExprKind::Bool(_) | ExprKind::Null | ExprKind::Undefined);
+            out.push(CompiledChild {
+                php: v.php,
+                ty: v.ty,
+                lit_empty,
+            });
         }
-        Ok(merge_static(out))
+        Ok(out)
     }
 
     /// What React accepts as a child: text, numbers, booleans and nullish (which render nothing),
@@ -8428,6 +8453,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
             }
         }
         let mut entries = Vec::new();
+        let mut compiled_attrs: Vec<CompiledAttr<'_>> = Vec::new();
         let mut spread = false;
         // A named field of `<form action={name}>`: checked against the action's input, and given
         // the last submit's state for it (`Forms::control`) before the author's own attributes.
@@ -8486,6 +8512,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                         continue;
                     }
                     self.jsx_attribute_rule(&folded_tag, name, literal, value, *span)?;
+                    let orig_value = value;
                     // In a list's or conditional's `<template>`, a value the browser computes is
                     // left to its directive: the server has no item to compute it from. A style
                     // object keeps the properties that don't change.
@@ -8518,9 +8545,16 @@ impl<'a, 'p> Compiler<'a, 'p> {
                         self.jsx_style_type(&v.ty, value.span)?;
                         style_of(&v.php, &v.ty)
                     } else {
-                        v.php
+                        v.php.clone()
                     };
                     entries.push(format!("{} => {}", php_str(name), php));
+                    if self.client.is_none() {
+                        compiled_attrs.push(CompiledAttr {
+                            name: name.as_str(),
+                            expr: orig_value,
+                            php,
+                        });
+                    }
                 }
                 JsxAttr::Spread(value) => {
                     let v = self.expr(value)?;
@@ -8632,6 +8666,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
             .map(|action| format!("\\SpacePress\\Render\\Forms::fields({})", php_str(action)));
         // A literal string child stays a string, so `Html::element` can apply React's rules that
         // depend on it (the doubled leading newline in `<pre>`).
+        let mut compiled_children: Vec<CompiledChild> = Vec::new();
         match (jsx.children.as_slice(), client_children) {
             (
                 [
@@ -8641,7 +8676,14 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     },
                 ],
                 _,
-            ) => args.push(php_str(text)),
+            ) => {
+                args.push(php_str(text));
+                compiled_children.push(CompiledChild {
+                    php: format!("\\SpacePress\\Html::raw({})", php_str(&jsx_escape(text))),
+                    ty: Ty::Html,
+                    lit_empty: false,
+                });
+            }
             (_, Some(children)) => args.extend(children),
             (children, None) => {
                 // The fields of `<form action={name}>` are the ones its children name.
@@ -8661,15 +8703,24 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     let known = !act.typed_input || act.input_ty.is_some();
                     std::mem::replace(&mut self.form_scope, known.then(|| (action.clone(), fields)))
                 });
-                let children = self.jsx_children(children);
+                let children = self.jsx_children_typed(children);
                 if let Some(outer) = outer {
                     self.form_scope = outer;
                 }
-                args.extend(children?);
+                let children = children?;
+                let merged = merge_static(children.iter().map(|c| c.php.clone()).collect());
+                args.extend(merged);
+                compiled_children = children;
             }
         }
         args.extend(form_fields);
-        if let Some(folded) = self.fold_element(&output_tag, jsx, spread || form_action.is_some(), &args[2..]) {
+        if let Some(folded) = self.fold_element(
+            &output_tag,
+            jsx,
+            spread || form_action.is_some(),
+            &compiled_attrs,
+            &compiled_children,
+        ) {
             return Ok(Out::atom(folded, Ty::Html));
         }
         Ok(Out::atom(
@@ -8786,7 +8837,14 @@ impl<'a, 'p> Compiler<'a, 'p> {
         )))
     }
 
-    fn fold_element(&mut self, tag: &str, jsx: &Jsx, spread: bool, children: &[String]) -> Option<String> {
+    fn fold_element(
+        &mut self,
+        tag: &str,
+        jsx: &Jsx,
+        spread: bool,
+        compiled_attrs: &[CompiledAttr<'_>],
+        children: &[CompiledChild],
+    ) -> Option<String> {
         if spread || self.client.is_some() || !html::foldable_tag(tag) {
             return None;
         }
@@ -8795,67 +8853,125 @@ impl<'a, 'p> Compiler<'a, 'p> {
         if html::is_void(tag) && !jsx.children.is_empty() {
             return None;
         }
-        let mut attrs = Vec::new();
-        for attr in &jsx.attrs {
-            let JsxAttr::Named { name, value, .. } = attr else {
-                return None;
-            };
-            let literal = match &value.kind {
-                ExprKind::Str(text) => html::Lit::Str(text),
-                ExprKind::Bool(b) => html::Lit::Bool(*b),
-                ExprKind::Num(n) => html::Lit::Num(*n),
-                _ => return None,
-            };
-            attrs.push((name.as_str(), literal));
+        if compiled_attrs.len() != jsx.attrs.len() {
+            return None;
         }
-        let open = html::open_tag(tag, &attrs)?;
-        if html::is_void(tag) {
-            return Some(format!("\\SpacePress\\Html::raw({})", php_str(&format!("{open}/>"))));
-        }
-        // A single literal string child is passed to `Html::element` unescaped (see above).
-        let children: Vec<String> = match jsx.children.as_slice() {
-            [
-                Expr {
-                    kind: ExprKind::Str(text),
-                    ..
+        let mut attrs = Vec::with_capacity(compiled_attrs.len());
+        for a in compiled_attrs {
+            let val = match &a.expr.kind {
+                ExprKind::Str(text) => html::AttrVal::Lit(html::Lit::Str(text)),
+                ExprKind::Bool(b) => html::AttrVal::Lit(html::Lit::Bool(*b)),
+                ExprKind::Num(n) if n.is_finite() && (*n == 0.0 || (n.fract() == 0.0 && n.abs() < 1e15)) => {
+                    html::AttrVal::Lit(html::Lit::Num(*n))
+                }
+                _ => html::AttrVal::Dyn {
+                    php: &a.php,
+                    pure: expr_is_pure(a.expr, &a.php),
                 },
-            ] => vec![format!("\\SpacePress\\Html::raw({})", php_str(&jsx_escape(text)))],
-            _ => children.to_vec(),
-        };
-        let mut parts = vec![format!("\\SpacePress\\Html::raw({})", php_str(&format!("{open}>")))];
-        parts.extend(children);
-        parts.push(format!("\\SpacePress\\Html::raw({})", php_str(&format!("</{tag}>"))));
-        Some(self.fold_children(parts))
+            };
+            attrs.push((a.name, val));
+        }
+        let open_parts = html::open_tag_parts(tag, &attrs)?;
+        let mut parts = Vec::with_capacity(open_parts.len() + children.len() + 2);
+        for p in open_parts {
+            match p {
+                html::TagPart::Static(s) => parts.push(FoldPart::Static(s)),
+                html::TagPart::Dyn(php) => parts.push(FoldPart::EagerStr(php)),
+            }
+        }
+        if html::is_void(tag) {
+            parts.push(FoldPart::Static("/>".to_string()));
+            return Some(self.fold_parts(parts));
+        }
+        parts.push(FoldPart::Static(">".to_string()));
+        for child in children {
+            parts.extend(self.child_to_fold_parts(&child.php, &child.ty, child.lit_empty));
+        }
+        parts.push(FoldPart::Static(format!("</{tag}>")));
+        Some(self.fold_parts(parts))
     }
 
-    /// Flatten static runs across nested tags and fragments. Only compiler-escaped literals
-    /// enter the template. The other children keep their source evaluation order and render lazily.
-    fn fold_children(&mut self, children: Vec<String>) -> String {
-        let mut parts = Vec::new();
-        for child in children {
-            match self.folded_parts.remove(&child) {
-                Some(inner) => parts.extend(inner),
-                None => parts.push(child),
-            }
+    fn child_to_fold_parts(&self, php: &str, ty: &Ty, lit_empty: bool) -> Vec<FoldPart> {
+        if let Some(inner) = self.folded_parts.get(php) {
+            return inner.clone();
         }
-        let parts = merge_static(parts);
-        let mut literals = vec![String::new()];
-        let mut slots = Vec::new();
+        if let Some(markup) = static_markup(php) {
+            return vec![FoldPart::Static(markup)];
+        }
+        if lit_empty {
+            return Vec::new();
+        }
+        if ty.is_str() {
+            if let Some(s) = unquote_php(php) {
+                return vec![FoldPart::Static(jsx_escape(&s))];
+            }
+            return vec![FoldPart::EagerStr(format!("\\SpacePress\\Html::text({php})"))];
+        }
+        if ty.is_num() {
+            return vec![FoldPart::EagerStr(format!("\\SpacePress\\Html::scalar({php})"))];
+        }
+        if ty.all(|t| t.is_str() || t.is_bool() || matches!(t, Ty::Null | Ty::Undefined | Ty::Void)) {
+            return vec![FoldPart::EagerStr(format!("\\SpacePress\\Html::text({php})"))];
+        }
+        if ty.all(|t| {
+            t.is_str() || t.is_num() || t.is_bool() || matches!(t, Ty::BigInt | Ty::Null | Ty::Undefined | Ty::Void)
+        }) {
+            return vec![FoldPart::EagerStr(format!("\\SpacePress\\Html::scalar({php})"))];
+        }
+        vec![FoldPart::LazySlot(php.to_string())]
+    }
+
+    fn untyped_child_to_fold_parts(&self, php: String) -> Vec<FoldPart> {
+        if let Some(inner) = self.folded_parts.get(&php) {
+            return inner.clone();
+        }
+        if let Some(markup) = static_markup(&php) {
+            return vec![FoldPart::Static(markup)];
+        }
+        vec![FoldPart::LazySlot(php)]
+    }
+
+    /// Flatten static and eager typed-string runs across nested tags and fragments. Lazy children
+    /// keep their source evaluation order and render only when the outer `Html` is placed.
+    fn fold_parts(&mut self, parts: Vec<FoldPart>) -> String {
+        let parts = merge_fold_parts(parts);
+        let has_lazy = parts.iter().any(|p| matches!(p, FoldPart::LazySlot(_)));
+        if !has_lazy {
+            let expr = join_eager_run(&parts);
+            let php = format!("\\SpacePress\\Html::raw({expr})");
+            if parts.iter().any(|p| matches!(p, FoldPart::EagerStr(_))) {
+                self.folded_parts.insert(php.clone(), parts);
+            }
+            return php;
+        }
+        let mut runs: Vec<Vec<FoldPart>> = vec![Vec::new()];
+        let mut slots: Vec<String> = Vec::new();
         for part in &parts {
-            if let Some(markup) = static_markup(part) {
-                literals.last_mut().unwrap().push_str(&markup);
-            } else {
-                slots.push(part.as_str());
-                literals.push(String::new());
+            match part {
+                FoldPart::LazySlot(slot) => {
+                    slots.push(slot.clone());
+                    runs.push(Vec::new());
+                }
+                other => runs.last_mut().unwrap().push(other.clone()),
             }
         }
-        if slots.is_empty() {
-            return format!("\\SpacePress\\Html::raw({})", php_str(&literals[0]));
-        }
-        let php = if literals.iter().all(String::is_empty) {
+        let has_late_eager = runs[1..]
+            .iter()
+            .any(|run| run.iter().any(|p| matches!(p, FoldPart::EagerStr(_))));
+        let php = if has_late_eager {
+            let mut args = Vec::with_capacity(runs.len() + slots.len());
+            for (i, slot) in slots.iter().enumerate() {
+                args.push(join_eager_run(&runs[i]));
+                args.push(slot.clone());
+            }
+            if !runs.last().unwrap().is_empty() {
+                args.push(join_eager_run(runs.last().unwrap()));
+            }
+            format!("\\SpacePress\\Html::tpl({})", args.join(", "))
+        } else if runs.iter().all(Vec::is_empty) {
             format!("\\SpacePress\\Html::children({})", slots.join(", "))
         } else {
-            let literals = literals.iter().map(|s| php_str(s)).collect::<Vec<_>>().join(", ");
+            let literals = runs.iter().map(|r| join_eager_run(r)).collect::<Vec<_>>().join(", ");
             format!("\\SpacePress\\Html::template([{literals}], {})", slots.join(", "))
         };
         self.folded_parts.insert(php.clone(), parts);
@@ -12883,25 +12999,78 @@ impl<'a, 'p> Compiler<'a, 'p> {
 
     // ---- database ---------------------------------------------------------------
 
-    fn projected_list(&self, table: &str, span: Span, options: Option<&Expr>, mut php: String) -> String {
-        let Some(fields) = self.route_columns.get(&span) else {
+    fn projected_query(
+        &self,
+        table: &str,
+        span: Span,
+        options: Option<&Expr>,
+        mut php: String,
+        include_pk: bool,
+        system: bool,
+    ) -> String {
+        let Some(proj_fields) = self.route_columns.get(&span) else {
             return php;
         };
-        if options.is_some_and(|opts| object_prop(opts, "columns").is_some() || object_prop(opts, "with").is_some()) {
+        if options.is_some_and(|opts| object_prop(opts, "columns").is_some()) {
             return php;
         }
+        // When `with` is specified, only project if `with` is a static object literal whose values
+        // are statically enabled (`true` or a nested options object). `Db::selected` and `Db::project`
+        // keep every enabled `with` key automatically, so exclude them from `columns`.
+        let mut with_keys = std::collections::BTreeSet::new();
+        if let Some(with_expr) = options.and_then(|opts| object_prop(opts, "with")) {
+            let ExprKind::Object(props) = &with_expr.kind else {
+                return php;
+            };
+            for prop in props {
+                let Prop::KV(PropKey::Static(key), value) = prop else {
+                    return php;
+                };
+                if !matches!(value.kind, ExprKind::Bool(true) | ExprKind::Object(_)) {
+                    return php;
+                }
+                with_keys.insert(key.clone());
+            }
+        }
         let spec = &self.schema.collections[table];
-        if !fields.iter().all(|field| {
-            spec.columns.get(field).is_some_and(|col| match col.access.get("read") {
-                None | Some(crate::schema::Access::Allow(true)) => true,
-                Some(crate::schema::Access::Role(role)) => role == "anyone",
-                _ => false,
+        // `Files::take_with` writes `$opts['columns'][$col] = true` before `FieldAccess::checkQuery`
+        // whenever `$opts['columns']` is set, so any `with` column with an explicit `access.read`
+        // rule could trigger 403 under `FieldAccess::checkQuery` / `AgentScope`. Bail out cleanly.
+        if !system
+            && with_keys.iter().any(|key| {
+                spec.columns
+                    .get(key)
+                    .is_some_and(|col| col.access.get("read").is_some())
             })
+        {
+            return php;
+        }
+        let mut cols: std::collections::BTreeSet<String> = proj_fields
+            .iter()
+            .filter(|field| !with_keys.contains(*field))
+            .cloned()
+            .collect();
+        if (include_pk || cols.is_empty())
+            && let Some(pk) = spec.primary_key()
+        {
+            cols.insert(pk.name.clone());
+        }
+        if cols.is_empty() {
+            return php;
+        }
+        // Any column with an explicit `access.read` rule is withheld from scoped `AgentScope`
+        // credentials (`AgentScope::restricted`) — including on `AppPage` renders via `/_live` —
+        // which makes `FieldAccess::checkQuery` throw 403 when listed in `columns`. Only project
+        // viewer-scoped reads when every projected column has `access.read == None`.
+        if !cols.iter().all(|field| {
+            spec.columns
+                .get(field)
+                .is_some_and(|col| system || col.access.get("read").is_none())
         }) {
             return php;
         }
         debug_assert!(php.starts_with('['));
-        let fields = fields
+        let fields = cols
             .iter()
             .map(|field| format!("{} => true", php_str(field)))
             .collect::<Vec<_>>()
@@ -13040,8 +13209,8 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     None => ("[]".to_string(), row),
                     Some(o) => self.kind_opts(table, o, true, m == "paginate")?,
                 };
+                let opts = self.projected_query(table, span, plain.first().copied(), opts, false, system);
                 if m == "list" {
-                    let opts = self.projected_list(table, span, plain.first().copied(), opts);
                     (
                         format!("\\SpacePress\\Seam::kindList({}, {opts}, {trusted})", php_str(table)),
                         Ty::Array(Box::new(row_ty)),
@@ -13106,6 +13275,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     None => ("[]".to_string(), row),
                     Some(o) => self.kind_opts(table, o, false, false)?,
                 };
+                let opts = self.projected_query(table, span, plain.get(1).copied(), opts, true, system);
                 (
                     format!(
                         "\\SpacePress\\Seam::kindGet({}, {selector}, {opts}, {trusted})",
@@ -15692,6 +15862,70 @@ fn unquote_php(php: &str) -> Option<String> {
         }
     }
     Some(out)
+}
+
+/// One piece of a folded JSX element or fragment (`fold_element` / `fold_parts`).
+#[derive(Clone)]
+enum FoldPart {
+    /// Static markup escaped at build time.
+    Static(String),
+    /// A PHP expression evaluating to an already-escaped HTML string, safe to join with `.`.
+    EagerStr(String),
+    /// A child expression that must render lazily when the enclosing `Html` is placed.
+    LazySlot(String),
+}
+
+struct CompiledAttr<'a> {
+    name: &'a str,
+    expr: &'a Expr,
+    php: String,
+}
+
+struct CompiledChild {
+    php: String,
+    ty: Ty,
+    lit_empty: bool,
+}
+
+fn expr_is_pure(expr: &Expr, php: &str) -> bool {
+    matches!(
+        expr.kind,
+        ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Num(_) | ExprKind::Null | ExprKind::Undefined
+    ) || is_php_variable(php)
+}
+
+fn merge_fold_parts(parts: Vec<FoldPart>) -> Vec<FoldPart> {
+    let mut out: Vec<FoldPart> = Vec::new();
+    for part in parts {
+        match part {
+            FoldPart::Static(s) => {
+                if s.is_empty() {
+                    continue;
+                }
+                if let Some(FoldPart::Static(prev)) = out.last_mut() {
+                    prev.push_str(&s);
+                } else {
+                    out.push(FoldPart::Static(s));
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn join_eager_run(run: &[FoldPart]) -> String {
+    if run.is_empty() {
+        return "''".to_string();
+    }
+    run.iter()
+        .map(|p| match p {
+            FoldPart::Static(s) => php_str(s),
+            FoldPart::EagerStr(php) => php.clone(),
+            FoldPart::LazySlot(_) => unreachable!(),
+        })
+        .collect::<Vec<_>>()
+        .join(" . ")
 }
 
 /// Adjacent `Html::raw` children joined into one, so static siblings concatenate at build time.
