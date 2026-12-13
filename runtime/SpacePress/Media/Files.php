@@ -113,7 +113,8 @@ final class Files {
 
 	// ================================================================ rows
 
-	public static function upload( string $name, string $tmpPath, string $filename, ?Viewer $viewer, ?string $expected_sha256 = null ): array { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
+	/** A signed PUT gets only an upload receipt, never the download grant of an ordinary upload. */
+	public static function upload( string $name, string $tmpPath, string $filename, ?Viewer $viewer, ?string $expected_sha256 = null, bool $receipt_only = false ): array { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing parameter.
 		$bucket = self::bucket( $name );
 		self::require( $bucket, $name, 'create', $viewer, null );
 		$storage = self::storage();
@@ -149,9 +150,9 @@ final class Files {
 			'createdAt' => Js::iso( Js::now() ),
 		);
 		$storage->store( $tmpPath, $row ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing parameter.
-		$id = $storage->insert( $row );
+		$row['id'] = $storage->insert( $row );
 
-		return self::present( array( 'id' => $id ) + $row );
+		return $receipt_only ? array_intersect_key( $row, array_flip( array( 'id', 'bucket', 'filename', 'mime', 'size', 'sha256' ) ) ) : self::present( $row );
 	}
 
 	/** Readable row with a fresh signed url, or a 404 for a missing row / wrong bucket. */
@@ -371,7 +372,7 @@ final class Files {
 	}
 
 	/** Stream a file for a valid signature: no session, no access rule; the signature is the grant. */
-	public static function download( string $name, int $id, array $query ): Response {
+	public static function download( string $name, int $id, array $query, bool $head = false ): Response {
 		self::bucket( $name );
 		$exp   = $query['exp'] ?? null;
 		$now   = intdiv( Js::now(), 1000 );
@@ -382,7 +383,7 @@ final class Files {
 			throw new HttpError( 403, 'forbidden', 'This download link is invalid or has expired; request a fresh one' );
 		}
 		$row    = self::find( $name, $id );
-		$stream = self::storage()->stream( $row['path'] );
+		$stream = self::storage()->stream( $row['path'], head: $head );
 		$ascii  = preg_replace( '/[^\x20-\x7E]|["\\\\]/', '_', $row['filename'] );
 
 		return Response::raw(
@@ -399,7 +400,7 @@ final class Files {
 		);
 	}
 
-	private static function signer(): Signer {
+	public static function signer(): Signer {
 		return new Signer( self::storage()->secret() );
 	}
 
@@ -418,7 +419,7 @@ final class Files {
 		return false;
 	}
 
-	private static function filename( string $name ): string {
+	public static function filename( string $name ): string {
 		$name = trim( basename( str_replace( '\\', '/', $name ) ) );
 		$name = (string) preg_replace( '/[\x00-\x1F\x7F]/', '', $name );
 

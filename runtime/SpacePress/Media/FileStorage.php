@@ -36,10 +36,10 @@ interface FileStorage {
 	public function intact( array $row ): bool;
 
 	/**
-	 * For immutable downloads, verify the bytes before sending headers.
+	 * For immutable downloads, verify the bytes before sending headers. A private HEAD checks availability and emits no body.
 	 * @param array{size: int, sha256: string}|null $verify
 	 */
-	public function stream( string $rel, ?array $verify = null ): \Closure;
+	public function stream( string $rel, ?array $verify = null, bool $head = false ): string|\Closure;
 
 	/** Absolute or root-relative URL of an API route ('/files/decks/1/download'). */
 	public function apiUrl( string $route ): string; // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Preserve the existing PHP method name.

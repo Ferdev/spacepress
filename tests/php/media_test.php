@@ -475,6 +475,10 @@ unlink( "$store/status" );
 unlink( "$store/location" );
 unlink( "$store/log" );
 
+$head = $s3( "http://storage.test:$port" )->stream( 'archive', head: true );
+eq( 'a private S3 HEAD checks the object without transferring bytes', array( $head, $requests() ), array( '', array( 'HEAD /bucket/archive HTTP/1.1' ) ) );
+unlink( "$store/log" );
+
 // Public downloads must hash the very response they serve, without a second S3 read.
 $client = $s3( "http://storage.test:$port" );
 $pin    = array(

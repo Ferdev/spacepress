@@ -163,6 +163,7 @@ $wp  = wpSite(
 			'sub'   => 'subscriber',
 		),
 		'server'    => true,
+		'identity'  => true,
 	)
 );
 $app = $wp->app();
@@ -248,6 +249,9 @@ eq(
 parse_str( parse_url( $deck['url'], PHP_URL_QUERY ), $q );
 check( 'url expires 300 s from now', (int) $q['exp'] - time() <= 300 && (int) $q['exp'] - time() >= 295, $q );
 $path = "/files/decks/{$deck['id']}/download";
+[$head_status, $head_headers, $head_body] = $wp->handle( 'HEAD', $path, query: $q );
+eq( 'private HEAD requires the same signature and returns the same headers without a body', array( $head_status, $head_headers, $head_body ), array( 200, $headers, '' ) );
+isProblem( 'unsigned HEAD', call( 'HEAD', $path ), 403, 'forbidden' );
 isProblem(
 	'forged signature',
 	call(
@@ -310,6 +314,79 @@ try {
 	eq( 'a path collision preserves both files', array( file_get_contents( $deckFile ), file_get_contents( $tmp ) ), array( "Slide one\n", "Slide two\n" ) );
 }
 unlink( $tmp );
+
+// ================================================================ signed uploads
+
+$issue = '/files/decks/upload';
+$raw   = "Signed bytes\n";
+$spec  = array(
+	'filename' => 'report é.txt',
+	'size'     => strlen( $raw ),
+	'sha256'   => hash( 'sha256', $raw ),
+);
+isProblem( 'only authenticated viewers get upload URLs', call( 'POST', $issue, null, $spec ), 401, 'unauthenticated' );
+isProblem( 'the create rule applies at issuance', call( 'POST', $issue, 'sub', $spec ), 403, 'forbidden' );
+$roleless = get_userdata( $wp->userId( 'sub' ) );
+$roleless->set_role( '' );
+isProblem( 'a roleless site user cannot issue grants even in an authenticated-only bucket', call( 'POST', '/files/shared/upload', 'sub', $spec ), 403, 'forbidden' );
+$roleless->set_role( 'subscriber' );
+isProblem( 'the filename must already be canonical', call( 'POST', $issue, 'alice', array( 'filename' => '../report.txt' ) + $spec ), 422, 'invalid_input', '/filename' );
+isProblem( 'over-limit grant', call( 'POST', $issue, 'alice', array( 'size' => 65 ) + $spec ), 413, 'payload_too_large', '/size' );
+isProblem( 'missing digest', call( 'POST', $issue, 'alice', array( 'sha256' => null ) + $spec ), 422, 'invalid_input', '/sha256' );
+
+// Exercise the actual WP REST handler, with the application password only on POST.
+$issued = wp_remote_post(
+	\SpacePress\Wp\Facade::url( $issue ),
+	array(
+		'headers' => array(
+			'Content-Type'  => 'application/json',
+			'Authorization' => 'Basic ' . base64_encode( $wp->appPassword( 'alice' ) ),
+		),
+		'body'    => json_encode( $spec ),
+	)
+);
+$ticket = json_decode( wp_remote_retrieve_body( $issued ), true )['data'] ?? array();
+eq( 'authenticated issuance returns an expiring upload URL', array( wp_remote_retrieve_response_code( $issued ), $ticket['method'] ?? null, wp_remote_retrieve_header( $issued, 'cache-control' ) ), array( 200, 'PUT', 'private, no-store' ) );
+parse_str( parse_url( $ticket['url'], PHP_URL_QUERY ), $grant );
+isProblem( 'another user cannot wield the URL under their identity', call( 'PUT', $issue, 'bob', $raw, $grant ), 403, 'forbidden' );
+isProblem( 'a signed upload cannot change buckets', call( 'PUT', '/files/shared/upload', null, $raw, $grant ), 403, 'forbidden' );
+$site_alias = static fn () => 'https://other.example.test';
+add_filter( 'pre_option_siteurl', $site_alias );
+isProblem( 'the grant is site-specific even if a clone retains its secret', call( 'PUT', $issue, null, $raw, $grant ), 403, 'forbidden' );
+remove_filter( 'pre_option_siteurl', $site_alias );
+isProblem( 'a changed grant is rejected', call( 'PUT', $issue, null, $raw, array( 'grant' => $grant['grant'] . 'x' ) + $grant ), 403, 'forbidden' );
+isProblem( 'the exact byte count is required', call( 'PUT', $issue, null, $raw . '!', $grant ), 422, 'invalid_input', '/size' );
+isProblem( 'same-length file substitution cannot claim a receipt', call( 'PUT', $issue, null, str_rot13( $raw ), $grant ), 422, 'file_digest_mismatch', '/file' );
+putenv( 'SP_NOW=' . ( strtotime( $ticket['expiresAt'] ) * 1000 ) );
+isProblem( 'the upload link expires', call( 'PUT', $issue, null, $raw, $grant ), 403, 'forbidden' );
+putenv( 'SP_NOW' );
+$before_put = glob( "$private/*" );
+$put = wp_remote_request(
+	$ticket['url'],
+	array(
+		'method'  => 'PUT',
+		'headers' => array( 'Content-Type' => 'application/octet-stream' ),
+		'body'    => $raw,
+	)
+);
+$receipt = json_decode( wp_remote_retrieve_body( $put ), true )['data'] ?? array();
+eq(
+	'raw PUT returns only the file receipt',
+	array( wp_remote_retrieve_response_code( $put ), is_int( $receipt['id'] ) && $receipt['id'] > 0, array_diff_key( $receipt, array( 'id' => true ) ) ),
+	array( 201, true, array( 'bucket' => 'decks', 'filename' => $spec['filename'], 'mime' => 'text/plain', 'size' => $spec['size'], 'sha256' => $spec['sha256'] ) )
+);
+[$status, $replayed, $replay_headers] = $wp->call( 'PUT', $issue, $raw, query: $grant, headers: array( 'Idempotency-Key' => 'ignore-me' ) );
+eq( 'a retry returns the committed result without creating another file', array( $status, $replayed, $replay_headers['idempotent-replayed'] ?? null, count( glob( "$private/*" ) ) - count( $before_put ) ), array( 201, $receipt, 'true', 1 ) );
+$uploaded = call( 'GET', "/files/decks/{$receipt['id']}", 'alice' )[1];
+eq( 'only the grant owner gets a fresh read URL from the bucket', array( $uploaded['ownerId'], $download( $uploaded['url'] )[2] ), array( $wp->userId( 'alice' ), $raw ) );
+isProblem( 'changed input cannot retrieve the receipt', call( 'PUT', $issue, null, str_rot13( $raw ), $grant ), 409, 'idempotency_mismatch' );
+$issuer = get_userdata( $wp->userId( 'alice' ) );
+$issuer->set_role( 'subscriber' );
+isProblem( 'permission revocation applies to replays too', call( 'PUT', $issue, null, $raw, $grant ), 403, 'forbidden' );
+$issuer->set_role( 'author' );
+\SpacePress\Identity\Plugin::$accounts->suspend( $issuer->ID, true );
+isProblem( 'a suspended creator cannot authorize PUT', call( 'PUT', $issue, null, $raw, $grant ), 403, 'suspended' );
+\SpacePress\Identity\Plugin::$accounts->suspend( $issuer->ID, false );
 
 // ================================================================ public downloads
 

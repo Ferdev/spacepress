@@ -314,12 +314,12 @@ final class WpFiles implements FileStorage {
 		return self::root() . '/' . BrandUpgrade::privateApp( $this->app ) . '/' . $rel;
 	}
 
-	public function stream( string $rel, ?array $verify = null ): \Closure {
+	public function stream( string $rel, ?array $verify = null, bool $head = false ): string|\Closure {
 		if ( str_starts_with( $rel, 's3:' ) ) {
 			if ( ! Uploads::active() ) {
 				throw \SpacePress\Media\S3::unavailable();
 			}
-			return Uploads::store()->stream( substr( $rel, 3 ), $verify );
+			return Uploads::store()->stream( substr( $rel, 3 ), $verify, $head );
 		}
 		if ( Uploads::active() ) {
 			throw new \SpacePress\HttpError( 503, 'uploads_migration_required', 'This file must be migrated before enabling S3 uploads' );
@@ -341,6 +341,10 @@ final class WpFiles implements FileStorage {
 			}
 		}
 
+		if ( $head ) {
+			fclose( $in );
+			return '';
+		}
 		return VerifiedDownload::stream( $in );
 	}
 
