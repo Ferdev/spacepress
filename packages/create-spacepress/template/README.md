@@ -12,7 +12,7 @@ The first run needs network access to download WordPress Studio, WordPress, and 
 
 ## Project Files
 
-- `spacepress.config.ts` — schema definitions (`notes` collection, `site` global) and app config
+- `spacepress.config.ts` — the `notes` collection and public site title (`meta.title`)
 - `sp/server.ts` — the `greet` mutation called by the home page form
 - `sp/app/` — TSX pages and layouts read through the visitor-scoped `db` in their props. Edit `site.css` to change their styles.
 - `content/notes/` — Markdown notes synchronized with WordPress via `npx spacepress sync`

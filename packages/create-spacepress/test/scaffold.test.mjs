@@ -66,6 +66,9 @@ test('a new project includes the starter sources and the README names an existin
   ]);
   // The app's name reaches every file that carries it.
   for (const file of files) assert.doesNotMatch(await readFile(join(app, file), 'utf8'), /__SP_APP_NAME__/, file);
+  const config = await readFile(join(app, 'spacepress.config.ts'), 'utf8');
+  assert.match(config, /meta:\s*\{\s*title:\s*"Field Notes"/);
+  assert.doesNotMatch(config, /\bglobal\(/);
   // Every `spacepress add <module>` command the README shows is a module in the compiler's command table.
   const readme = await readFile(join(app, 'README.md'), 'utf8');
   const shown = [...readme.matchAll(/^npx spacepress add ([\w-]+)$|`(?:npx )?spacepress add ([\w-]+)`/gm)].map((match) => match[1] ?? match[2]);

@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access -- TanStack Router private APIs via unlock() and dynamic imports are untyped */
 import { createRoot } from 'react-dom/client';
+import apiFetch from '@wordpress/api-fetch';
+import { embedPostAuthor } from './post-author';
 import { privateApis as routePrivateApis } from '@wordpress/route';
 import { useMemo, useEffect, StrictMode } from 'react';
 import { unlock } from '@spacepress-admin/admin-toolkit';
@@ -19,6 +21,7 @@ import './legacy-wpds-compatibility.scss';
 import './legacy-admin-ui-bridge.scss';
 
 const { RouterProvider } = unlock( routePrivateApis );
+apiFetch.use( embedPostAuthor );
 
 function App() {
 	const routes = useSelect(

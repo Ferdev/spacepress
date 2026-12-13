@@ -4,7 +4,7 @@ A full-stack personal & team task workspace built as a thin SpacePress shell imp
 
 ## What it demonstrates
 
-- **Reusable module architecture:** [`packages/todo`](../../packages/todo) owns the `collection()`, hierarchical `taxonomy()`, global settings, and pure GTD/PARA/Kanban domain logic; `examples/todo` is the host shell that mounts it.
+- **Reusable module architecture:** [`packages/todo`](../../packages/todo) owns the `collection()`, hierarchical `taxonomy()`, and GTD/PARA/Kanban domain logic. The host app sets its public identity in `meta` and chooses its own default view.
 - **WordPress-native storage:**
   - `tasks` as a WordPress `collection()` with `revisions`, `softDelete`, `url: "/tasks/:slug"`, private-by-default or team-shared `access`, optional `assigneeId`, `repeater()` subtask `checklist`, self-referencing `blockedBy`, scheduling (`scheduledAt` + `pendingBucket`), and recurrence (`recurringDays`).
   - `buckets` as a hierarchical WordPress `taxonomy()` combining workflow statuses (`inbox`, `now`, `follow-up`, `later`) and PARA organization (`project`, `area`, `resource`) — any taxonomy group can also drive the Kanban board's columns.

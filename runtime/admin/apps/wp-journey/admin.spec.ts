@@ -727,6 +727,29 @@ if (!subdir) {
 		expect((await request.get(`${site}/wp-json/spacepress/v1/media/${editedImage.id}`, { headers })).status()).toBe(200);
 	});
 
+test('an editor sees a byline fallback for a draft whose writer is no longer assignable', async ({ page, request }) => {
+    const headers = { Authorization: `Basic ${Buffer.from(`admin:${harness.users.admin.appPassword}`).toString('base64')}` };
+    const author = harness.users.subscriber.id;
+    const title = `Restricted byline ${Date.now()}`;
+    const draft = await request.post(`${site}/wp-json/wp/v2/posts`, {
+        headers, data: { title, author, status: 'draft' },
+    });
+    expect(draft.status()).toBe(201);
+    const { id } = await draft.json();
+    await login(page, 'editor');
+    await page.goto(`${site}/wp-admin/new/types/post/edit/${id}`);
+    await openInspector(page);
+    await expect(page.locator('.editor-sidebar').getByText('Author unavailable', { exact: true })).toBeVisible();
+    expect(await page.evaluate(`(() => {
+        const editor = wp.data.select('core/editor');
+        return { author: editor.getEditedPostAttribute('author'), embed: editor.getCurrentPost()._embedded?.author?.[0], dirty: editor.isEditedPostDirty() };
+    })()`)).toMatchObject({
+        author, embed: { code: 'rest_user_cannot_view', data: { status: 403 } }, dirty: false,
+    });
+    await page.goto(`${site}/wp-admin/new/types/post/list/all`);
+    await expect(page.getByRole('row').filter({ hasText: title })).toContainText('Author unavailable');
+});
+
 test('editing a page from its layout preview shows the document and preserves the preview preference', async ({ page, request }) => {
     const headers = { Authorization: `Basic ${Buffer.from(`admin:${harness.users.admin.appPassword}`).toString('base64')}` };
     const title = `Journal page ${Date.now()}`;
@@ -930,6 +953,11 @@ test('restored native WordPress routes persist settings and published content an
     await page.reload();
     await expect(canvas.getByRole('textbox', { name: 'Add title', exact: true })).toHaveText(`${title} saved`);
     await expect(canvas.locator('[data-type="core/paragraph"]')).toHaveText('Native WordPress edited body');
+    // A cold editor cannot rely on a previous visit to the Posts list. The
+    // saved byline must also be available outside the assignable users query.
+    expect(await page.evaluate(`wp.data.select('core/editor').getCurrentPost()._embedded?.author?.[0]`))
+        .toMatchObject({ id: post.author, name: expect.any(String) });
+    await expect(save).toBeDisabled();
     const publicPage = await request.get(post.link);
     expect(publicPage.status()).toBe(200);
     expect(await publicPage.text()).toContain(`${title} saved`);

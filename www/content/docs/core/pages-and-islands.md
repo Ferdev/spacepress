@@ -379,7 +379,7 @@ SpacePress keeps a component eager when it uses a global event listener, accepts
 
 ### Live reads and mutations with `api`
 
-`spacepress build` writes `sp/_generated/api`: typed references to every kind, action, global and file bucket, with no server code in them. This example uses the [tasks table](/docs/core/actions-jobs-routes#server-functions) and the `addTask` mutation in
+`spacepress build` writes `sp/_generated/api`: typed references to every kind, action and file bucket, with no server code in them. This example uses the [tasks table](/docs/core/actions-jobs-routes#server-functions) and the `addTask` mutation in
 [Background jobs](/docs/core/actions-jobs-routes#background-jobs). The first
 read and subsequent updates use the visitor's permissions.
 
@@ -645,17 +645,41 @@ export default defineConfig({
 
 ### `meta`
 
+Every field is optional. Define the site's public identity here once. On Spacefast,
+these values also supply defaults for sign-in screens and shared links. Explicit
+Spacefast overrides and private link restrictions still apply. Keep confidential
+values out of `meta`, including on a private site. The project `name` identifies
+the plugin and does not supply a public title.
+
 | Key | What |
 |---|---|
-| `title`, `description` | The default page title and description; a page's own `metadata` overrides them, and a layout's `title.template` doesn't wrap the site title. They also fill WordPress's Site Title and Tagline while those are empty. |
-| `logo` | The site's mark, for hosts and the default sharing image. |
-| `favicon` | Without it, the first of `favicon.ico`, `favicon.svg`, `favicon.png`, `public/favicon.*`, `sp/app/favicon.ico`, `sp/app/icon.svg`, `sp/app/icon.png`. A Site Icon chosen in WordPress still wins. |
-| `ogImage` | Without it, `opengraph-image.png`, `public/opengraph-image.png` or `public/og.png`. Without any of those, a site with a `title` gets a 1200×630 card the build draws in its style. |
+| `title`, `description` | A page's `metadata` overrides these defaults. A layout's `title.template` only wraps page titles. They override WordPress's Site Title and Tagline while the build is active. Omit a field to keep its WordPress setting. |
+| `logo` | The site's mark for the WordPress logo, sign-in screen and host. |
+| `favicon` | Without it, the first of `favicon.ico`, `favicon.svg`, `favicon.png`, `public/favicon.*`, `sp/app/favicon.ico`, `sp/app/icon.svg`, `sp/app/icon.png`. WordPress uses its saved Site Icon if the build supplies none. |
+| `ogImage` | A file, an HTTPS URL or a route such as `/share/card` that returns an image on request. Without it, SpacePress looks for `opengraph-image.tsx`, then `opengraph-image.png`, `public/opengraph-image.png` or `public/og.png`. Without any of those, a site with a `title` gets a 1200×630 card the build draws in its style. |
 
 WordPress serves an image in `public/` at its root-relative URL (`/favicon.svg`), except a path WordPress answers itself,
 such as `/favicon.ico`, which is copied like any other file. Any other image file in the project
 (`svg`, `png`, `jpg`, `jpeg`, `webp`, `avif`, `ico`, `gif`) is copied into the app plugin's assets,
-named by a hash of its bytes. Paths must stay inside the project, and URLs must be `https://`.
+named by a hash of its bytes. File paths must stay inside the project. External URLs must use `https://`.
+
+For a different card per page, return `ogImage` from the page's `metadata`
+function. A null or omitted image inherits the parent card. An explicit
+`openGraph.image` in the same object takes priority.
+
+```tsx
+// sp/app/notes/[slug]/page.tsx
+import type { PageProps } from "spacepress/app";
+
+export const metadata = async ({ params }: PageProps<"notes/[slug]">) => ({
+  title: `Note ${params.slug}`,
+  ogImage: `/cards/${params.slug}.png`,
+});
+```
+
+Serve the image at that URL from a file or a route. Per-page fields apply to that
+page alone. The host can render the site card without requesting a page or
+reading the visitor's data.
 
 To draw your own card, add `opengraph-image.tsx` at the project root or in `sp/app/`. Its default
 export returns JSX made of `div`, `span`, `p`, `h1`–`h6` and `img` with `style={{ … }}` objects. Its

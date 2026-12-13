@@ -31,6 +31,12 @@ pub const FAVICONS: &[&str] = &[
 /// Where the build looks for an Open Graph image when `meta.ogImage` is left out, in order.
 pub const OG_IMAGES: &[&str] = &["opengraph-image.png", "public/opengraph-image.png", "public/og.png"];
 
+/// Card sources must be captured even by WebAssembly builds that cannot render them.
+pub fn card_sources(dir: &str) -> [String; 2] {
+    let dir = if dir == "." { String::new() } else { format!("{dir}/") };
+    ["opengraph-image.tsx".into(), format!("{dir}app/opengraph-image.tsx")]
+}
+
 /// `defineConfig({ meta })` as written.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
@@ -48,6 +54,8 @@ pub enum Image {
     Url(String),
     /// A file under `public/`, by its site path (`/favicon.ico`).
     Public(String),
+    /// A site-relative handler that generates a sharing image on request.
+    Route(String),
     /// A project file copied into the app plugin's assets: its asset file name and bytes.
     Asset { file: String, bytes: Vec<u8> },
 }
@@ -58,6 +66,7 @@ impl Image {
     pub fn json(&self) -> Value {
         match self {
             Image::Url(url) => json!({ "kind": "url", "url": url }),
+            Image::Route(path) => json!({ "kind": "route", "url": path }),
             Image::Public(path) => json!({ "kind": "public", "url": path }),
             Image::Asset { file, .. } => {
                 json!({ "kind": "asset", "url": format!("{}/{file}", crate::assets::DIR), "asset": file })
@@ -199,6 +208,16 @@ fn image(spec: &str, role: &str, read: &impl Fn(&str) -> Option<Vec<u8>>) -> Res
         "og" => "ogImage",
         other => other,
     };
+    if role == "og" && spec.starts_with('/') {
+        if spec.starts_with("//")
+            || spec
+                .chars()
+                .any(|c| c.is_whitespace() || matches!(c, '\\' | '"' | '<' | '>'))
+        {
+            return Err("meta.ogImage needs a site-relative URL beginning with one slash".into());
+        }
+        return Ok(Image::Route(spec.to_string()));
+    }
     if let Some(rest) = spec.strip_prefix("https://") {
         if rest.is_empty()
             || rest.starts_with('/')
@@ -378,6 +397,8 @@ mod tests {
             (json!({ "title": 3 }), "meta.title must be a string"),
             (json!({ "title": " " }), "meta.title is empty"),
             (json!({ "title": "a\u{0}b" }), "control character"),
+            (json!({ "ogImage": "//other.example/card" }), "site-relative"),
+            (json!({ "ogImage": "/\\other.example/card" }), "site-relative"),
             (json!({ "logo": "../logo.svg" }), "leaves the project"),
             (json!({ "logo": "/etc/logo.svg" }), "leaves the project"),
             (json!({ "logo": "..\\..\\home\\u\\photo.png" }), "leaves the project"),
