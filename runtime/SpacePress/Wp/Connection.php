@@ -80,8 +80,16 @@ final class Connection {
 	private bool $cleaningCaches = false; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.PropertyNotSnakeCase -- Preserve the existing PHP property name.
 	/** Whether the WordPress cache-write listeners are registered on this connection. */
 	private bool $watchingCaches = false; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.PropertyNotSnakeCase -- Preserve the existing PHP property name.
-	/** Rows the last statement changed (SQLite driver; mysqli answers ROW_COUNT() itself). */
+	/** Rows the last statement changed (SQLite driver; mysqli captures affected_rows on prepared statements). */
 	private int $changes = 0;
+	/** Last insert_id captured immediately after a mysqli prepared-statement execute(); null when unset or cleared. */
+	private ?int $last_insert_id = null;
+	/** Last affected_rows captured immediately after a mysqli prepared-statement execute(); null when unset or cleared. */
+	private ?int $last_affected_rows = null;
+	/** Persistent wpdb `query` filter for DDL/migration cache invalidation and mysqli stat reset. */
+	private ?\Closure $ddl_watch = null;
+	/** Persistent `switch_blog` listener invalidating cached schema metadata. */
+	private ?\Closure $switch_blog_cb = null;
 	/** @var \WeakMap<\PDO, true>|null the SQLite handles that already carry SpacePress's functions */
 	private static ?\WeakMap $prepared = null;
 	/** @var (\Closure(string): void)|null sees every statement run() is given (tests and measurement); null otherwise */
@@ -102,10 +110,51 @@ final class Connection {
 		if ( $wpdb->dbh instanceof \PDO ) {
 			self::prepare_sqlite( $wpdb->dbh );
 		}
+		if ( function_exists( 'add_filter' ) ) {
+			$weak            = \WeakReference::create( $this );
+			$this->ddl_watch = static function ( mixed $sql ) use ( $weak ): mixed {
+				$conn = $weak->get();
+				if ( null !== $conn && is_string( $sql ) && '' !== $sql ) {
+					$conn->on_wpdb_query( $sql );
+				}
+
+				return $sql;
+			};
+			add_filter( 'query', $this->ddl_watch, PHP_INT_MAX - 1 );
+			if ( function_exists( 'add_action' ) ) {
+				$this->switch_blog_cb = static function () use ( $weak ): void {
+					$weak->get()?->invalidateSchemaCache();
+				};
+				add_action( 'switch_blog', $this->switch_blog_cb, 10, 0 );
+			}
+		}
 	}
 
 	public function __destruct() {
+		if ( null !== $this->ddl_watch && function_exists( 'remove_filter' ) ) {
+			remove_filter( 'query', $this->ddl_watch, PHP_INT_MAX - 1 );
+			$this->ddl_watch = null;
+		}
+		if ( null !== $this->switch_blog_cb && function_exists( 'remove_action' ) ) {
+			remove_action( 'switch_blog', $this->switch_blog_cb, 10 );
+			$this->switch_blog_cb = null;
+		}
 		$this->clearStatementCache();
+	}
+
+	/** Observe every `$wpdb->query()` call so external DDL or migration writes invalidate caches even outside transactions. */
+	private function on_wpdb_query( string $sql ): void {
+		$this->last_insert_id     = null;
+		$this->last_affected_rows = null;
+		if ( $this->inTxControl ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
+			return;
+		}
+		if ( preg_match( '/^\s*(?:CREATE|ALTER|DROP|RENAME|TRUNCATE|USE)\b/i', $sql ) === 1 ) {
+			$this->invalidateSchemaCache();
+			$this->clearStatementCache();
+		} elseif ( stripos( $sql, 'sp__migrations' ) !== false && preg_match( '/^\s*(?:INSERT|UPDATE|DELETE|REPLACE)\b/i', $sql ) === 1 ) {
+			$this->migration_cache = array();
+		}
 	}
 
 	/** Close and drop all cached mysqli prepared statements (or those for one mysqli handle). */
@@ -135,8 +184,9 @@ final class Connection {
 	/** Cached `information_schema.TABLES` check for this connection, invalidated automatically on DDL. */
 	public function hasTable( string $table, bool $on_tx_handle = false ): bool { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Matches existing Connection method naming.
 		$dbh    = $this->wpdb->dbh;
+		$dbname = (string) ( $this->wpdb->dbname ?? '' );
 		$pinned = $on_tx_handle && $this->depth > 0 && $this->is_hyperdb();
-		$key    = ( is_object( $dbh ) ? spl_object_id( $dbh ) : 0 ) . ':t:' . ( $pinned ? '1:' : '0:' ) . $table;
+		$key    = ( is_object( $dbh ) ? spl_object_id( $dbh ) : 0 ) . "\0" . $dbname . ':t:' . ( $pinned ? '1:' : '0:' ) . $table;
 		if ( array_key_exists( $key, $this->schema_cache ) ) {
 			return $this->schema_cache[ $key ];
 		}
@@ -151,8 +201,9 @@ final class Connection {
 
 	/** Cached `information_schema.COLUMNS` check for this connection, invalidated automatically on DDL. */
 	public function hasColumn( string $table, string $column ): bool { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Matches existing Connection method naming.
-		$dbh = $this->wpdb->dbh;
-		$key = ( is_object( $dbh ) ? spl_object_id( $dbh ) : 0 ) . ':c:' . $table . "\0" . $column;
+		$dbh    = $this->wpdb->dbh;
+		$dbname = (string) ( $this->wpdb->dbname ?? '' );
+		$key    = ( is_object( $dbh ) ? spl_object_id( $dbh ) : 0 ) . "\0" . $dbname . ':c:' . $table . "\0" . $column;
 		if ( array_key_exists( $key, $this->schema_cache ) ) {
 			return $this->schema_cache[ $key ];
 		}
@@ -166,8 +217,9 @@ final class Connection {
 
 	/** Cached latest schema migration ID for `($ledger, $app)`, invalidated on DDL or writes to `sp__migrations`. */
 	public function latestSchemaMigration( string $ledger, string $app ): ?string { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Matches existing Connection method naming.
-		$dbh = $this->wpdb->dbh;
-		$key = ( is_object( $dbh ) ? spl_object_id( $dbh ) : 0 ) . ':' . $ledger . "\0" . $app;
+		$dbh    = $this->wpdb->dbh;
+		$dbname = (string) ( $this->wpdb->dbname ?? '' );
+		$key    = ( is_object( $dbh ) ? spl_object_id( $dbh ) : 0 ) . "\0" . $dbname . "\0" . $this->wpdb->prefix . ':' . $ledger . "\0" . $app;
 		if ( array_key_exists( $key, $this->migration_cache ) ) {
 			return $this->migration_cache[ $key ];
 		}
@@ -337,7 +389,7 @@ final class Connection {
 			$this->assertLeases();
 		}
 		$this->before_statement( $sql );
-		$is_ddl = preg_match( '/^\s*(?:CREATE|ALTER|DROP|RENAME|TRUNCATE)\b/i', $sql ) === 1;
+		$is_ddl = preg_match( '/^\s*(?:CREATE|ALTER|DROP|RENAME|TRUNCATE|USE)\b/i', $sql ) === 1;
 		if ( $is_ddl ) {
 			$this->invalidateSchemaCache();
 		} elseif ( ! self::plain_read( $sql ) && stripos( $sql, 'sp__migrations' ) !== false ) {
@@ -396,9 +448,11 @@ final class Connection {
 	 * @return list<array<string, mixed>>
 	 */
 	private function run_mysqli( \mysqli $mysqli, string $sql, array $values, bool $cacheable ): array {
-		$hid    = spl_object_id( $mysqli );
-		$cached = false;
-		$stmt   = null;
+		$this->last_insert_id     = null;
+		$this->last_affected_rows = null;
+		$hid                      = spl_object_id( $mysqli );
+		$cached                   = false;
+		$stmt                     = null;
 		if ( $cacheable ) {
 			if ( ( $this->stmt_handles[ $hid ] ?? null )?->get() !== $mysqli ) {
 				if ( isset( $this->stmt_cache[ $hid ] ) ) {
@@ -453,6 +507,14 @@ final class Connection {
 			if ( ! $ok ) {
 				throw new DbError( $stmt->error, $stmt->errno );
 			}
+			try {
+				$this->last_insert_id     = (int) $stmt->insert_id;
+				$this->last_affected_rows = (int) $stmt->affected_rows;
+			} catch ( \Error ) {
+				// Uninitialized mysqli_stmt test doubles have no native handle.
+				$this->last_insert_id     = null;
+				$this->last_affected_rows = null;
+			}
 			$result = $stmt->get_result();
 			if ( false === $result ) {
 				$rows = array();
@@ -460,39 +522,6 @@ final class Connection {
 				$rows = $result->fetch_all( MYSQLI_ASSOC );
 				$result->free();
 			}
-			if ( $cacheable ) {
-				$reusable = false;
-				try {
-					$stmt->free_result();
-					$reusable = (bool) $stmt->reset();
-				} catch ( \Error ) {
-					$reusable = false;
-				}
-				if ( ! $reusable ) {
-					unset( $this->stmt_cache[ $hid ][ $sql ] );
-					$stmt->close();
-				} elseif ( ! $cached ) {
-					$bucket = $this->stmt_cache[ $hid ] ?? array();
-					if ( count( $bucket ) >= self::STMT_CACHE_MAX ) {
-						$evict_sql = array_key_first( $bucket );
-						if ( null !== $evict_sql ) {
-							$evict = $bucket[ $evict_sql ];
-							unset( $bucket[ $evict_sql ] );
-							try {
-								// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Evicting LRU handle.
-								@$evict->close();
-							} catch ( \Throwable ) {
-							}
-						}
-					}
-					$bucket[ $sql ]           = $stmt;
-					$this->stmt_cache[ $hid ] = $bucket;
-				}
-			} else {
-				$stmt->close();
-			}
-
-			return $rows;
 		} catch ( \Throwable $e ) {
 			unset( $this->stmt_cache[ $hid ][ $sql ] );
 			try {
@@ -505,6 +534,48 @@ final class Connection {
 			}
 			throw new DbError( $e->getMessage(), (int) $e->getCode(), $e );
 		}
+		// Post-execution cleanup runs outside the execution try/catch so cleanup failures never
+		// turn a committed statement into a DbError.
+		if ( $cacheable ) {
+			$reusable = true;
+			try {
+				$stmt->free_result();
+			} catch ( \Throwable ) {
+				$reusable = false;
+			}
+			if ( ! $reusable ) {
+				unset( $this->stmt_cache[ $hid ][ $sql ] );
+				try {
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort cleanup of non-reusable handle.
+					@$stmt->close();
+				} catch ( \Throwable ) {
+				}
+			} elseif ( ! $cached ) {
+				$bucket = $this->stmt_cache[ $hid ] ?? array();
+				if ( count( $bucket ) >= self::STMT_CACHE_MAX ) {
+					$evict_sql = array_key_first( $bucket );
+					if ( null !== $evict_sql ) {
+						$evict = $bucket[ $evict_sql ];
+						unset( $bucket[ $evict_sql ] );
+						try {
+							// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Evicting LRU handle.
+							@$evict->close();
+						} catch ( \Throwable ) {
+						}
+					}
+				}
+				$bucket[ $sql ]           = $stmt;
+				$this->stmt_cache[ $hid ] = $bucket;
+			}
+		} else {
+			try {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort cleanup after non-cacheable statement.
+				@$stmt->close();
+			} catch ( \Throwable ) {
+			}
+		}
+
+		return $rows;
 	}
 
 	/**
@@ -865,6 +936,9 @@ final class Connection {
 		if ( $this->sqlite() ) {
 			return $this->changes;
 		}
+		if ( null !== $this->last_affected_rows ) {
+			return $this->last_affected_rows;
+		}
 		$mysqli = $this->handle instanceof \mysqli ? $this->handle : ( $this->lastMysqli ?? $this->resolve_mysqli( 'UPDATE', true ) ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
 		$result = $mysqli->query( 'SELECT ROW_COUNT() AS n' );
 		if ( ! $result instanceof \mysqli_result ) {
@@ -1158,6 +1232,9 @@ final class Connection {
 		if ( $dbh instanceof \PDO ) {
 			return (int) $dbh->lastInsertId();
 		}
+		if ( null !== $this->last_insert_id ) {
+			return $this->last_insert_id;
+		}
 		$mysqli = $this->handle instanceof \mysqli ? $this->handle : ( $this->lastMysqli ?? $this->resolve_mysqli( 'UPDATE', true ) ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
 
 		return (int) $mysqli->insert_id;
@@ -1351,10 +1428,6 @@ final class Connection {
 		if ( self::plain_read( $sql ) ) {
 			return;
 		}
-		if ( $from_wpdb && preg_match( '/^\s*(?:CREATE|ALTER|DROP|RENAME|TRUNCATE)\b/i', $sql ) === 1 ) {
-			$this->invalidateSchemaCache();
-			$this->clearStatementCache();
-		}
 		// The server transaction starts first, so the storage check runs on the handle (on HyperDB,
 		// the writer of the statement's dataset) that the transaction and its writes use.
 		if ( $this->deferred ) {
@@ -1426,8 +1499,10 @@ final class Connection {
 		$this->pin_primary();
 		$hint              = $this->is_hyperdb() ? $this->write_hint( $sql ) : '';
 		$dbh               = $this->sqlite() ? $this->wpdb->dbh : $this->resolve_mysqli( $hint, true );
-		$prev              = $this->inTxControl; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
-		$this->inTxControl = true; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
+		$prev                     = $this->inTxControl; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
+		$this->inTxControl        = true; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
+		$this->last_insert_id     = null;
+		$this->last_affected_rows = null;
 		try {
 			$started = $dbh instanceof \PDO ? $dbh->query( 'START TRANSACTION' ) : $dbh->query( 'START TRANSACTION' );
 		} catch ( \Throwable $e ) {
@@ -1828,8 +1903,10 @@ final class Connection {
 	 * on the exact pinned primary handle on HyperDB, or through `$wpdb->query()` otherwise.
 	 */
 	private function tx_query( string $sql ): void {
-		$prev              = $this->inTxControl; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
-		$this->inTxControl = true; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
+		$prev                     = $this->inTxControl; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
+		$this->inTxControl        = true; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
+		$this->last_insert_id     = null;
+		$this->last_affected_rows = null;
 		try {
 			if ( $this->is_hyperdb() && $this->handle instanceof \mysqli ) {
 				if ( $this->handle->query( $sql ) === false ) {

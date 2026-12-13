@@ -256,30 +256,6 @@ final class App {
 		}
 	}
 
-	/**
-	 * A read that returns `_rev` needs a consistent snapshot transaction so row content and token
-	 * observe the same commit for callers that can issue `_rev`-guarded writes. Anonymous reads of
-	 * collections whose update/delete rules require authentication cannot submit guarded writes and
-	 * can skip `START TRANSACTION`/`COMMIT` (and stay on read replicas).
-	 */
-	private static function needs_read_snapshot( array $spec, Viewer $viewer ): bool {
-		if ( ! Wp\Rev::enabled( $spec ) ) {
-			return false;
-		}
-		if ( null !== $viewer->user ) {
-			return true;
-		}
-		$rules = Access::collectionRules( $spec );
-		foreach ( array( 'update', 'delete' ) as $op ) {
-			$rule = $rules[ $op ] ?? null;
-			if ( ! is_array( $rule ) || isset( $rule['fn'] ) || ( $rule['role'] ?? null ) === 'anyone' ) {
-				return true;
-			}
-		}
-
-		return false;
-	}
-
 	/** @return array{int, array<string, string>, string} */
 	private static function respond( \Throwable $e ): array {
 		$problem = self::problem( $e );
@@ -337,7 +313,7 @@ final class App {
 					return array( 200, Wp\Rev::attachAll( $name, $rows ) );
 				};
 
-				return self::needs_read_snapshot( $spec, $viewer ) ? $this->db->snapshot( $read ) : $read();
+				return Wp\Rev::enabled( $spec ) ? $this->db->snapshot( $read ) : $read();
 			}
 			$this->gate( $spec, 'create' );
 			$data = self::object( self::parse_body( $body ) );
@@ -382,7 +358,7 @@ final class App {
 					return array( 200, Wp\Rev::attach( $name, $row ) );
 				};
 
-				return self::needs_read_snapshot( $spec, $viewer ) ? $this->db->snapshot( $read ) : $read();
+				return Wp\Rev::enabled( $spec ) ? $this->db->snapshot( $read ) : $read();
 			}
 			if ( 'PATCH' === $method ) {
 				[$patch, $rev, $takeover] = Wp\Rev::split( self::object( self::parse_body( $body ) ) );

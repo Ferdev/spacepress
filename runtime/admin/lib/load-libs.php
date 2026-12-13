@@ -101,6 +101,11 @@ function sp_admin_load_build_index() {
 	$loaded = true;
 	if ( is_file( __DIR__ . '/../build/index.php' ) ) {
 		require_once __DIR__ . '/../build/index.php';
+		// Field collections are loaded lazily on demand in field-collections.php; remove the
+		// eager rest_api_init hook and route sp_admin_init through the idempotent loader.
+		remove_action( 'rest_api_init', 'wp_plugin_build_apps_register_field_collections', 20 );
+		remove_action( 'sp_admin_init', 'wp_plugin_build_apps_register_field_collections', 20 );
+		add_action( 'sp_admin_init', 'sp_admin_ensure_field_collections', 20 );
 	}
 }
 add_action( 'sp_admin_init', 'sp_admin_load_build_index', 1 );

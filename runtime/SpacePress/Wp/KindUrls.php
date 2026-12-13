@@ -659,24 +659,45 @@ final class KindUrls {
 
 	/**
 	 * Fast-path canonical term path computed from an already-fetched term row without calling `get_term()`.
-	 * Returns `false` when the pattern requires a DB/hierarchy lookup (e.g. `:path`).
+	 * Returns `false` when the pattern requires a DB/hierarchy lookup (e.g. `:path`) or when a required
+	 * placeholder value is absent, empty, or subject to a field-level read rule.
 	 *
 	 * @param array<string, mixed> $row
+	 * @param array<string, mixed> $spec
 	 */
-	public function termPathFromRow( string $name, array $row ): string|false|null { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Matches termPath().
+	public function termPathFromRow( string $name, array $row, array $spec = array() ): string|false|null { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Matches termPath().
 		if ( ! isset( $this->terms[ $name ] ) ) {
 			return null;
 		}
-		$parts = array();
+		$slugcol = is_string( $spec['slug'] ?? null ) ? $spec['slug'] : 'slug';
+		$pk      = is_string( $spec['primaryKey'] ?? null ) ? $spec['primaryKey'] : 'id';
+		$parts   = array();
 		foreach ( $this->terms[ $name ]['segments'] as $segment ) {
-			if ( ':path' === $segment ) {
+			if ( ! str_starts_with( $segment, ':' ) ) {
+				$parts[] = $segment;
+				continue;
+			}
+			if ( ':slug' === $segment ) {
+				if ( isset( $spec['columns'][ $slugcol ]['access']['read'] ) || ! array_key_exists( $slugcol, $row ) ) {
+					return false;
+				}
+				$slug = (string) ( $row[ $slugcol ] ?? '' );
+				if ( '' === $slug ) {
+					return false;
+				}
+				$parts[] = rawurlencode( $slug );
+			} elseif ( ':id' === $segment ) {
+				if ( isset( $spec['columns'][ $pk ]['access']['read'] ) || ! array_key_exists( $pk, $row ) ) {
+					return false;
+				}
+				$id = (string) ( $row[ $pk ] ?? '' );
+				if ( '' === $id ) {
+					return false;
+				}
+				$parts[] = $id;
+			} else {
 				return false;
 			}
-			$parts[] = match ( $segment ) {
-				':slug' => rawurlencode( (string) ( $row['slug'] ?? '' ) ),
-				':id' => (string) ( $row['id'] ?? '' ),
-				default => $segment,
-			};
 		}
 
 		return '/' . implode( '/', $parts );
@@ -684,7 +705,8 @@ final class KindUrls {
 
 	/**
 	 * Fast-path canonical post path computed from an already-fetched row without calling `get_post()`.
-	 * Returns `false` when the pattern needs hierarchy (`:path`) or custom field/relation lookups.
+	 * Returns `false` when the pattern needs hierarchy (`:path`), custom field/relation lookups,
+	 * field-level read rules, or date placeholders on a non-UTC site.
 	 *
 	 * @param array<string, mixed> $row
 	 * @param array<string, mixed> $spec
@@ -695,6 +717,7 @@ final class KindUrls {
 		}
 		$kind    = $this->kinds[ $name ];
 		$slugcol = $spec['slug'] ?? null;
+		$pk      = (string) $spec['primaryKey'];
 		$parts   = array();
 		$date    = null;
 		foreach ( $kind['segments'] as $segment ) {
@@ -704,18 +727,24 @@ final class KindUrls {
 			}
 			$field = substr( $segment, 1 );
 			if ( 'slug' === $field ) {
-				if ( ! is_string( $slugcol ) || ! array_key_exists( $slugcol, $row ) ) {
+				if ( ! is_string( $slugcol ) || isset( $spec['columns'][ $slugcol ]['access']['read'] ) || ! array_key_exists( $slugcol, $row ) ) {
 					return false;
 				}
 				$value = (string) ( $row[ $slugcol ] ?? '' );
 			} elseif ( 'id' === $field ) {
-				$value = (string) ( $row[ $spec['primaryKey'] ] ?? '' );
+				if ( isset( $spec['columns'][ $pk ]['access']['read'] ) || ! array_key_exists( $pk, $row ) ) {
+					return false;
+				}
+				$value = (string) ( $row[ $pk ] ?? '' );
 			} elseif ( 'year' === $field || 'month' === $field || 'day' === $field ) {
-				if ( 'published' !== ( $row['status'] ?? null ) ) {
+				if ( isset( $spec['columns']['createdAt']['access']['read'] ) || isset( $spec['columns']['status']['access']['read'] ) ) {
+					return false;
+				}
+				if ( ! self::site_is_utc() || 'published' !== ( $row['status'] ?? null ) ) {
 					return false;
 				}
 				$raw_date = $row['createdAt'] ?? null;
-				if ( ! is_string( $raw_date ) || strlen( $raw_date ) < 10 ) {
+				if ( ! is_string( $raw_date ) || strlen( $raw_date ) < 10 || ! str_ends_with( $raw_date, 'Z' ) ) {
 					return false;
 				}
 				$date ??= array(
@@ -740,6 +769,16 @@ final class KindUrls {
 		}
 
 		return '/' . implode( '/', $parts );
+	}
+
+	/** True when the site's WordPress timezone is strictly UTC so `post_date` and `post_date_gmt` share calendar dates. */
+	private static function site_is_utc(): bool {
+		$tz = (string) get_option( 'timezone_string', '' );
+		if ( '' !== $tz ) {
+			return in_array( $tz, array( 'UTC', 'Etc/UTC' ), true );
+		}
+
+		return 0.0 === (float) get_option( 'gmt_offset', 0 );
 	}
 
 	/** `post_type_link`: the item's URL from its kind's pattern. */

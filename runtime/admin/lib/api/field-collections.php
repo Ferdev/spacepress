@@ -55,6 +55,11 @@ function sp_admin_register_field_collection( $id, $kind, $name, $fields, $fields
  * Ensure built-in field collections are loaded and registered on demand.
  */
 function sp_admin_ensure_field_collections() {
+	static $ensured = false;
+	if ( $ensured ) {
+		return;
+	}
+	$ensured = true;
 	if ( function_exists( 'sp_admin_load_build_index' ) ) {
 		sp_admin_load_build_index();
 	}

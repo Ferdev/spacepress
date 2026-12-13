@@ -252,8 +252,9 @@ final class Cache {
 		}
 		// Fast path for already-recorded query variants whose read set is unchanged and whose
 		// freshness timestamp does not need bumping: avoids synchronous GET_LOCK/RELEASE_LOCK RTTs.
+		// Reads from primary so replica lag can never skip a needed write and lose a cache purge.
 		$wanted          = self::wanted_rows( $reads, $also, true );
-		[$stored, $seen] = self::stored_rows( $url );
+		[$stored, $seen] = self::stored_rows( $url, true );
 		if ( array() !== $stored && array_diff_key( $wanted, $stored ) === array() && array_diff_key( $stored, $wanted ) === array()
 			&& null !== $seen && $seen >= self::ago( self::window() ) ) {
 			return true;
@@ -306,10 +307,10 @@ final class Cache {
 	}
 
 	/** @return array{array<string, true>, ?string} */
-	private static function stored_rows( string $url ): array {
+	private static function stored_rows( string $url, bool $on_primary = false ): array {
 		$stored = array();
 		$seen   = null;
-		foreach ( self::run( 'SELECT "kind", "item", "seenAt" FROM {reads} WHERE "url" = ?', array( $url ) ) as $row ) {
+		foreach ( self::run( 'SELECT "kind", "item", "seenAt" FROM {reads} WHERE "url" = ?', array( $url ), $on_primary ) as $row ) {
 			$stored[ $row['kind'] . "\0" . $row['item'] ] = true;
 			$seen = null === $seen ? (string) $row['seenAt'] : min( $seen, (string) $row['seenAt'] );
 		}
@@ -323,7 +324,7 @@ final class Cache {
 		$now      = gmdate( 'Y-m-d\TH:i:s.000\Z' );
 		// The same reads as the URL's last render (the usual case: a page re-rendered after its cache
 		// window): nothing to write.
-		[$stored, $seen] = self::stored_rows( $url );
+		[$stored, $seen] = self::stored_rows( $url, true );
 		if ( array_diff_key( $wanted, $stored ) === array() && array_diff_key( $stored, $wanted ) === array() ) {
 			// A query variant still being rendered keeps its place among its path's variants.
 			if ( $variant && null !== $seen && $seen < self::ago( self::window() ) ) {
@@ -474,12 +475,14 @@ final class Cache {
 	}
 
 	/** @param list<int|float|string|null> $params @return list<array<string, mixed>> */
-	private static function run( string $sql, array $params ): array {
+	private static function run( string $sql, array $params, bool $on_primary = false ): array {
 		$store = db()->store();
 		if ( ! $store instanceof CompositeStore ) {
 			return array();
 		}
-		$sql = str_replace( '{reads}', '"' . $store->db->prefix() . 'sp__app_reads"', $sql );
-		return $store->db->run( str_replace( '"', '`', $sql ), $params );
+		$table = $store->db->prefix() . 'sp__app_reads';
+		$sql   = str_replace( '"', '`', str_replace( '{reads}', '"' . $table . '"', $sql ) );
+
+		return $on_primary ? $store->db->run_on_primary( $sql, $params, $table ) : $store->db->run( $sql, $params );
 	}
 }

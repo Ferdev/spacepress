@@ -29,6 +29,8 @@ final class ColumnRef {
 		public readonly ?array $case_map = null,
 		/** Optional sargable ORDER BY expression when the query already constrains `post_status = 'publish'`. */
 		public readonly string $published_order_expr = '',
+		/** Optional SELECT-only projection expression (e.g. `.000L` local-time sentinel decoded in PHP). */
+		public readonly string $select_expr = '',
 	) {
 	}
 

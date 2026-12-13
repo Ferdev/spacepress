@@ -1113,10 +1113,11 @@ final class AppRouter {
 		$id   = (int) ( $row->p[ $spec['primaryKey'] ] ?? 0 );
 		$urls = KindUrls::instance();
 		if ( null !== $urls ) {
+			$can_fast_path = \SpacePress\Extensions::constraintReadsSafe();
 			// Both sides without the home path: under a subdirectory install the request path
 			// starts with it (`/blog/notes/a`), and the item's path never does (`/notes/a`).
 			if ( ! empty( $spec['taxonomy'] ) ) {
-				$want = $urls->termPathFromRow( $name, $row->p );
+				$want = $can_fast_path ? $urls->termPathFromRow( $name, $row->p, $spec ) : false;
 				if ( false === $want ) {
 					$term = get_term( $id, $spec['wp']['taxonomy'] );
 					if ( ! $term instanceof \WP_Term ) {
@@ -1124,7 +1125,7 @@ final class AppRouter {
 					$want = $urls->termPath( $name, $term );
 				}
 			} else {
-				$want = $urls->pathFromRow( $name, $row->p, $spec );
+				$want = $can_fast_path ? $urls->pathFromRow( $name, $row->p, $spec ) : false;
 				if ( false === $want ) {
 					$post = get_post( $id );
 					$want = $post instanceof \WP_Post ? $urls->path( $name, $post ) : null;

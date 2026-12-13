@@ -33,13 +33,15 @@ if ( ! class_exists( Store::class, false ) ) {
 			if ( ! self::validId( $build ) ) {
 				throw new \InvalidArgumentException( 'Invalid SpacePress build ID' );
 			}
-			$path = $root . '/build/' . $build . '.json';
+			$path      = $root . '/build/' . $build . '.json';
+			$cache_key = $root . "\0" . $build;
+			clearstatcache( true, $path );
 			$stat = @stat( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing build manifests report a typed error below.
 			if ( false === $stat ) {
+				unset( self::$manifests[ $cache_key ] );
 				throw new \RuntimeException( "Unknown SpacePress build $build" );
 			}
-			$cache_key = $root . "\0" . $build;
-			$cached    = self::$manifests[ $cache_key ] ?? null;
+			$cached = self::$manifests[ $cache_key ] ?? null;
 			if ( null !== $cached && $cached['mtime'] === (int) $stat['mtime'] && $cached['size'] === (int) $stat['size'] && $cached['ino'] === (int) $stat['ino'] ) {
 				return $cached['manifest'];
 			}
@@ -85,6 +87,9 @@ if ( ! class_exists( Store::class, false ) ) {
 			|| ! rename( $staged, $root . '/' . $relative ) ) {
 				@unlink( $staged );
 				throw new \RuntimeException( "Cannot write $relative in the SpacePress build store" );
+			}
+			if ( str_starts_with( $relative, 'build/' ) && str_ends_with( $relative, '.json' ) ) {
+				unset( self::$manifests[ $root . "\0" . substr( $relative, 6, -5 ) ] );
 			}
 		}
 
@@ -145,6 +150,11 @@ if ( ! class_exists( Store::class, false ) ) {
 					foreach ( @scandir( $root . '/.tmp' ) ?: array() as $name ) { // phpcs:ignore Universal.Operators.DisallowShortTernary.Found -- Keep the existing falsey fallback.
 						if ( '.' !== $name && '..' !== $name ) {
 							self::remove( $root . '/.tmp/' . $name );
+						}
+					}
+					foreach ( array_keys( self::$manifests ) as $key ) {
+						if ( str_starts_with( $key, $root . "\0" ) ) {
+							unset( self::$manifests[ $key ] );
 						}
 					}
 				}

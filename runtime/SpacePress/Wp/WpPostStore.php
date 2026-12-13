@@ -524,16 +524,26 @@ final class WpPostStore implements Store {
 				$system && 'uid' === $col => new ColumnRef( $v, "LEFT JOIN `$postmeta` {j} ON {j}.post_id = {a}.ID AND {j}.meta_key = '" . self::UID_META . "'", $v, 'scalar' ),
 				$system && 'author' === $col => new ColumnRef( 'NULLIF({a}.post_author, 0)', '', 'NULLIF({a}.post_author, 0)', 'scalar', '', '{a}.post_author' ),
 				$system && 'createdAt' === $col => new ColumnRef(
-					"CASE WHEN {a}.post_date_gmt <> '0000-00-00 00:00:00' THEN " . $this->dialect->isoTimestamp( '{a}.post_date_gmt' ) . ' ELSE ' . str_replace( '.000Z', '.000L', $this->dialect->isoTimestamp( '{a}.post_date' ) ) . ' END',
+					"CASE WHEN {a}.post_date_gmt <> '0000-00-00 00:00:00' THEN " . $this->dialect->isoTimestamp( '{a}.post_date_gmt' ) . ' ELSE ' . $this->dialect->isoTimestamp( '{a}.post_date' ) . ' END',
 					'',
 					"CASE WHEN {a}.post_date_gmt <> '0000-00-00 00:00:00' THEN {a}.post_date_gmt ELSE {a}.post_date END",
 					'scalar',
+					'',
+					'',
+					null,
+					'',
+					"CASE WHEN {a}.post_date_gmt <> '0000-00-00 00:00:00' THEN " . $this->dialect->isoTimestamp( '{a}.post_date_gmt' ) . ' ELSE ' . str_replace( '.000Z', '.000L', $this->dialect->isoTimestamp( '{a}.post_date' ) ) . ' END',
 				),
 				$system && 'updatedAt' === $col => new ColumnRef(
-					"CASE WHEN {a}.post_modified_gmt <> '0000-00-00 00:00:00' THEN " . $this->dialect->isoTimestamp( '{a}.post_modified_gmt' ) . ' ELSE ' . str_replace( '.000Z', '.000L', $this->dialect->isoTimestamp( '{a}.post_modified' ) ) . ' END',
+					"CASE WHEN {a}.post_modified_gmt <> '0000-00-00 00:00:00' THEN " . $this->dialect->isoTimestamp( '{a}.post_modified_gmt' ) . ' ELSE ' . $this->dialect->isoTimestamp( '{a}.post_modified' ) . ' END',
 					'',
 					"CASE WHEN {a}.post_modified_gmt <> '0000-00-00 00:00:00' THEN {a}.post_modified_gmt ELSE {a}.post_modified END",
 					'scalar',
+					'',
+					'',
+					null,
+					'',
+					"CASE WHEN {a}.post_modified_gmt <> '0000-00-00 00:00:00' THEN " . $this->dialect->isoTimestamp( '{a}.post_modified_gmt' ) . ' ELSE ' . str_replace( '.000Z', '.000L', $this->dialect->isoTimestamp( '{a}.post_modified' ) ) . ' END',
 				),
 				$system && 'deletedAt' === $col => $includeDeleted // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
 					? new ColumnRef(
