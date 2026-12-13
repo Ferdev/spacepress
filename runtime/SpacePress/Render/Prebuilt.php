@@ -201,7 +201,7 @@ final class Prebuilt {
 			clearstatcache( true, WPMU_PLUGIN_DIR );
 			$mu_stat = @stat( WPMU_PLUGIN_DIR ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing mu-plugins dir is valid.
 		}
-		$key = array(
+		$key      = array(
 			$trees ?? ( defined( 'SP_RUNTIME_HASH' ) ? SP_RUNTIME_HASH : '' ),
 			get_bloginfo( 'version' ),
 			get_option( 'stylesheet' ),

@@ -964,12 +964,12 @@ final class Sql {
 		} elseif ( ( $this->schema->collection( $target )['softDelete'] ?? false ) && isset( $src->columns['_live'] ) ) {
 			$conds[] = $this->cmp_ref( $target, '_live', $inner ) . ' = 1';
 		}
-		$to_ref  = $src->columns[ $rel['to'] ] ?? null;
-		$from_pk = $this->schema->collection( $collection )['primaryKey'];
-		$to_expr = null !== $to_ref && '' !== $to_ref->zero_is_null && $rel['from'] === $from_pk
+		$to_ref      = $src->columns[ $rel['to'] ] ?? null;
+		$from_pk     = $this->schema->collection( $collection )['primaryKey'];
+		$to_expr     = null !== $to_ref && '' !== $to_ref->zero_is_null && $rel['from'] === $from_pk
 			? $this->sub( $to_ref->zero_is_null, $inner, '' )
 			: $this->cmp_ref( $target, $rel['to'], $inner );
-		$conds[] = isset( $rel['through'] )
+		$conds[]     = isset( $rel['through'] )
 			? $this->cmp_ref( $target, $this->schema->collection( $target )['primaryKey'], $inner ) . ' IN (' . $this->linked( $collection, $rel['through'], $alias ) . $this->lock . ')'
 			: $to_expr . ' = ' . $this->cmp_ref( $collection, $rel['from'], $alias );
 		$was         = $this->top_level;
