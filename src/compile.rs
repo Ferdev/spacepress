@@ -8269,7 +8269,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     let children = self.jsx_children_typed(&jsx.children)?;
                     let parts = children
                         .iter()
-                        .flat_map(|c| self.child_to_fold_parts(&c.php, &c.ty, c.pure))
+                        .flat_map(|c| self.child_to_fold_parts(&c.php, &c.ty, c.lit_empty))
                         .collect();
                     Ok(Out::atom(self.fold_parts(parts), Ty::Html))
                 } else {
@@ -8337,17 +8337,18 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 out.push(CompiledChild {
                     php: format!("\\SpacePress\\Html::raw({})", php_str(&jsx_escape(text))),
                     ty: Ty::Html,
-                    pure: true,
+                    lit_empty: false,
                 });
                 continue;
             }
             let v = self.expr(child)?;
             let v = self.finish_value(v, child.span)?;
             self.jsx_child_type(&v.ty, child.span)?;
+            let lit_empty = matches!(child.kind, ExprKind::Bool(_) | ExprKind::Null | ExprKind::Undefined);
             out.push(CompiledChild {
                 php: v.php,
                 ty: v.ty,
-                pure: expr_is_pure(child),
+                lit_empty,
             });
         }
         Ok(out)
@@ -8542,7 +8543,6 @@ impl<'a, 'p> Compiler<'a, 'p> {
                         compiled_attrs.push(CompiledAttr {
                             name: name.as_str(),
                             expr: orig_value,
-                            out: v,
                             php,
                         });
                     }
@@ -8672,7 +8672,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 compiled_children.push(CompiledChild {
                     php: format!("\\SpacePress\\Html::raw({})", php_str(&jsx_escape(text))),
                     ty: Ty::Html,
-                    pure: true,
+                    lit_empty: false,
                 });
             }
             (_, Some(children)) => args.extend(children),
@@ -8847,18 +8847,8 @@ impl<'a, 'p> Compiler<'a, 'p> {
         if compiled_attrs.len() != jsx.attrs.len() {
             return None;
         }
-        let truthies: Vec<Option<String>> = compiled_attrs
-            .iter()
-            .map(|a| {
-                if ty_never_closure(&a.out.ty) {
-                    Some(self.truthy(&a.out))
-                } else {
-                    None
-                }
-            })
-            .collect();
         let mut attrs = Vec::with_capacity(compiled_attrs.len());
-        for (a, truthy) in compiled_attrs.iter().zip(&truthies) {
+        for a in compiled_attrs {
             let val = match &a.expr.kind {
                 ExprKind::Str(text) => html::AttrVal::Lit(html::Lit::Str(text)),
                 ExprKind::Bool(b) => html::AttrVal::Lit(html::Lit::Bool(*b)),
@@ -8867,9 +8857,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 }
                 _ => html::AttrVal::Dyn {
                     php: &a.php,
-                    ty: &a.out.ty,
-                    pure: expr_is_pure(a.expr),
-                    truthy_php: truthy.as_deref(),
+                    pure: expr_is_pure(a.expr, &a.php),
                 },
             };
             attrs.push((a.name, val));
@@ -8888,41 +8876,37 @@ impl<'a, 'p> Compiler<'a, 'p> {
         }
         parts.push(FoldPart::Static(">".to_string()));
         for child in children {
-            parts.extend(self.child_to_fold_parts(&child.php, &child.ty, child.pure));
+            parts.extend(self.child_to_fold_parts(&child.php, &child.ty, child.lit_empty));
         }
         parts.push(FoldPart::Static(format!("</{tag}>")));
         Some(self.fold_parts(parts))
     }
 
-    fn child_to_fold_parts(&self, php: &str, ty: &Ty, pure: bool) -> Vec<FoldPart> {
+    fn child_to_fold_parts(&self, php: &str, ty: &Ty, lit_empty: bool) -> Vec<FoldPart> {
         if let Some(inner) = self.folded_parts.get(php) {
             return inner.clone();
         }
         if let Some(markup) = static_markup(php) {
             return vec![FoldPart::Static(markup)];
         }
+        if lit_empty {
+            return Vec::new();
+        }
         if ty.is_str() {
             if let Some(s) = unquote_php(php) {
                 return vec![FoldPart::Static(jsx_escape(&s))];
             }
-            return vec![FoldPart::EagerStr(format!("\\SpacePress\\Html::escape({php})"))];
+            return vec![FoldPart::EagerStr(format!("\\SpacePress\\Html::text({php})"))];
         }
         if ty.is_num() {
-            return vec![FoldPart::EagerStr(format!("\\SpacePress\\Js::numStr({php})"))];
-        }
-        if *ty == Ty::BigInt {
-            return vec![FoldPart::EagerStr(format!("((string) ({php}))"))];
-        }
-        if ty.all(|t| t.is_bool() || matches!(t, Ty::Null | Ty::Undefined | Ty::Void)) {
-            if pure {
-                return Vec::new();
-            }
-            return vec![FoldPart::EagerStr(format!("((null === ({php})) ? '' : '')"))];
+            return vec![FoldPart::EagerStr(format!("\\SpacePress\\Html::scalar({php})"))];
         }
         if ty.all(|t| t.is_str() || t.is_bool() || matches!(t, Ty::Null | Ty::Undefined | Ty::Void)) {
             return vec![FoldPart::EagerStr(format!("\\SpacePress\\Html::text({php})"))];
         }
-        if ty.all(|t| t.is_str() || t.is_num() || t.is_bool() || matches!(t, Ty::Null | Ty::Undefined | Ty::Void)) {
+        if ty.all(|t| {
+            t.is_str() || t.is_num() || t.is_bool() || matches!(t, Ty::BigInt | Ty::Null | Ty::Undefined | Ty::Void)
+        }) {
             return vec![FoldPart::EagerStr(format!("\\SpacePress\\Html::scalar({php})"))];
         }
         vec![FoldPart::LazySlot(php.to_string())]
@@ -15828,30 +15812,20 @@ enum FoldPart {
 struct CompiledAttr<'a> {
     name: &'a str,
     expr: &'a Expr,
-    out: Out,
     php: String,
 }
 
 struct CompiledChild {
     php: String,
     ty: Ty,
-    pure: bool,
+    lit_empty: bool,
 }
 
-fn expr_is_pure(expr: &Expr) -> bool {
+fn expr_is_pure(expr: &Expr, php: &str) -> bool {
     matches!(
         expr.kind,
-        ExprKind::Str(_)
-            | ExprKind::Bool(_)
-            | ExprKind::Num(_)
-            | ExprKind::Null
-            | ExprKind::Undefined
-            | ExprKind::Ident(_)
-    )
-}
-
-fn ty_never_closure(ty: &Ty) -> bool {
-    ty.all(|t| t.is_str() || t.is_num() || t.is_bool() || matches!(t, Ty::Null | Ty::Undefined | Ty::Void | Ty::BigInt))
+        ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Num(_) | ExprKind::Null | ExprKind::Undefined
+    ) || is_php_variable(php)
 }
 
 fn merge_fold_parts(parts: Vec<FoldPart>) -> Vec<FoldPart> {

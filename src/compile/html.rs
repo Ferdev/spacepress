@@ -16,13 +16,7 @@ pub(super) enum Lit<'a> {
 #[derive(Clone, Copy)]
 pub(super) enum AttrVal<'a> {
     Lit(Lit<'a>),
-    Dyn {
-        php: &'a str,
-        ty: &'a crate::types::Ty,
-        pure: bool,
-        /// Precomputed truthy PHP expression when `ty` cannot hold a `\Closure`.
-        truthy_php: Option<&'a str>,
-    },
+    Dyn { php: &'a str, pure: bool },
 }
 
 /// One fragment of a compiled open tag (`<tag ...`), either static markup or a PHP string expression.
@@ -100,13 +94,8 @@ pub(super) fn open_tag_parts(tag: &str, attrs: &[(&str, AttrVal<'_>)]) -> Option
                     parts.push(TagPart::Static(s));
                 }
             }
-            AttrVal::Dyn {
-                php,
-                ty,
-                pure,
-                truthy_php,
-            } => {
-                dynamic_attr_parts(tag, name, php, ty, pure, truthy_php, &mut parts)?;
+            AttrVal::Dyn { php, pure } => {
+                dynamic_attr_parts(tag, name, php, pure, &mut parts)?;
             }
         }
     }
@@ -153,15 +142,9 @@ fn literal_attr_fragment(tag: &str, name: &str, value: Lit) -> Option<Option<Str
 }
 
 /// Append fragments for one dynamic attribute, matching `Html::attributes` + `Html::attribute` byte for byte.
-fn dynamic_attr_parts(
-    tag: &str,
-    name: &str,
-    php: &str,
-    ty: &crate::types::Ty,
-    pure: bool,
-    truthy_php: Option<&str>,
-    parts: &mut Vec<TagPart>,
-) -> Option<()> {
+/// Uses mixed-safe runtime single-attribute helpers so unchecked `as T` / `!` casts can never trigger
+/// PHP `TypeError` or misrender leaked `null`/`undefined`/wrong-typed values.
+fn dynamic_attr_parts(tag: &str, name: &str, php: &str, pure: bool, parts: &mut Vec<TagPart>) -> Option<()> {
     let push_discard = |parts: &mut Vec<TagPart>| {
         if !pure {
             parts.push(TagPart::Dyn(format!("((null === ({php})) ? '' : '')")));
@@ -227,60 +210,24 @@ fn dynamic_attr_parts(
         } else {
             name.to_string()
         };
-        if let Some(truthy) = truthy_php {
-            parts.push(TagPart::Dyn(format!(
-                "(({truthy}) ? {} : '')",
-                super::php_str(&format!(" {attr_name}=\"\""))
-            )));
-        } else {
-            parts.push(TagPart::Dyn(format!(
-                "\\SpacePress\\Html::bool_attr({}, {php})",
-                super::php_str(&attr_name)
-            )));
-        }
+        parts.push(TagPart::Dyn(format!(
+            "\\SpacePress\\Html::bool_attr({}, {php})",
+            super::php_str(&attr_name)
+        )));
         return Some(());
     }
     if BOOLEANISH.contains(&name) {
-        if ty.is_str() {
-            parts.push(TagPart::Static(format!(" {name}=\"")));
-            parts.push(TagPart::Dyn(format!("\\SpacePress\\Html::escape({php})")));
-            parts.push(TagPart::Static("\"".to_string()));
-        } else if ty.is_num() {
-            parts.push(TagPart::Static(format!(" {name}=\"")));
-            parts.push(TagPart::Dyn(format!("\\SpacePress\\Js::numStr({php})")));
-            parts.push(TagPart::Static("\"".to_string()));
-        } else if ty.is_bool() {
-            parts.push(TagPart::Static(format!(" {name}=\"")));
-            parts.push(TagPart::Dyn(format!("(({php}) ? 'true' : 'false')")));
-            parts.push(TagPart::Static("\"".to_string()));
-        } else {
-            parts.push(TagPart::Dyn(format!(
-                "\\SpacePress\\Html::attr({}, {php}, true)",
-                super::php_str(name)
-            )));
-        }
+        parts.push(TagPart::Dyn(format!(
+            "\\SpacePress\\Html::attr({}, {php}, true)",
+            super::php_str(name)
+        )));
         return Some(());
     }
     if matches!(name, "capture" | "download") {
-        if ty.is_str() {
-            parts.push(TagPart::Static(format!(" {name}=\"")));
-            parts.push(TagPart::Dyn(format!("\\SpacePress\\Html::escape({php})")));
-            parts.push(TagPart::Static("\"".to_string()));
-        } else if ty.is_num() {
-            parts.push(TagPart::Static(format!(" {name}=\"")));
-            parts.push(TagPart::Dyn(format!("\\SpacePress\\Js::numStr({php})")));
-            parts.push(TagPart::Static("\"".to_string()));
-        } else if ty.is_bool() {
-            parts.push(TagPart::Dyn(format!(
-                "(({php}) ? {} : '')",
-                super::php_str(&format!(" {name}=\"\""))
-            )));
-        } else {
-            parts.push(TagPart::Dyn(format!(
-                "\\SpacePress\\Html::overloaded_bool_attr({}, {php})",
-                super::php_str(name)
-            )));
-        }
+        parts.push(TagPart::Dyn(format!(
+            "\\SpacePress\\Html::overloaded_bool_attr({}, {php})",
+            super::php_str(name)
+        )));
         return Some(());
     }
     if matches!(name, "cols" | "rows" | "size" | "span" | "rowSpan" | "start") {
@@ -294,30 +241,7 @@ fn dynamic_attr_parts(
         .get(..5)
         .map(str::to_ascii_lowercase)
         .is_some_and(|p| p == "data-" || p == "aria-");
-    if ty.is_str() {
-        parts.push(TagPart::Static(format!(" {written}=\"")));
-        parts.push(TagPart::Dyn(format!("\\SpacePress\\Html::escape({php})")));
-        parts.push(TagPart::Static("\"".to_string()));
-    } else if ty.is_num() {
-        parts.push(TagPart::Static(format!(" {written}=\"")));
-        parts.push(TagPart::Dyn(format!("\\SpacePress\\Js::numStr({php})")));
-        parts.push(TagPart::Static("\"".to_string()));
-    } else if ty.is_bool() {
-        if allow_bool {
-            parts.push(TagPart::Static(format!(" {written}=\"")));
-            parts.push(TagPart::Dyn(format!("(({php}) ? 'true' : 'false')")));
-            parts.push(TagPart::Static("\"".to_string()));
-        } else {
-            push_discard(parts);
-        }
-    } else if ty.all(|t| {
-        matches!(
-            t,
-            crate::types::Ty::Null | crate::types::Ty::Undefined | crate::types::Ty::Void
-        )
-    }) {
-        push_discard(parts);
-    } else if allow_bool {
+    if allow_bool {
         parts.push(TagPart::Dyn(format!(
             "\\SpacePress\\Html::attr({}, {php}, true)",
             super::php_str(written)
@@ -860,8 +784,6 @@ mod tests {
         if std::process::Command::new("php").arg("-v").output().is_err() {
             return;
         }
-        use crate::types::Ty;
-
         let tags = ["div", "a", "area", "svg", "use", "video", "audio", "source", "p", "hr"];
         let names = [
             "className",
@@ -904,79 +826,53 @@ mod tests {
             "a b",
             "1x",
         ];
-        // (ty, php_expr, truthy_override)
-        let typed_values: &[(&str, Ty, &str, Option<&str>)] = &[
-            ("str_empty", Ty::Str, "''", Some("$v !== ''")),
-            ("str_plain", Ty::Str, "'hello'", Some("$v !== ''")),
-            ("str_esc", Ty::Str, "'<&\"\\x27>'", Some("$v !== ''")),
-            ("str_js", Ty::Str, "'javascript:alert(1)'", Some("$v !== ''")),
-            ("str_tab_js", Ty::Str, "\"java\\tscript:x\"", Some("$v !== ''")),
-            ("str_proto", Ty::Str, "'//evil.example'", Some("$v !== ''")),
-            ("str_https", Ty::Str, "'https://ok.example/?a=1&b=2'", Some("$v !== ''")),
-            (
-                "str_data_png",
-                Ty::Str,
-                "'data:image/png;base64,AA=='",
-                Some("$v !== ''"),
-            ),
-            (
-                "str_data_mp4",
-                Ty::Str,
-                "'data:video/mp4;base64,AA=='",
-                Some("$v !== ''"),
-            ),
-            ("num_zero", Ty::Num, "0", Some("\\SpacePress\\Js::truthy($v)")),
-            ("num_neg_zero", Ty::Num, "-0.0", Some("\\SpacePress\\Js::truthy($v)")),
-            ("num_int", Ty::Num, "42", Some("\\SpacePress\\Js::truthy($v)")),
-            ("num_float", Ty::Num, "1.5", Some("\\SpacePress\\Js::truthy($v)")),
-            ("num_nan", Ty::Num, "NAN", Some("\\SpacePress\\Js::truthy($v)")),
-            ("bool_true", Ty::Bool, "true", Some("$v")),
-            ("bool_false", Ty::Bool, "false", Some("$v")),
-            ("dyn_null", Ty::Unknown, "null", None),
-            ("dyn_undef", Ty::Unknown, "\\SpacePress\\JsUndefined::Value", None),
-            ("dyn_true", Ty::Unknown, "true", None),
-            ("dyn_false", Ty::Unknown, "false", None),
-            ("dyn_str", Ty::Unknown, "'a&b'", None),
-            ("dyn_empty", Ty::Unknown, "''", None),
-            ("dyn_js", Ty::Unknown, "' JavaScript:x'", None),
-            ("dyn_num", Ty::Unknown, "7", None),
-            ("dyn_closure", Ty::Unknown, "static fn () => 1", None),
+        let values: &[(&str, &str)] = &[
+            ("str_empty", "''"),
+            ("str_plain", "'hello'"),
+            ("str_esc", "'<&\"\\x27>'"),
+            ("str_js", "'javascript:alert(1)'"),
+            ("str_tab_js", "\"java\\tscript:x\""),
+            ("str_proto", "'//evil.example'"),
+            ("str_https", "'https://ok.example/?a=1&b=2'"),
+            ("str_data_png", "'data:image/png;base64,AA=='"),
+            ("str_data_mp4", "'data:video/mp4;base64,AA=='"),
+            ("num_zero", "0"),
+            ("num_neg_zero", "-0.0"),
+            ("num_int", "42"),
+            ("num_float", "1.5"),
+            ("num_nan", "NAN"),
+            ("num_inf", "INF"),
+            ("bool_true", "true"),
+            ("bool_false", "false"),
+            ("null", "null"),
+            ("undef", "\\SpacePress\\JsUndefined::Value"),
+            ("closure", "static fn () => 1"),
         ];
 
         let mut php = String::from("<?php\nrequire $argv[1];\n$mismatches = [];\n$checked = 0;\n");
         let mut folded_count = 0usize;
         for &tag in &tags {
-            let suffix = if is_void(tag) { "/>" } else { "></" };
             let tail = if is_void(tag) {
                 "/>".to_string()
             } else {
                 format!("></{tag}>")
             };
-            let _ = suffix;
             for &name in &names {
-                for (label, ty, val_php, truthy) in typed_values {
-                    let attrs = [(
-                        name,
-                        AttrVal::Dyn {
-                            php: "$v",
-                            ty,
-                            pure: false,
-                            truthy_php: *truthy,
-                        },
-                    )];
-                    let Some(parts) = open_tag_parts(tag, &attrs) else {
-                        continue;
-                    };
+                let attrs = [(name, AttrVal::Dyn { php: "$v", pure: false })];
+                let Some(parts) = open_tag_parts(tag, &attrs) else {
+                    continue;
+                };
+                let mut expr_parts: Vec<String> = parts
+                    .into_iter()
+                    .map(|p| match p {
+                        TagPart::Static(s) => super::super::php_str(&s),
+                        TagPart::Dyn(d) => d,
+                    })
+                    .collect();
+                expr_parts.push(super::super::php_str(&tail));
+                let lowered = expr_parts.join(" . ");
+                for (label, val_php) in values {
                     folded_count += 1;
-                    let mut expr_parts: Vec<String> = parts
-                        .into_iter()
-                        .map(|p| match p {
-                            TagPart::Static(s) => super::super::php_str(&s),
-                            TagPart::Dyn(d) => d,
-                        })
-                        .collect();
-                    expr_parts.push(super::super::php_str(&tail));
-                    let lowered = expr_parts.join(" . ");
                     php.push_str(&format!(
                         "$v = {val_php}; $want = \\SpacePress\\Html::element({}, [{} => $v])->html(); $got = {lowered}; $checked++; if ($want !== $got) {{ $mismatches[] = {} . ': want=' . $want . ' got=' . $got; }}\n",
                         super::super::php_str(tag),
@@ -992,15 +888,7 @@ mod tests {
             open_tag_parts(
                 "img",
                 &[
-                    (
-                        "src",
-                        AttrVal::Dyn {
-                            php: "$s",
-                            ty: &Ty::Str,
-                            pure: true,
-                            truthy_php: None
-                        }
-                    ),
+                    ("src", AttrVal::Dyn { php: "$s", pure: true }),
                     ("alt", AttrVal::Lit(Lit::Str("x"))),
                 ]
             )
@@ -1021,15 +909,7 @@ mod tests {
                 "img",
                 &[
                     ("src", AttrVal::Lit(Lit::Str("/hero.jpg"))),
-                    (
-                        "alt",
-                        AttrVal::Dyn {
-                            php: "$a",
-                            ty: &Ty::Str,
-                            pure: true,
-                            truthy_php: None
-                        }
-                    ),
+                    ("alt", AttrVal::Dyn { php: "$a", pure: true }),
                 ]
             )
             .is_some()
@@ -1039,15 +919,7 @@ mod tests {
             open_tag_parts(
                 "div",
                 &[
-                    (
-                        "id",
-                        AttrVal::Dyn {
-                            php: "$a",
-                            ty: &Ty::Str,
-                            pure: true,
-                            truthy_php: None
-                        }
-                    ),
+                    ("id", AttrVal::Dyn { php: "$a", pure: true }),
                     ("id", AttrVal::Lit(Lit::Str("b"))),
                 ]
             )

@@ -352,20 +352,29 @@ final class Html {
 		);
 	}
 
-	/** Typed fast path for a `string | bool | null | undefined` JSX child. */
+	/** Typed fast path for a string-like JSX child, falling back to {@see self::child()} for any leaked value. */
 	public static function text( mixed $value ): string {
-		return is_string( $value ) ? self::escape( $value ) : '';
-	}
-
-	/** Typed fast path for a `string | number | bool | null | undefined` JSX child. */
-	public static function scalar( mixed $value ): string {
 		if ( is_string( $value ) ) {
 			return self::escape( $value );
 		}
+		if ( null === $value || JsUndefined::Value === $value || is_bool( $value ) ) {
+			return '';
+		}
+		return self::child( $value );
+	}
+
+	/** Typed fast path for a numeric/scalar JSX child, falling back to {@see self::child()} for any leaked value. */
+	public static function scalar( mixed $value ): string {
 		if ( is_int( $value ) || is_float( $value ) ) {
 			return Js::numStr( $value );
 		}
-		return '';
+		if ( is_string( $value ) ) {
+			return self::escape( $value );
+		}
+		if ( null === $value || JsUndefined::Value === $value || is_bool( $value ) ) {
+			return '';
+		}
+		return self::child( $value );
 	}
 
 	/** Single-attribute fast path for a statically verified HTML/SVG attribute name. */
@@ -405,6 +414,9 @@ final class Html {
 
 	/** Single-attribute fast path for a statically verified boolean attribute name. */
 	public static function bool_attr( string $name, mixed $value ): string {
+		if ( is_bool( $value ) ) {
+			return $value ? ' ' . $name . '=""' : '';
+		}
 		if ( null === $value || JsUndefined::Value === $value || $value instanceof \Closure ) {
 			return '';
 		}
@@ -413,13 +425,19 @@ final class Html {
 
 	/** Single-attribute fast path for React's overloaded boolean attributes (`capture`, `download`). */
 	public static function overloaded_bool_attr( string $name, mixed $value ): string {
-		if ( null === $value || JsUndefined::Value === $value || false === $value || $value instanceof \Closure ) {
-			return '';
+		if ( is_string( $value ) ) {
+			return ' ' . $name . '="' . self::escape( $value ) . '"';
 		}
 		if ( true === $value ) {
 			return ' ' . $name . '=""';
 		}
-		return ' ' . $name . '="' . self::escape( is_string( $value ) ? $value : Js::str( $value ) ) . '"';
+		if ( false === $value || null === $value || JsUndefined::Value === $value || $value instanceof \Closure ) {
+			return '';
+		}
+		if ( is_int( $value ) || is_float( $value ) ) {
+			return ' ' . $name . '="' . Js::numStr( $value ) . '"';
+		}
+		return ' ' . $name . '="' . self::escape( Js::str( $value ) ) . '"';
 	}
 
 	/** Single-attribute fast path for a dynamic `style` attribute (already narrowed via {@see self::styleOf()}). */
