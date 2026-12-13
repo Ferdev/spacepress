@@ -1,20 +1,20 @@
 import { Link, type LayoutProps } from "spacepress/app";
+import { get_option } from "spacepress/server/wp";
 import "./site.css";
 
 // Use a blank WordPress block template so this layout owns the header and footer.
 export const template = "blank";
-// The browser title follows the site name an editor sets in Site settings, as the header does.
-export const metadata = async ({ db }: LayoutProps) => {
-  const site = await db.site.get();
-  return { title: { default: site.name, template: `%s · ${site.name}` } };
+// WordPress reads the site title from meta.title in spacepress.config.ts.
+export const metadata = () => {
+  const title = String(get_option("blogname"));
+  return { title: { default: title, template: `%s · ${title}` } };
 };
 
-export default async function Layout({ children, db }: LayoutProps) {
-  const site = await db.site.get();
+export default function Layout({ children }: LayoutProps) {
   return (
     <div className="site">
       <header className="masthead">
-        <Link className="brand" href="/">{site.name}</Link>
+        <Link className="brand" href="/">{String(get_option("blogname"))}</Link>
         <nav aria-label="Site">
           <Link href="/notes">Notes</Link>
           <Link href="/account">Account</Link>

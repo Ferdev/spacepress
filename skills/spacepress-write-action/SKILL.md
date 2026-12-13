@@ -26,19 +26,19 @@ compatibility: "Targets SpacePress 1.0 (WordPress 7.1+, PHP 8.2+). Requires the 
 
    ```ts
    // sp/server/ratings.ts
-   import { query, mutation, job } from "spacepress";
-   import { HttpError } from "spacepress/server";
+   import { f, query, mutation, job } from "spacepress";
+   import { ratings } from "../schema";
 
-   export const rate = mutation({ access: "subscriber" },
-     async ({ db }, { recipe, stars }: { recipe: number; stars: number }) => {
-       if (stars < 1 || stars > 5) throw new HttpError(422, "invalid_input", "stars must be 1 to 5", "/stars");
+   const rating = { recipe: ratings.recipe, stars: ratings.stars };
+   export const rate = mutation({ access: "subscriber", input: rating },
+     async ({ db }, { recipe, stars }) => {
        const row = await db.ratings.create({ recipe, stars });
        await verifyRating.enqueue({ id: row.id });
        return { id: row.id };
      });
 
-   export const topRated = query({ access: "anyone" },
-     async ({ db }, { limit = 10 }: { limit?: number }) =>
+   export const topRated = query({ access: "anyone", input: { limit: f.integer().min(1).default(10) } },
+     async ({ db }, { limit }) =>
        await db.ratings.list({ orderBy: { stars: "desc" }, limit }));
 
    export const verifyRating = job({ retries: 3 }, async ({ db }, { id }: { id: number }) => {
@@ -46,13 +46,20 @@ compatibility: "Targets SpacePress 1.0 (WordPress 7.1+, PHP 8.2+). Requires the 
    });
    ```
 
-2. The handler receives `(ctx, input)` — context first (`{ db, user, mail, files, ... }`), validated input second. SpacePress validates the input against its TypeScript type,
-   at every depth, before the handler runs: `number`, `string`, `boolean`, literal unions, and
-   arrays and objects of those; `unknown` takes any JSON. An optional property (`limit?: number`)
-   may be left out; give it a default in the destructuring. `T | null` must be sent. Checks beyond
-   the type (a whole number: `Number.isInteger`, a length, a format) go in the handler: throw
-   `new HttpError(422, "invalid_input", message, "/field")` so a form shows the message beside the
-   field. The handler's return value is the response.
+2. The handler receives context first and validated input second. Reuse an existing column
+   or declare `f.*` builders in `input`. Reuse a plain object across actions. Use
+   `f.input<typeof rating>` for caller input and `f.infer<typeof rating>` for validated
+   values after defaults apply.
+   Select only fields callers may supply. Set `access` on the action separately.
+
+   Use field constraints for lengths, ranges, patterns and allowed values. Defaults apply
+   before the handler runs. An omitted top-level `.optional()` input stays absent.
+   Keep cross-field or permission checks in the handler. Throw
+   `new HttpError(422, "invalid_input", message, "/field")` for field-specific errors.
+
+   If you omit `input`, the second parameter's TypeScript annotation supplies the schema.
+   This also works for jobs. For example, `limit?: number` permits omission while
+   `limit: number | null` requires a value or explicit null.
 
 3. A `query()` may not write: the build refuses a write in it, or in anything it calls (a
    class, a WordPress function that writes, an ability that isn't read-only, a `fetch` that isn't

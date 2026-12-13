@@ -326,7 +326,7 @@
       "code": "F4101",
       "fixture": "tests/fixtures/reject-access-query",
       "message": "access rules can't write to the database",
-      "guidance": "Access rules may run read-only `db.query.*` and `db.globals.*.get()` lookups, but writes belong in a hook or action."
+      "guidance": "Access rules may run read-only `db.<kind>.list()` lookups, but writes belong in a hook or action."
     },
     {
       "id": "field-ui-width",
@@ -652,7 +652,7 @@
       "code": "F4001",
       "fixture": "tests/fixtures/reject-ability-unknown",
       "message": "unknown ability `acme/site-infos`",
-      "guidance": "abilities.call from \"spacepress/server/wp\" names an ability the build can type: one of the app's own (collections, actions, globals) or one locked in sp/_generated/abilities.json by `spacepress abilities pull --site <url>`. Any other name is refused with the closest known name; pull and commit the lock to call another plugin's ability."
+      "guidance": "abilities.call from \"spacepress/server/wp\" names an ability the build can type: one of the app's own (collections and actions) or one locked in sp/_generated/abilities.json by `spacepress abilities pull --site <url>`. Any other name is refused with the closest known name; pull and commit the lock to call another plugin's ability."
     },
     {
       "id": "wordpress-ability-input",

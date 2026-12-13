@@ -1,7 +1,7 @@
 ---
 uid: zr_79c58e3d26cdbacc20be
 title: Schema & Storage
-description: "Collections, SQL tables, globals, WordPress built-in kinds, field builders, and migrations."
+description: "Collections, SQL tables, WordPress built-in kinds, field builders, and migrations."
 order: 1
 status: published
 publishedAt: 2026-11-21T09:04:00.000Z
@@ -16,7 +16,6 @@ use on `db`. For example, `export const tasks = table(...)` gives you
 |---------------------|-----------------------------|----------------------------------------------------------------------------------------------------------------|
 | `collection()`      | WordPress custom post type  | Editorial items needing Gutenberg, drafts, revisions, staged versions, comments, URL routing, or Markdown sync |
 | `table()`           | Dedicated SQL table         | Relational app records, high-volume data, compound indexes (`.index()`), strict SQL migrations                 |
-| `global()`          | WordPress options singleton | Site-wide settings, navigation links, feature flags                                                            |
 | `extend("posts" \| "pages", ...)` | Built-in WordPress `post` / `page` | Native WordPress posts or pages extended with typed meta fields, sync, and comments |
 | `extend("users", ...)` | `wp_users` + `wp_usermeta`  | Typed user profiles without duplicating WordPress accounts                                                     |
 | `taxonomy()`        | WordPress term tables       | Flat or hierarchical vocabularies attached via `on: [...]` or `f.terms()`                                      |
@@ -60,6 +59,44 @@ Fields are required by default. Use `.optional()` for a nullable field or
 - **Structured:** `f.group(fields)`, `f.repeater(fields)`, `f.blocks(layouts)`
 
 Use `f.number()` for a finite number, including fractions. Store a calendar date in `f.date()` as `YYYY-MM-DD` and an instant in `f.timestamp()` as a UTC ISO string. In compiled handlers, `Date.now()` gives epoch milliseconds. Use `new Date().toISOString().slice(0, 10)` for today in UTC. For calendar arithmetic, use UTC methods such as `getUTCDate()` and `setUTCDate()`.
+
+## Reuse fields and infer types
+
+Define a plain object of field builders or columns once. Pass it to a table,
+collection, group, repeater or
+[server function](/docs/core/actions-jobs-routes#server-functions).
+
+```ts
+import { f, table, mutation, type InferSelectModel } from "spacepress";
+
+const line = {
+  description: f.text().min(1).max(200),
+  quantity: f.integer().min(1).default(1),
+};
+export const orders = table({
+  lines: f.repeater(line).min(1),
+  fulfilled: f.boolean().default(false),
+}, { access: { read: "editor", create: "editor" } });
+
+type Order = InferSelectModel<typeof orders>;
+
+export const placeOrder = mutation(
+  { access: "editor", input: { lines: orders.lines } },
+  async ({ db }, input) => await db.orders.create(input),
+);
+```
+
+The caller controls only the lines. The order's fulfillment state stays under
+server control. A column reference copies value constraints and defaults.
+Indexes, storage names, relationships and permissions belong to the original kind.
+Use `f.ref()` for a new relationship. Each list of relationships needs its own
+`f.ref(kind).many()` or `f.terms(taxonomy)` declaration. To accept an array of
+IDs in an action, use `f.json<number[]>()`.
+
+Use `KindRow<"orders">` to refer to the registered row by name in a reusable
+package. Use `InferInsertModel<typeof orders>` for a create operation and
+`Pick<Order, "id" | "lines">` for selected columns. Use `f.json<T>()` for a
+predefined JSON format such as a signed manifest. SpacePress handles serialization.
 
 ## Modifiers and safe renames
 

@@ -22,7 +22,7 @@ final class JsonSchema {
 	public const UNTYPED = array( 'type' => 'object' );
 
 	/** A value of one column. $output widens media references, which `with` may populate. */
-	public static function column( array $col, bool $output = false ): array {
+	public static function column( array $col, bool $output = false, bool $complete = false ): array {
 		$type = $col['type'];
 		$s    = match ( $type ) {
 			// A `ref()` column: `with` loads the related row in its place.
@@ -70,7 +70,7 @@ final class JsonSchema {
 				'items'       => $output ? array( 'type' => array( 'integer', 'object' ) ) : array( 'type' => 'integer' ),
 				'uniqueItems' => true,
 			),
-			'group' => self::object( $col['fields'] ?? array(), $output, false ),
+			'group' => self::object( $col['fields'] ?? array(), $output, $complete ),
 			'repeater' => array(
 				'type'  => 'array',
 				'items' => self::object( $col['fields'] ?? array(), $output, ! $output ),
@@ -297,6 +297,9 @@ final class JsonSchema {
 			$types[] = 'null';
 		}
 		$s['type'] = $types;
+		if ( isset( $s['anyOf'] ) ) {
+			$s['anyOf'][] = array( 'type' => 'null' );
+		}
 		if ( isset( $s['enum'] ) ) {
 			$s['enum'][] = null;
 		}
@@ -323,7 +326,7 @@ final class JsonSchema {
 		$props = array();
 		$req   = array();
 		foreach ( $fields as $name => $col ) {
-			$props[ (string) $name ] = self::column( $col, $output );
+			$props[ (string) $name ] = self::column( $col, $output, $required );
 			if ( $required && Schema::isRequired( $col ) ) {
 				$req[] = (string) $name;
 			}

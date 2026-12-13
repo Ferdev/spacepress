@@ -138,10 +138,6 @@ pub fn render_og_node_tree(
     png(node, width, height, images)
 }
 
-/// Where a project's own card is read from, in order: `opengraph-image.tsx` at the root, then in the
-/// app directory (`{dir}` is `sp`).
-pub const OG_SOURCES: &[&str] = &["opengraph-image.tsx", "{dir}/app/opengraph-image.tsx"];
-
 /// `opengraph-image.tsx`'s card as a takumi node tree. The file's default export returns JSX made of
 /// `<div>`, `<span>`, `<p>`, `<h1>`…`<h6>` and `<img>` with `style={{ … }}` objects, text, and these
 /// values: `meta.title`, `meta.description`, `meta.logo`, and `style.colors.<role>`, `style.radius`,
@@ -479,12 +475,7 @@ pub(crate) fn validate_card(
     dir: &str,
     read: impl Fn(&str) -> Option<String>,
 ) -> Result<()> {
-    for candidate in OG_SOURCES {
-        let rel = if dir == "." {
-            candidate.replace("{dir}/", "").replace("{dir}", ".")
-        } else {
-            candidate.replace("{dir}", dir)
-        };
+    for rel in crate::meta::card_sources(dir) {
         if let Some(source) = read(&rel) {
             let tree = opengraph_tree(&source, meta, style).map_err(|e| e.replacen("opengraph-image.tsx", &rel, 1))?;
             let _: Node = serde_json::from_value(tree).map_err(|e| format!("this isn't a takumi node tree: {e}"))?;
@@ -508,12 +499,7 @@ pub(crate) fn validate_card(
 /// with its meta and style, else the default card when `meta` has a title and no Open Graph image.
 /// `read` returns a project file's source by its project-relative path.
 pub fn card(meta: &Meta, style: &Style, dir: &str, read: impl Fn(&str) -> Option<String>) -> Result<Option<Vec<u8>>> {
-    for candidate in OG_SOURCES {
-        let rel = if dir == "." {
-            candidate.replace("{dir}/", "").replace("{dir}", ".")
-        } else {
-            candidate.replace("{dir}", dir)
-        };
+    for rel in crate::meta::card_sources(dir) {
         if let Some(source) = read(&rel) {
             let tree = opengraph_tree(&source, meta, style).map_err(|e| e.replacen("opengraph-image.tsx", &rel, 1))?;
             let images = drawable_logo(meta)

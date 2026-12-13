@@ -437,6 +437,40 @@ pub struct ColBuilder {
 }
 
 impl ColBuilder {
+    /// Reuse a value definition under a new owner. Nested fields keep their
+    /// value constraints, but storage and access settings stay on the original.
+    pub fn projected(&self) -> Rc<Self> {
+        let mut b = self.clone();
+        if b.ty == ColType::Slug {
+            // Deriving and uniquifying a slug belongs to the source row.
+            b.ty = ColType::Text;
+            b.source = None;
+        }
+        b.primary_key = false;
+        b.auto_increment = false;
+        b.unique = false;
+        b.references = None;
+        b.reverse = None;
+        b.default = b.default.or(b.on_update.take());
+        b.access = None;
+        b.show_if = None;
+        b.ui = None;
+        b.localized = false;
+        b.storage_name = None;
+        b.aliases.clear();
+        b.searchable = None;
+        for fields in b
+            .fields
+            .iter_mut()
+            .chain(b.layouts.iter_mut().flat_map(|layouts| layouts.values_mut()))
+        {
+            for child in fields.values_mut() {
+                *child = child.projected();
+            }
+        }
+        Rc::new(b)
+    }
+
     /// Span of the modifier call, or of the builder when it wasn't called explicitly.
     pub fn span_of(&self, m: &str) -> Span {
         self.mods

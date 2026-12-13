@@ -1076,7 +1076,7 @@ final class Register {
 
 	private static function action( string $app, string $app_label, string $name, array $action ): array {
 		$required = array_values( array_map( 'strval', array_keys( array_filter( $action['input'] ?? array(), Schema::isRequired( ... ) ) ) ) );
-		$props    = array_map( static fn ( array $c ): array => JsonSchema::column( $c ), $action['input'] ?? array() );
+		$props    = array_map( static fn ( array $c ): array => JsonSchema::column( $c, false, true ), $action['input'] ?? array() );
 
 		return array(
 			'name'        => "$app/" . self::kebab( $name ),

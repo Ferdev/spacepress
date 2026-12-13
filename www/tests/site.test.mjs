@@ -224,7 +224,9 @@ test("Wapuu identifies the site in the header, footer and browser tab", async (t
     const footer = page.getByRole("contentinfo").getByRole("link", { name: "SpacePress", exact: true });
     const src = await header.locator("img").getAttribute("src");
     assert.equal(await footer.locator("img").getAttribute("src"), src);
-    for (const url of [src, await page.locator('link[rel="icon"]').getAttribute("href")]) {
+    const icons = await page.locator('link[rel="icon"]').evaluateAll((links) => links.map((link) => link.href));
+    assert.ok(icons.length > 0, "WordPress advertises the configured site icon");
+    for (const url of new Set([src, ...icons])) {
       const response = await page.request.get(url);
       assert.deepEqual(await response.body(), logo);
     }
@@ -497,7 +499,8 @@ test("edits to the form, client button and mutation run together without posting
     assert.ok(text.includes(before));
     await host.getByRole("textbox").focus();
     await page.keyboard.press("ControlOrMeta+a");
-    await page.keyboard.insertText(text.replace(before, after));
+    const edited = text.replace(before, after);
+    await page.keyboard.insertText(tab === "Mutation" ? edited.replace(".max(5)", ".max(3)") : edited);
     await chapter.locator(".live-reset:visible").waitFor();
   }
   const preview = chapter.locator(".local-preview");
@@ -505,6 +508,10 @@ test("edits to the form, client button and mutation run together without posting
   await preview.getByRole("spinbutton").fill("3");
   await preview.getByRole("button", { name: "Count seats" }).click();
   await preview.getByText("1 of 5 left").waitFor();
+  // The form still allows four seats, but the edited mutation only accepts three.
+  await preview.getByRole("spinbutton").fill("4");
+  await preview.getByRole("button", { name: "Count seats" }).click();
+  await preview.getByRole("alert").waitFor();
   assert.deepEqual(requests, []);
 });
 

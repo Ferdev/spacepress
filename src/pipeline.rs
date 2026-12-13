@@ -258,8 +258,7 @@ pub(crate) fn build_with_options(
     if let Err(d) = crate::runtime_schema::apply(runtime_lock.as_ref(), &mut ev, &mut ext) {
         diagnostics.push(d);
     }
-    // A query's, mutation's or job's input is its handler's parameter type: read before anything
-    // reads inputs (admin screens, the compiled handlers, the client).
+    // Resolve field maps and handler annotations before admin screens, handlers and the client read inputs.
     // The thread can already have cached column addresses from an earlier build.
     crate::types::JSON_TYPES.with(|types| types.borrow_mut().clear());
     let (inputs, input_errors) = {
@@ -1047,9 +1046,14 @@ fn resolve_meta(program: &loader::Program, root: &Path, ext: &mut extract::Extra
     let mut meta = config
         .resolve(&dir, read)
         .map_err(|e| Diag::new(span, e).phase(diag::Code::Schema))?;
-    // The site's card: its `opengraph-image.tsx`, else one drawn from `meta.title` when it has no image.
+    // Explicit configuration wins over file discovery. A WASM source capture must
+    // also record the custom template for the host's native renderer.
+    #[cfg(not(feature = "og"))]
+    if config.og_image.is_none() {
+        let _ = crate::meta::card_sources(&dir).iter().find_map(|path| read(path));
+    }
     #[cfg(feature = "og")]
-    {
+    if config.og_image.is_none() {
         let style = ext
             .schema
             .style
@@ -1115,7 +1119,7 @@ impl Built {
     pub fn summary(&self) -> String {
         let s = &self.schema;
         format!(
-            "{} collections, {} tables, {} user projections, {}{}{} globals, {} hooks, {} actions",
+            "{} collections, {} tables, {} user projections, {}{}{}{} hooks, {} actions",
             s.collections.values().filter(|c| c.editor).count(),
             s.collections
                 .values()
@@ -1135,7 +1139,11 @@ impl Built {
                 0 => String::new(),
                 n => format!("{n} commerce kinds, "),
             },
-            s.globals.len(),
+            match s.globals.len() {
+                0 => String::new(),
+                1 => "1 deprecated global, ".into(),
+                n => format!("{n} deprecated globals, "),
+            },
             s.collections.values().map(|c| c.hooks.len()).sum::<usize>(),
             s.actions.len()
         )

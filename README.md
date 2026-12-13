@@ -40,7 +40,14 @@ npm run dev
 
 ```ts
 // spacepress.config.ts
-import { defineConfig, extend, f, job, table } from "spacepress";
+import { defineConfig } from "spacepress";
+
+export default defineConfig({ name: "my-app", seed: true });
+```
+
+```ts
+// sp/schema.ts
+import { extend, f, job, table } from "spacepress";
 
 // Runs on WordPress Action Scheduler with retries and dedupe keys
 export const notifyTask = job({ retries: 3 }, async ({ db }, { taskId }: { taskId: number }) => {
@@ -74,26 +81,24 @@ export const tasks = table({
     await notifyTask.enqueue({ taskId: row.id }, { key: `task-${row.id}` });
   },
 });
-
-export default defineConfig({
-  name: "my-app",
-  seed: true,
-});
 ```
 
 ### 2. Write server mutations and queries
 
-Every `.ts` file under `sp/` (outside reserved folders) is compiled automatically. Mutation handlers are context-first: `({ db, user, mail, connectors, files }, input)` (queries receive read-only `{ db, user, files }`).
+Every `.ts` file under `sp/` (outside reserved folders) is compiled automatically. The handler receives the context first and validated input second. Pick the columns callers can supply. Here `tasks.title` carries its length limits into the mutation and the generated client infers the input type.
+
+To share inputs across actions, define a plain object like `const shape = { title: tasks.title }`. With `f` imported from `"spacepress"`, `f.input<typeof shape>` describes what callers can send and `f.infer<typeof shape>` describes what handlers receive after defaults apply.
 
 ```ts
 // sp/server.ts
 import { mutation } from "spacepress";
+import { tasks } from "./schema";
 import { HttpError } from "spacepress/server";
 
 // Exposed as POST /wp-json/spacepress/v1/actions/createTask and as a WordPress Ability
 export const createTask = mutation(
-  { access: "authenticated" },
-  async ({ db }, { title }: { title: string }) => {
+  { access: "authenticated", input: { title: tasks.title } },
+  async ({ db }, { title }) => {
     const trimmed = title.trim();
     if (!trimmed) throw new HttpError(422, "invalid_input", "Enter a task title", "/title");
     return await db.tasks.create({ title: trimmed });
@@ -107,25 +112,20 @@ Pages in `sp/app/` compile directly to PHP and receive a visitor-scoped `db`. Fo
 
 ```tsx
 // sp/app/page.tsx
-import { Link, useFormState, type PageProps } from "spacepress/app";
+import { useFormState, type PageProps } from "spacepress/app";
 import { createTask } from "../server";
 
 export const metadata = { title: "Home" };
 
 export default async function Home({ db }: PageProps) {
-  const latest = await db.posts.list({ orderBy: { publishedAt: "desc" }, limit: 10 });
+  const latest = await db.tasks.list({ orderBy: { id: "desc" }, limit: 10 });
   const form = useFormState(createTask);
 
   return (
     <main>
-      <h1>Latest Posts</h1>
+      <h1>Latest tasks</h1>
       <ul>
-        {latest.map((post) => (
-          <li key={post.id}>
-            {/* Matched by a sibling sp/app/blog/[slug]/page.tsx route */}
-            <Link href={`/blog/${post.slug}`}>{post.title}</Link>
-          </li>
-        ))}
+        {latest.map((task) => <li key={task.id}>{task.title}</li>)}
       </ul>
       <form action={createTask}>
         <label htmlFor="task-title">Task</label>
@@ -181,7 +181,7 @@ Inside `spacepress-app-<name>/sp/app/`, the compiler writes `schema.php`, `funct
 
 ## Core Capabilities
 
-- **Dual storage engine:** Pair WordPress-native storage (`collection()`, `extend("posts" | "pages" | "users")`, `taxonomy()`, and `global()`) with custom relational SQL via `table()` (compound/unique indexes, soft deletes, revisions, forward-only `ops.json` + `migration.sql` folders, lossless `.column()` / `.alias()` renames).
+- **Dual storage engine:** Pair WordPress-native storage (`collection()`, `extend("posts" | "pages" | "users")`, and `taxonomy()`) with custom relational SQL via `table()` (compound/unique indexes, soft deletes, revisions, forward-only `ops.json` + `migration.sql` folders, lossless `.column()` / `.alias()` renames).
 - **Declarative access & identity:** Visitor-scoped `db.<kind>` vs trusted `db.system.<kind>`, ordered role checks, row-level filter predicates compiled into SQL/PHP, field-level `.access()` masks, and `spacepress-identity` (passkeys, MFA/TOTP, OAuth 2.0 / OIDC, organizations, bearer tokens).
 - **Server functions, hooks, jobs & routes:** Validated `query()` and `mutation()` RPCs, transactional `.on()` lifecycle hooks, typed `wp.action()` / `wp.filter()` WordPress hooks, Action Scheduler `job()` and `cron()`, signed inbound/outbound webhooks, `route.ts` HTTP endpoints, compiled Node built-ins (`node:crypto`, `node:buffer`, `node:path`, `node:zlib`, etc.), `files()` private local/S3 buckets with signed URLs, typed `connectors`, and `abilities.call()`.
 - **TSX pages, islands & static export:** File-based routing in `sp/app/` with per-route `./$types`, progressive zero-JS `<form action={...}>` + `useFormState()`, `"use client"` Interactivity API islands (`useState`, `useLive`, `useMutation`, `sharedState`), build-time Open Graph cards (`opengraph-image.tsx` or `defineConfig({ meta, style })`), and `output: "static"` + `spacepress export` (HTML, Markdown twins, `llms.txt`, `sitemap.xml`, `_redirects`, and `--subset-fonts`).

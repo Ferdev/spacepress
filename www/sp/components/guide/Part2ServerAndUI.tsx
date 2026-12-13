@@ -39,8 +39,8 @@ export const openRegistration = job({ retries: 2 }, async ({ db }, { id }: { id:
 });
 
 export const scheduleOpening = mutation(
-	{ access: "editor" },
-	async ({ db }, { id }: { id: number }) => {
+	{ access: "editor", input: { id: events.id } },
+	async ({ db }, { id }) => {
 		const event = await db.events.get(id);
 		if (!event) throw new HttpError(404, "not_found", "Event not found");
 		await openRegistration.enqueue({ id }, { delay: 3600, key: "open-" + id });

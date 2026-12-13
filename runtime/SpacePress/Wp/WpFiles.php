@@ -6,6 +6,7 @@ namespace SpacePress\Wp;
 
 use SpacePress\Media\FileStorage;
 use SpacePress\Media\Files;
+use SpacePress\Media\VerifiedDownload;
 
 /**
  * Private files on WordPress: app-scoped rows in `{prefix}sp__files`, bytes in S3 or
@@ -313,12 +314,12 @@ final class WpFiles implements FileStorage {
 		return self::root() . '/' . BrandUpgrade::privateApp( $this->app ) . '/' . $rel;
 	}
 
-	public function stream( string $rel ): \Closure {
+	public function stream( string $rel, ?array $verify = null ): \Closure {
 		if ( str_starts_with( $rel, 's3:' ) ) {
 			if ( ! Uploads::active() ) {
 				throw \SpacePress\Media\S3::unavailable();
 			}
-			return Uploads::store()->stream( substr( $rel, 3 ) );
+			return Uploads::store()->stream( substr( $rel, 3 ), $verify );
 		}
 		if ( Uploads::active() ) {
 			throw new \SpacePress\HttpError( 503, 'uploads_migration_required', 'This file must be migrated before enabling S3 uploads' );
@@ -327,13 +328,20 @@ final class WpFiles implements FileStorage {
 		if ( ! is_file( $path ) ) {
 			throw \SpacePress\HttpError::notFound( 'No such file' );
 		}
-		return static function () use ( $path ): void {
-			$in = fopen( $path, 'rb' );
-			if ( false !== $in ) {
-				fpassthru( $in );
+		// Hold the same descriptor through verification and emission even if the path changes.
+		$in = fopen( $path, 'rb' );
+		if ( false === $in ) {
+			throw \SpacePress\HttpError::notFound( 'No such file' );
+		}
+		if ( null !== $verify ) {
+			$hash = hash_init( 'sha256' );
+			if ( hash_update_stream( $hash, $in ) !== $verify['size'] || hash_final( $hash ) !== $verify['sha256'] || ! rewind( $in ) ) {
 				fclose( $in );
+				throw VerifiedDownload::unavailable();
 			}
-		};
+		}
+
+		return VerifiedDownload::stream( $in );
 	}
 
 	public function apiUrl( string $route ): string {

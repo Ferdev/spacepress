@@ -1,6 +1,6 @@
 import type { PageProps } from "spacepress/app";
 
-// Each case is a computed `metadata` a literal would refuse to build: the page fails, never prints it.
+// Invalid computed metadata fails the page, just as invalid literal metadata fails the build.
 export const metadata = ({ params }: PageProps<"head/[case]">) => {
   const name = params.case;
   if (name === "comment") return { scripts: [{ inline: 'void "<!--";' }] };
@@ -13,7 +13,9 @@ export const metadata = ({ params }: PageProps<"head/[case]">) => {
   if (name === "jsonNested") return { jsonLd: [{ name: "Info", list: [1, { when: new Date(0) }] }] };
   if (name === "robots") return { robots: { maxImagePreview: "huge" } };
   if (name === "graph") return { openGraph: { imageWidth: "1200" } };
-  return { scripts: [{ inline: "void 0;" }] };
+  if (name === "ogImage") return { ogImage: 42 };
+  if (name === "bothImages") return { ogImage: "/fallback.png", openGraph: { image: "/specific.png" } };
+  return { scripts: [{ inline: "void 0;" }], ogImage: undefined };
 };
 
 export default function Case({ params }: PageProps<"head/[case]">) {

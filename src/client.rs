@@ -545,7 +545,7 @@ pub fn types_ts(schema: &Schema, results: &HashMap<String, Ty>) -> String {
             key(&c.key)
         );
     }
-    s.push_str("}\n\nexport interface Globals {\n");
+    s.push_str("}\n\n/** @deprecated Scheduled for removal alongside `global()`. */\nexport interface Globals {\n");
     for g in schema.globals.values() {
         let full = &names.globals[&g.name];
         let _ = writeln!(s, "  {}: {{ row: {full}; patch: {full}Patch }};", key(&g.name));
@@ -965,7 +965,7 @@ pub fn api_d_ts(schema: &Schema) -> String {
         let k_lit = lit(&g.name);
         let _ = writeln!(
             out,
-            "  readonly {k}: {{\n    readonly get: () => LiveGlobalRef<Globals[{k_lit}][\"row\"]>;\n  }};"
+            "  /** @deprecated Scheduled for removal alongside `global()`. */\n  readonly {k}: {{\n    readonly get: () => LiveGlobalRef<Globals[{k_lit}][\"row\"]>;\n  }};"
         );
     }
     for bucket in schema.files.keys() {
@@ -1019,8 +1019,8 @@ pub fn files(
 }
 
 /// The value type used by the backend registry, independently of config exports.
-pub(crate) fn registry_value(c: &Column) -> String {
-    value_ts_with(c, false, &crate::types::json_authored_ty)
+pub(crate) fn registry_value(c: &Column, insert: bool) -> String {
+    value_ts_with(c, insert, &crate::types::json_authored_ty)
 }
 
 /// The runtime half of the typed client (pure MIT under `runtime/client/`), compiled in so the

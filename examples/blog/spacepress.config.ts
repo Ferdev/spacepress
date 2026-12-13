@@ -105,8 +105,7 @@ export const notifyEditors = job({ retries: 3 }, async ({ db }, { commentId }: {
   await db.comments.update(commentId, { notifiedAt: new Date().toISOString() });
 });
 
-export const approveComment = mutation({ access: "editor" }, async ({ db }, { id }: { id: number }) => {
-  if (!Number.isInteger(id)) throw new HttpError(422, "invalid_input", "id must be an integer", "/id");
+export const approveComment = mutation({ access: "editor", input: { id: comments.id } }, async ({ db }, { id }) => {
   const existing = await db.system.comments.get(id);
   if (!existing) throw new HttpError(404, "not_found", `No comment ${id}`);
   return await db.system.comments.update(id, { approved: true });

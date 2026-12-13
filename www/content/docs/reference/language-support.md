@@ -525,7 +525,7 @@ Look up the code from `spacepress check` to see which pattern triggered it and h
 
 Diagnostic `F4101`
 
-Access rules may run read-only `db.query.*` and `db.globals.*.get()` lookups, but writes belong in a hook or action.
+Access rules may run read-only `db.<kind>.list()` lookups, but writes belong in a hook or action.
 
 [Test `tests/fixtures/reject-access-query`](https://github.com/spacefast/spacepress/tree/main/tests/fixtures/reject-access-query)
 
@@ -1205,7 +1205,7 @@ The ability name must be written in place so the build can type the input and re
 
 Diagnostic `F4001`
 
-abilities.call from "spacepress/server/wp" names an ability the build can type: one of the app's own (collections, actions, globals) or one locked in sp/_generated/abilities.json by `spacepress abilities pull --site <url>`. Any other name is refused with the closest known name; pull and commit the lock to call another plugin's ability.
+abilities.call from "spacepress/server/wp" names an ability the build can type: one of the app's own (collections and actions) or one locked in sp/_generated/abilities.json by `spacepress abilities pull --site <url>`. Any other name is refused with the closest known name; pull and commit the lock to call another plugin's ability.
 
 [Test `tests/fixtures/reject-ability-unknown`](https://github.com/spacefast/spacepress/tree/main/tests/fixtures/reject-ability-unknown)
 

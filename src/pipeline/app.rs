@@ -1511,7 +1511,7 @@ fn prebuilt(
 /// `openGraph: { title, description, image, type }` and `twitter: { card }` strings; `links`, a
 /// list of `{ rel, href, type?, hreflang?, title?, sizes?, as?, crossorigin? }` for the head;
 /// `jsonLd`, JSON-LD documents; and `scripts`, script modules or classic scripts the page loads.
-const HELP: &str = "metadata takes title, description, canonical, robots: { index, follow, maxImagePreview }, openGraph, twitter, viewport, themeColor, links, jsonLd and scripts";
+const HELP: &str = "metadata takes title, description, canonical, robots: { index, follow, maxImagePreview }, ogImage, openGraph, twitter, viewport, themeColor, links, jsonLd and scripts";
 const OPEN_GRAPH: &[&str] = &[
     "title",
     "description",
@@ -1648,7 +1648,9 @@ fn metadata_literal(v: &Value, span: Span) -> Result<serde_json::Value, Diag> {
         };
         let value = match (k.as_str(), v) {
             (_, Value::Undef) => continue,
-            ("title" | "description" | "canonical" | "viewport" | "themeColor", Value::Str(s)) => {
+            ("ogImage", Value::Null) => continue,
+            ("ogImage", Value::Asset(file)) => asset_ref(file),
+            ("title" | "description" | "canonical" | "viewport" | "themeColor" | "ogImage", Value::Str(s)) => {
                 serde_json::Value::String(s.to_string())
             }
             ("title", Value::Object(t)) => {
@@ -1720,6 +1722,7 @@ fn metadata_literal(v: &Value, span: Span) -> Result<serde_json::Value, Diag> {
             ),
             ("jsonLd", _) => return Err(bad(JSON_LD_SHAPE)),
             ("scripts", _) => return Err(bad(SCRIPTS_SHAPE)),
+            ("ogImage", _) => return Err(bad("a string, an imported asset or null")),
             ("openGraph", _) => return Err(bad(OPEN_GRAPH_SHAPE)),
             ("twitter", _) => return Err(bad(TWITTER_SHAPE)),
             ("links", _) => return Err(bad(LINK_SHAPE)),
@@ -1742,19 +1745,9 @@ fn search_fields(
     ev: &mut eval::Evaluator,
     ext: &mut extract::Extracted,
 ) -> Result<AppSearch, Diag> {
-    let Value::Object(fields) = v else {
-        return Err(Diag::new(span, "`search` must be an object of fields")
-            .help("write `export const search = { page: integer().default(1), q: text() }`"));
-    };
     let mut out = indexmap::IndexMap::new();
-    for (name, f) in fields.borrow().iter() {
-        let Value::Column(b) = f else {
-            return Err(
-                Diag::new(span, format!("search field `{name}` is {}, not a field", f.describe()))
-                    .help("describe search params with integer(), text(), boolean(), select([...])"),
-            );
-        };
-        let col = extract::input_column(name, b, ev, ext)?;
+    for (name, b) in ev.fields_object(v, span, "`search` must be an object of fields")? {
+        let col = extract::input_column(&name, &b, ev, ext)?;
         if !matches!(
             col.ty,
             crate::schema::ColType::Integer
@@ -1773,7 +1766,7 @@ fn search_fields(
             )
             .help("use integer(), number(), text(), boolean(), date() or select([...])"));
         }
-        out.insert(name.clone(), col);
+        out.insert(name, col);
     }
     Ok(AppSearch { fields: out })
 }

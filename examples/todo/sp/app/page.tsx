@@ -62,17 +62,7 @@ export const search = {
 
 export const metadata = { title: "Workspace" };
 
-interface QueryState {
-  view?: string;
-  bucket?: string;
-  q?: string;
-  task?: number;
-  layout?: string;
-  groupBy?: string;
-  priority?: string;
-  flag?: string;
-  showDone?: string;
-}
+type QueryState = f.infer<typeof search>;
 
 function buildQuery(params: QueryState): string {
   const parts: string[] = [];
@@ -103,33 +93,18 @@ function commentCountFor(taskId: number): number {
 }
 
 export default async function TodoWorkspacePage({
-  search,
+  search: filters,
   db,
-}: PageProps<{
-    view?: string;
-    bucket?: string;
-    q?: string;
-    task?: number;
-    layout?: string;
-    groupBy?: string;
-    priority?: string;
-    flag?: string;
-    showDone?: string;
-  }
->) {
-  const settings = await db.settings.get();
-  const activeView: TodoView = asTodoView(search.view);
-  const activeBucketSlug = search.bucket && search.bucket.trim() !== "" ? search.bucket.trim() : null;
-  const queryText = search.q && search.q.trim() !== "" ? search.q.trim() : null;
-  const selectedTaskId = search.task ?? null;
-  const activeLayout: TodoLayout = asLayout(search.layout, asLayout(settings.defaultLayout, "list"));
-  const boardGroup: TodoBoardGroup = asBoardGroup(
-    search.groupBy,
-    asBoardGroup(settings.defaultBoardGroup, "status"),
-  );
-  const priorityFilter: TodoPriority | null = asOptionalPriority(search.priority);
-  const flagFilter: TodoFlagFilter | null = asOptionalFlagFilter(search.flag);
-  const showDoneColumn = search.showDone === "1";
+}: PageProps<typeof search>) {
+  const activeView: TodoView = asTodoView(filters.view);
+  const activeBucketSlug = filters.bucket && filters.bucket.trim() !== "" ? filters.bucket.trim() : null;
+  const queryText = filters.q && filters.q.trim() !== "" ? filters.q.trim() : null;
+  const selectedTaskId = filters.task ?? null;
+  const activeLayout: TodoLayout = asLayout(filters.layout, "list");
+  const boardGroup: TodoBoardGroup = asBoardGroup(filters.groupBy, "status");
+  const priorityFilter: TodoPriority | null = asOptionalPriority(filters.priority);
+  const flagFilter: TodoFlagFilter | null = asOptionalFlagFilter(filters.flag);
+  const showDoneColumn = filters.showDone === "1";
 
   const signedIn = is_user_logged_in();
   const currentUserId = signedIn ? get_current_user_id() : 0;

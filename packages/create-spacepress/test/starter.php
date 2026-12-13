@@ -40,7 +40,7 @@ function request( string $path, ?array $fields = null ): array {
 
 [$status, $home] = request( '/' );
 eq( 'homepage returns 200', $status, 200 );
-check( 'homepage renders the starter and the global site name', str_contains( $home, 'Make this site yours.' ) && str_contains( $home, 'Field Notes' ) );
+check( 'homepage renders the starter and the configured site title', str_contains( $home, 'Make this site yours.' ) && str_contains( $home, 'Field Notes' ) );
 check( 'homepage links to the latest seeded note', str_contains( $home, 'What to pack' ) );
 $title = static fn ( string $html ): string => preg_match( '#<title>(.*?)</title>#s', $html, $m ) === 1 ? html_entity_decode( trim( $m[1] ) ) : '';
 eq( 'the home page is titled by the site name', $title( $home ), 'Field Notes' );
@@ -60,13 +60,7 @@ foreach ( array(
 
 [, $note] = request( '/notes/first-walk/' );
 eq( 'a note is titled by its own title and the site name', $title( $note ), 'A first walk · Field Notes' );
-// The layout reads the title from the `site` global, as the header does: renaming the site in
-// Site settings renames every page's title.
-\SpacePress\db()->globalUpdate( 'site', array( 'name' => 'Trail Journal' ) );
-[, $renamed] = request( '/notes/first-walk/' );
-eq( 'a renamed site renames the browser title', $title( $renamed ), 'A first walk · Trail Journal' );
-check( 'and the header', str_contains( $renamed, '>Trail Journal</a>' ) );
-\SpacePress\db()->globalUpdate( 'site', array( 'name' => 'Field Notes' ) );
+check( 'the header uses the same site title', str_contains( $note, '>Field Notes</a>' ) );
 
 foreach ( array( '/missing/', '/notes/missing/' ) as $path ) {
 	[$status, $html] = request( $path );
@@ -100,7 +94,7 @@ foreach ( $xpath->query( './/input[@type="hidden"]', $form ) as $input ) {
 }
 foreach ( array(
 	'Ada'                 => 'Hello, Ada!',
-	str_repeat( 'x', 61 ) => 'name must be 1 to 60 characters',
+	str_repeat( 'x', 61 ) => 'name must be at most 60 characters',
 ) as $name => $expected ) {
 	[$status, , $back] = request( $form->getAttribute( 'action' ), $hidden + array( 'name' => $name ) );
 	eq( 'form POST redirects back', $status, 303 );

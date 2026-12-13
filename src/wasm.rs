@@ -1028,7 +1028,7 @@ export const reversed = mutation({ access: "anyone" }, async ({ name }: { name: 
         );
         // An annotated `ctx` with an untyped input needs only the input's type.
         assert!(
-            at(3).starts_with("the input of a query or mutation is its parameter's type"),
+            at(3).starts_with("a query or mutation without input fields needs a parameter type"),
             "{diags:#?}"
         );
         // The 0.3 `(input, ctx)` order is named as such.

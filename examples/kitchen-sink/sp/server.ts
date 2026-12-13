@@ -1,4 +1,4 @@
-import { cron, mutation, query } from "spacepress";
+import { cron, f, mutation, query } from "spacepress";
 import { adminDashboard, adminScreen, adminWidget, item } from "spacepress/admin";
 import { HttpError, parseCsv } from "spacepress/server";
 import {
@@ -6,6 +6,7 @@ import {
   home_url, sanitize_text_field, wp, wp_insert_post,
 } from "spacepress/server/wp";
 import Reservation from "../emails/reservation";
+import { events } from "./schema";
 
 // WordPress hooks exported directly via wp.filter() / wp.action().
 export const excerptMore = wp.filter("excerpt_more", () => " … keep reading on the journal.");
@@ -29,10 +30,13 @@ export const closePastWorkshops = cron("0 6 * * *", async ({ db }) => {
   }
 });
 
-export const bookSeats = mutation({ access: "authenticated" }, async ({ db, user, mail }, { eventId, seats, allergies }: { eventId: number; seats: number; allergies?: string }) => {
-  if (!Number.isInteger(eventId)) throw new HttpError(422, "invalid_input", "eventId must be an integer", "/eventId");
-  if (!Number.isInteger(seats) || seats < 1 || seats > 4) throw new HttpError(422, "invalid_input", "seats must be an integer from 1 to 4", "/seats");
-  if (allergies !== undefined && allergies.length > 200) throw new HttpError(422, "invalid_input", "allergies must be at most 200 characters", "/allergies");
+const reservation = { eventId: events.id };
+const workshop = { id: events.id };
+
+export const bookSeats = mutation({
+  access: "authenticated",
+  input: { ...reservation, seats: f.integer().min(1).max(4), allergies: f.text().max(200).optional() },
+}, async ({ db, user, mail }, { eventId, seats, allergies }) => {
   const event = await db.system.events.get({ id: eventId, status: "published" });
   const member = user;
   if (!member) throw new HttpError(401, "unauthenticated", "Sign in to reserve a seat.");
@@ -47,15 +51,16 @@ export const bookSeats = mutation({ access: "authenticated" }, async ({ db, user
   const allergens = parseCsv(allergies ?? "", ",").flat().map((entry) => sanitize_text_field(entry)).filter((entry) => entry !== "");
   const booking = await db.system.registrations.create({ eventId, memberId: member.id, seats, preferences: { allergens } });
   const kitchen = await db.settings.get();
+  const siteTitle = String(get_option("blogname"));
   const body = mail.render(Reservation, {
     name: account.display_name, workshop: event.title, startsOn: event.startsOn, seats,
-    code: booking.code, url: get_permalink(event.id) || "", kitchen: kitchen.siteTitle,
+    code: booking.code, url: get_permalink(event.id) || "", kitchen: siteTitle,
   });
   await mail.send({
     to: { email: account.user_email, name: account.display_name },
     subject: `Reservation for ${event.title}`,
     html: body.html, text: body.text,
-    from: kitchen.mailFrom ? { email: kitchen.mailFrom, name: kitchen.siteTitle } : null,
+    from: kitchen.mailFrom ? { email: kitchen.mailFrom, name: siteTitle } : null,
     replyTo: kitchen.replyTo,
   });
   return { code: booking.code };
@@ -63,7 +68,11 @@ export const bookSeats = mutation({ access: "authenticated" }, async ({ db, user
 
 // The contact page's form: anyone may write, and the message is mailed to the site's admin address
 // after the request commits. The visitor's address is the Reply-To, never the sender.
-export const contactKitchen = mutation({ access: "anyone", rateLimit: "5/hour" }, async ({ mail }, { email, message }: { email: string; message: string }) => {
+export const contactKitchen = mutation({
+  access: "anyone",
+  rateLimit: "5/hour",
+  input: { email: f.text(), message: f.text() },
+}, async ({ mail }, { email, message }) => {
   if (email.length > 191 || !/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(email)) throw new HttpError(422, "invalid_input", "email must be an email address", "/email");
   if (message.length < 3 || message.length > 2000) throw new HttpError(422, "invalid_input", "message must be 3 to 2000 characters", "/message");
   const sent = await mail.send({
@@ -75,8 +84,7 @@ export const contactKitchen = mutation({ access: "anyone", rateLimit: "5/hour" }
   return { delivery: sent.id };
 });
 
-export const cancelSeats = mutation({ access: "authenticated" }, async ({ db, user }, { eventId }: { eventId: number }) => {
-  if (!Number.isInteger(eventId)) throw new HttpError(422, "invalid_input", "eventId must be an integer", "/eventId");
+export const cancelSeats = mutation({ access: "authenticated", input: reservation }, async ({ db, user }, { eventId }) => {
   const member = user;
   if (!member) throw new HttpError(401, "unauthenticated", "Sign in to cancel a reservation.");
   const existing = await db.system.registrations.get({ eventId, memberId: member.id });
@@ -90,14 +98,12 @@ export const upcoming = query({ access: "editor" }, async ({ db }) => {
   return { rows };
 });
 
-export const closeRegistration = mutation({ access: "editor" }, async ({ db }, { id }: { id: number }) => {
-  if (!Number.isInteger(id)) throw new HttpError(422, "invalid_input", "id must be an integer", "/id");
+export const closeRegistration = mutation({ access: "editor", input: workshop }, async ({ db }, { id }) => {
   const event = await db.events.update(id, { registrationOpen: false });
   return { id: event.id };
 });
 
-export const scheduleAgain = mutation({ access: "editor" }, async ({ db }, { id }: { id: number }) => {
-  if (!Number.isInteger(id)) throw new HttpError(422, "invalid_input", "id must be an integer", "/id");
+export const scheduleAgain = mutation({ access: "editor", input: workshop }, async ({ db }, { id }) => {
   const source = await db.events.get(id);
   if (!source) throw new HttpError(404, "not_found", "Workshop not found.");
   // The same class a week later, as a draft for an editor to review.
@@ -109,49 +115,47 @@ export const scheduleAgain = mutation({ access: "editor" }, async ({ db }, { id 
   return { id: copy.id, startsOn: copy.startsOn };
 });
 
-export const cancelWorkshop = mutation({ access: "admin", destructive: true }, async ({ db }, { id }: { id: number }) => {
-  if (!Number.isInteger(id)) throw new HttpError(422, "invalid_input", "id must be an integer", "/id");
+export const cancelWorkshop = mutation({ access: "admin", destructive: true, input: workshop }, async ({ db }, { id }) => {
   const gone = await db.events.delete(id);
   return { id: gone.id };
 });
 
-export const restoreWorkshop = mutation({ access: "admin" }, async ({ db }, { id }: { id: number }) => {
-  if (!Number.isInteger(id)) throw new HttpError(422, "invalid_input", "id must be an integer", "/id");
+export const restoreWorkshop = mutation({ access: "admin", input: workshop }, async ({ db }, { id }) => {
   const back = await db.events.restore(id);
   return { id: back.id };
 });
 
-export const purgeWorkshop = mutation({ access: "admin", destructive: true }, async ({ db }, { id }: { id: number }) => {
-  if (!Number.isInteger(id)) throw new HttpError(422, "invalid_input", "id must be an integer", "/id");
+export const purgeWorkshop = mutation({ access: "admin", destructive: true, input: workshop }, async ({ db }, { id }) => {
   const gone = await db.events.purge(id);
   return { id: gone.id };
 });
 
-export const workshopHistory = query({ access: "editor" }, async ({ db }, { id }: { id: number }) => {
-  if (!Number.isInteger(id)) throw new HttpError(422, "invalid_input", "id must be an integer", "/id");
+export const workshopHistory = query({ access: "editor", input: workshop }, async ({ db }, { id }) => {
   const list = await db.events.revisions.list(id);
   const first = list.length > 0 ? await db.events.revisions.get(id, list[list.length - 1]!.version) : null;
   const diff = list.length >= 2 ? await db.events.revisions.diff(id, list[list.length - 1]!.version, list[0]!.version) : null;
   return { count: list.length, firstTitle: first?.title ?? null, diff };
 });
 
-export const revertWorkshop = mutation({ access: "editor" }, async ({ db }, { id, version }: { id: number; version: number }) => {
-  if (!Number.isInteger(id)) throw new HttpError(422, "invalid_input", "id must be an integer", "/id");
-  if (!Number.isInteger(version) || version < 1) throw new HttpError(422, "invalid_input", "version must be positive", "/version");
+export const revertWorkshop = mutation({
+  access: "editor",
+  input: { ...workshop, version: f.integer().min(1) },
+}, async ({ db }, { id, version }) => {
   const restored = await db.events.revisions.restore(id, version);
   return { id: restored.id, title: restored.title };
 });
 
 // The banner the layout shows on every page. Clearing the field takes it down.
-export const postAnnouncement = mutation({ access: "editor" }, async ({ db }, { announcement }: { announcement?: string }) => {
-  if (announcement !== undefined && announcement.length > 280) throw new HttpError(422, "invalid_input", "announcement must be at most 280 characters", "/announcement");
+export const postAnnouncement = mutation({
+  access: "editor",
+  input: { announcement: f.text().max(280).optional() },
+}, async ({ db }, { announcement }) => {
   const saved = await db.system.settings.update({ announcement: announcement ? sanitize_text_field(announcement) : null });
   return { announcement: saved.announcement };
 });
 
 // Starts a journal post about a workshop as a WordPress draft, for an editor to finish.
-export const draftRecap = mutation({ access: "editor" }, async ({ db }, { id }: { id: number }) => {
-  if (!Number.isInteger(id)) throw new HttpError(422, "invalid_input", "id must be an integer", "/id");
+export const draftRecap = mutation({ access: "editor", input: workshop }, async ({ db }, { id }) => {
   const event = await db.system.events.get(id);
   if (!event) throw new HttpError(404, "not_found", "Workshop not found.");
   const postId = wp_insert_post({

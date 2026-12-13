@@ -17,7 +17,7 @@ pub const HOST_CONTRACT: u32 = 2;
 pub const RESERVED_PATHS: &[(&str, &str)] = &[
     (
         "/wp-json/spacepress/v1/*",
-        "SpacePress's HTTP API: kinds, globals, actions, files, `/me`, one route on WordPress's REST server. Every answer is `Cache-Control: private, no-store` with `Vary: Origin, Cookie, Authorization`, except file streams and `/openapi.json`",
+        "SpacePress's HTTP API: kinds, actions, files, `/me`, one route on WordPress's REST server. Every answer is `Cache-Control: private, no-store` with `Vary: Origin, Cookie, Authorization`, except file streams and `/openapi.json`",
     ),
     (
         "/identity/*",
@@ -227,7 +227,7 @@ pub fn render_doc() -> String {
     for (path, what) in RESERVED_PATHS {
         out.push_str(&format!("| `{path}` | {what} |\n"));
     }
-    out.push_str(&format!("\nThe app API is `{API_PREFIX}`; actions are `POST {ACTION_PREFIX}<name>`. The generated client runs each kind, action and global operation as the app's WordPress Ability at core's run route, `/wp-json/wp-abilities/v1/abilities/<app>/<name>/run`, and uses the app API for media, revisions, `me`, uploads, file streams, live subscriptions and sign-in: route `/wp-json/*` to WordPress and never cache it. The client is a file of the compiled tree (`client/client.js`); the host chooses the URL it serves it at.\n\n"));
+    out.push_str(&format!("\nThe app API is `{API_PREFIX}`; actions are `POST {ACTION_PREFIX}<name>`. The generated client runs each kind operation and action as the app's WordPress Ability at core's run route, `/wp-json/wp-abilities/v1/abilities/<app>/<name>/run`, and uses the app API for media, revisions, `me`, uploads, file streams, live subscriptions and sign-in: route `/wp-json/*` to WordPress and never cache it. The client is a file of the compiled tree (`client/client.js`); the host chooses the URL it serves it at.\n\n"));
     out.push_str("### Mount and lifecycle\n\n| Call | When |\n|---|---|\n");
     for (call, when) in MOUNT {
         out.push_str(&format!("| `{call}` | {when} |\n"));

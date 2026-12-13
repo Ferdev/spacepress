@@ -427,6 +427,11 @@ fn replaced_field_forms_name_their_replacement() {
             "sp/schema.ts:3:",
         ),
         (
+            "reject-ref-many-projection",
+            "field `saved` cannot reuse a list of relationships",
+            "sp/schema.ts:4:",
+        ),
+        (
             "reject-ref-many-unique",
             "`.unique()` isn't valid on an `f.ref().many()` field",
             "sp/schema.ts:3:",
@@ -1127,6 +1132,7 @@ fn db_globals_read_defaults_and_write_typed_fields() {
     copy(&root().join("tests/fixtures/db-globals"), &tmp);
     let built = first().arg("build").arg(&tmp).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    assert!(String::from_utf8_lossy(&built.stdout).contains("1 deprecated global"));
     // One site, three trusted CLI actions in a row (the global's first write, its second, a json filter).
     let out = wp_eval_json(
         &tmp.join("sp/dist/wp-content"),
@@ -7054,9 +7060,9 @@ fn server_function_mistakes_are_refused_with_the_new_spelling() {
             ".enqueue(",
         ),
         (
-            "import { mutation } from \"spacepress\";\nexport const a = mutation({ input: {} }, async () => 1);",
-            "mutation() has no option `input`",
-            "the input is the handler's parameter type",
+            "import { mutation } from \"spacepress\";\nexport const a = mutation({ input: { title: true } }, async () => 1);",
+            "not a field builder or column",
+            "use a builder",
         ),
         (
             "import { mutation } from \"spacepress\";\nexport const a = mutation({ readonly: true }, async () => 1);",

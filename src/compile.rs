@@ -1646,7 +1646,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 return err_help(
                     root.closure.func.span,
                     format!("{method} in {file} returns {}, not a route response", ret.describe()),
-                    "return { status?: number, headers?: Record<string, string>, body?: string }",
+                    "return a Response, { status?, headers?, body? }, or { download: { filename, size, sha256, ... } }",
                 );
             }
         }
@@ -2497,8 +2497,10 @@ impl<'a, 'p> Compiler<'a, 'p> {
         self.ev.program()
     }
 
-    fn collection_from_query(&mut self, path: &[String], span: Span, module: usize) -> Result<String> {
-        let scope = self.ev.module_scope(module).expect("module evaluated");
+    fn value_from_query(&self, path: &[String], span: Span, module: usize) -> Result<Value> {
+        let Some(scope) = self.ev.module_scope(module) else {
+            return err(span, "import the field or collection value in an evaluated module");
+        };
         let mut v = match scope.lookup(&path[0]) {
             Some(b) => b.value,
             None => return err(span, format!("`{}` isn't defined", path[0])),
@@ -2509,7 +2511,11 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 _ => Value::Undef,
             };
         }
-        match v {
+        Ok(v)
+    }
+
+    fn collection_from_query(&mut self, path: &[String], span: Span, module: usize) -> Result<String> {
+        match self.value_from_query(path, span, module)? {
             Value::Collection(c) => self.table_of(&c, span),
             other => err(
                 span,
@@ -13913,25 +13919,14 @@ impl<'a, 'p> Compiler<'a, 'p> {
             );
         }
         let (php, ty) = match m {
-            "get" => {
-                let mut fields = IndexMap::new();
-                fields.insert("id".to_string(), (Ty::Num, false));
-                fields.insert("bucket".to_string(), (Ty::Str, false));
-                fields.insert("filename".to_string(), (Ty::Str, false));
-                fields.insert("mime".to_string(), (Ty::Str, false));
-                fields.insert("size".to_string(), (Ty::Num, false));
-                fields.insert("ownerId".to_string(), (Ty::Num.nullable(), false));
-                fields.insert("createdAt".to_string(), (Ty::Str, false));
-                fields.insert("url".to_string(), (Ty::Str, false));
-                (
-                    format!(
-                        "\\SpacePress\\Media\\Files::getOrNull({}, (int) ({}))",
-                        php_str(bucket),
-                        id.php
-                    ),
-                    Ty::Obj(fields).nullable(),
-                )
-            }
+            "get" => (
+                format!(
+                    "\\SpacePress\\Media\\Files::getOrNull({}, (int) ({}))",
+                    php_str(bucket),
+                    id.php
+                ),
+                types::file_row().nullable(),
+            ),
             "readText" => (
                 format!(
                     "\\SpacePress\\Media\\Files::readText({}, (int) ({}))",

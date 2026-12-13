@@ -21,10 +21,10 @@ export const recentNotes = query({ access: "anyone" }, async ({ db }) => {
 A server component or helper without a context can import `{ db }` from
 `"spacepress/server"`. The imported handle applies the same visitor rules.
 
-`db.site.get()` checks the `site` global's `access.read` rule. If a page or
-layout can't read it, SpacePress renders the 404 page. If that page also
-fails a read check, SpacePress returns a plain 404. Keep settings a public
-layout needs in a separate global with `read: "anyone"` and restrict updates.
+If a page or layout fails a read access check, SpacePress renders the 404
+page. If that page also fails a read check, SpacePress returns a plain 404.
+Keep public site identity in [`meta`](/docs/core/pages-and-islands#site-identity-and-style)
+so the layout can render it without reading a restricted record.
 
 <Warning title="System reads bypass access rules">
 `db.system` bypasses visitor permissions. Check who can call the function
@@ -46,11 +46,11 @@ the next request, keeping the filters and sort order the same. A `null`
 cursor means the list has ended.
 
 ```ts
-import { query } from "spacepress";
+import { f, query } from "spacepress";
 
 export const noteTitles = query(
-	{ access: "anyone" },
-	async ({ db }, { cursor }: { cursor?: string }) => {
+	{ access: "anyone", input: { cursor: f.text().optional() } },
+	async ({ db }, { cursor }) => {
 		return await db.notes.paginate({
 			columns: { id: true, title: true },
 			orderBy: { publishedAt: "desc" },
@@ -122,7 +122,7 @@ export const recipes = collection({
 });
 ```
 
-`.searchable()` takes `f.text()`, `f.richText()`, `f.email()`, `f.url()` and `f.slug()` fields of a collection or table. It isn't valid on `f.select()`, numbers or other kinds, nor inside a group, repeater or blocks field, a global or a taxonomy.
+`.searchable()` takes `f.text()`, `f.richText()`, `f.email()`, `f.url()` and `f.slug()` fields of a collection or table. It isn't valid on `f.select()`, numbers or other kinds, nor inside a group, repeater or blocks field or a taxonomy.
 
 Access still applies to every search. A reader matches only the rows their read rule returns and only the fields they may read. A word found only in a field hidden from the reader never matches. When a build changes a kind's searchable fields, a queued job rebuilds that kind's index.
 
@@ -146,7 +146,7 @@ Choose a rule for each operation you need to change.
 
 ### Queries inside access rules
 
-Access functions on collections, tables, globals, queries, mutations, routes and file buckets receive a read-only system `db`. Read rows with `db.<kind>.list()` or a global with `db.<global>.get()`. This read rule checks project membership without exposing
+Access functions on collections, tables, queries, mutations, routes and file buckets receive a read-only system `db`. Read rows with `db.<kind>.list()`. This read rule checks project membership without exposing
 the membership table. The other rules still control writes.
 
 ```ts

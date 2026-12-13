@@ -107,6 +107,7 @@ $site = wpSite(
 			'chief'  => 'editor',
 		),
 		'muPlugins' => array(
+			'offline'   => "<?php add_filter( 'sp_fetch_resolve', static fn () => array() );",
 			'secret'    => "<?php define('APPROUTER_HOOK_SECRET', 'hook-secret');",
 			// A CSP plugin that sets up its nonce while scripts are enqueued, and one that prints on
 			// the `wp_print_scripts` action (it must run once a page, not once a script).
@@ -447,17 +448,21 @@ $out       = array(
 	// The same page in SpacePress's own document, which prints its early tags itself.
 	'note plain head'     => $head_of( fetch( "$url/notes/hello/?plain=1" )['body'] ),
 	// Computed metadata a literal would refuse: the page fails (500) and prints none of it.
-	'computed head'       => ( static function () use ( $url ): array {
+	'computed head'       => ( static function () use ( $url, $head_of ): array {
 		$out = array();
-		foreach ( array( 'ok', 'comment', 'close', 'both', 'deferInline', 'badSrc', 'badStrategy', 'jsonFn', 'jsonNested', 'robots', 'graph' ) as $case ) {
+		foreach ( array( 'ok', 'comment', 'close', 'both', 'deferInline', 'badSrc', 'badStrategy', 'jsonFn', 'jsonNested', 'robots', 'graph', 'ogImage' ) as $case ) {
 			$response     = fetch( "$url/head/$case/" );
 			$out[ $case ] = array(
 				$response['status'],
 				str_contains( $response['body'], 'void "<!--"' ) || str_contains( $response['body'], "void '</SCRIPT>'" ) || str_contains( $response['body'], 'javascript:alert' ),
 			);
 		}
-		// The section's layout returned undefined scripts: the root layout's still load.
-		$out['inherited'] = str_contains( fetch( "$url/head/ok/" )['body'], 'dataset.hint' );
+		// An absent card inherits the layout's. An explicit openGraph.image wins on the same page.
+		$card = static fn ( string $body ): ?string => array_column( $head_of( $body )['meta'], 1, 0 )['og:image'] ?? null;
+		$ok   = fetch( "$url/head/ok/" )['body'];
+		$out['inherited']    = str_contains( $ok, 'dataset.hint' );
+		$out['layoutCard']   = $card( $ok );
+		$out['explicitCard'] = $card( fetch( "$url/head/bothImages/" )['body'] );
 		return $out;
 	} )(),
 	'note as editor'      => page( fetch( "$url/notes/hello/", headers: array( $cookie( 'chief' ) ) ) ),
@@ -497,6 +502,10 @@ $out       = array(
 	'guard subscriber'    => page( fetch( "$url/account/", headers: array( $cookie( 'reader' ) ) ) ),
 	'broken'              => page( fetch( "$url/broken/" ) ),
 	'api'                 => array( fetch( "$url/api/notes" )['status'], fetch( "$url/api/notes" )['body'] ),
+	'download failure'    => ( static function () use ( $url ): array {
+		$r = fetch( "$url/downloads/" . str_repeat( '0', 64 ) . '/guide.pdf' );
+		return array( $r['status'], json_decode( $r['body'], true )['code'] ?? null, $r['headers']['cache-control'][0] ?? null, str_contains( $r['body'], 'origin.example.test' ) );
+	} )(),
 	'api method'          => fetch( "$url/api/notes", 'DELETE' )['status'],
 	'home POST'           => array( $home_post['status'], json_decode( $home_post['body'], true )['code'] ?? null ),
 	'query REST POST'     => array( $rest_query_post['status'], json_decode( $rest_query_post['body'], true )['code'] ?? null ),

@@ -830,7 +830,12 @@ fn authored_column(col: &Column, insert: bool) -> Ty {
             fields
                 .values()
                 .filter(|f| !f.hidden)
-                .map(|f| (f.name.clone(), (authored_column(f, false), false)))
+                .map(|f| {
+                    (
+                        f.name.clone(),
+                        (authored_column(f, insert), insert && f.optional_on_insert()),
+                    )
+                })
                 .collect(),
         )
     };
@@ -848,33 +853,7 @@ fn authored_column(col: &Column, insert: bool) -> Ty {
         )))),
         _ => col_base(col, &json_authored_ty, false),
     };
-    let ty = if col.authored_not_null() { base } else { base.nullable() };
-    if insert && matches!(col.ty, ColType::Group | ColType::Repeater | ColType::Blocks) {
-        authored_structured_write(ty)
-    } else {
-        ty
-    }
-}
-
-/// Declaration WriteStructured: nullable members may be omitted, including
-/// nested JSON members; NOT NULL members with defaults remain required.
-fn authored_structured_write(ty: Ty) -> Ty {
-    match ty {
-        Ty::Obj(fields) => Ty::Obj(
-            fields
-                .into_iter()
-                .map(|(key, (ty, optional))| {
-                    let nullable = ty == Ty::Null || matches!(&ty, Ty::Union(parts) if parts.contains(&Ty::Null));
-                    (key, (authored_structured_write(ty), optional || nullable))
-                })
-                .collect(),
-        ),
-        Ty::Array(inner) => Ty::Array(Box::new(authored_structured_write(*inner))),
-        Ty::Tuple(parts) => Ty::Array(Box::new(Ty::union(parts.into_iter().map(authored_structured_write)))),
-        Ty::Map(inner) => Ty::Map(Box::new(authored_structured_write(*inner))),
-        Ty::Union(parts) => Ty::union(parts.into_iter().map(authored_structured_write)),
-        other => other,
-    }
+    if col.authored_not_null() { base } else { base.nullable() }
 }
 
 pub fn columns_insert(columns: &IndexMap<String, Column>, json_ty: &dyn Fn(&Column) -> Ty) -> Ty {
@@ -910,14 +889,13 @@ pub fn action_input(columns: &IndexMap<String, Column>, json_ty: &dyn Fn(&Column
             .values()
             .map(|c| {
                 let base = col_select(c, json_ty, false);
-                let required = c.not_null || c.default.is_some();
-                let t = if c.not_null || c.default.is_some() {
+                // A default fills a missing key but cannot remove an explicit JSON null.
+                let t = if c.default.is_some() && !c.has_null_default() && !c.required && c.inferred.is_none() {
                     base.non_null()
                 } else {
                     base
                 };
-                let t = if required { t } else { t.nullable() };
-                (c.name.clone(), (t, false))
+                (c.name.clone(), (t, c.omit))
             })
             .collect(),
     )
@@ -1075,15 +1053,49 @@ pub fn route_query() -> Ty {
     ])
 }
 
-/// What a route handler returns: a Web `Response` (`Response.json(...)` / `new Response(...)`) or `{ status?, headers?, body? }`.
+/// Web responses, verified public downloads, and ordinary text responses.
 pub fn route_response() -> Ty {
+    // Structural assignments also accept inferred variables with extra fields. Keep
+    // conflicting fields optional-never, just like the authoring declarations.
+    fn variant(required: &[(&str, Ty)], excluded: &[&str]) -> Ty {
+        let Ty::Obj(mut fields) = obj(required) else {
+            unreachable!()
+        };
+        for key in excluded {
+            fields.insert(key.to_string(), (Ty::Never, true));
+        }
+        Ty::Obj(fields)
+    }
+    let download = Ty::union([
+        variant(
+            &[
+                ("filename", Ty::Str),
+                ("sha256", Ty::Str),
+                ("size", Ty::Num),
+                ("bucket", Ty::Str),
+                ("fileId", Ty::Num),
+            ],
+            &["url"],
+        ),
+        variant(
+            &[
+                ("filename", Ty::Str),
+                ("sha256", Ty::Str),
+                ("size", Ty::Num),
+                ("url", Ty::Str),
+            ],
+            &["bucket", "fileId"],
+        ),
+    ]);
     Ty::union([
         Ty::Host(HostTy::Response),
+        variant(&[("download", download)], &["status", "headers", "body"]),
         Ty::Obj(
             [
                 ("status".to_string(), (Ty::Num, true)),
                 ("headers".to_string(), (Ty::Map(Box::new(Ty::Str)), true)),
                 ("body".to_string(), (Ty::Str, true)),
+                ("download".to_string(), (Ty::Never, true)),
             ]
             .into_iter()
             .collect(),
@@ -1169,6 +1181,7 @@ pub fn file_row() -> Ty {
         ("filename", Ty::Str),
         ("mime", Ty::Str),
         ("size", Ty::Num),
+        ("sha256", Ty::Str.nullable()),
         ("ownerId", Ty::Num.nullable()),
         ("createdAt", Ty::Str),
         ("url", Ty::Str),

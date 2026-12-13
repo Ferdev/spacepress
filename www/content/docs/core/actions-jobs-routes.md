@@ -8,8 +8,8 @@ publishedAt: 2026-11-21T09:06:00.000Z
 ---
 ## Server functions
 
-Use `query()` to read data and `mutation()` to write it. SpacePress checks
-the input against the second parameter's type before calling the handler.
+Use `query()` to read data and `mutation()` to write it. SpacePress validates
+the input before passing it to the handler as the second parameter.
 The first parameter supplies the context, including the visitor's `db`.
 
 Put the exports in `sp/server.ts` or another `.ts` file under `sp/` outside
@@ -30,17 +30,43 @@ export const tasks = table({
 	access: { read: "authenticated", create: "authenticated", update: "authenticated" },
 });
 
-export const openTasks = query({ access: "authenticated" }, async ({ db }, { limit }: { limit?: number }) => {
-  return await db.tasks.list({ where: { done: false }, limit: limit ?? 20 });
+const limits = { limit: f.integer().min(1).max(100).default(20) };
+
+export const openTasks = query({ access: "authenticated", input: limits }, async ({ db }, { limit }) => {
+  return await db.tasks.list({ where: { done: false }, limit });
 });
 
-export const completeTask = mutation({ access: "authenticated", idempotent: true }, async ({ db }, { id }: { id: number }) => {
-  return await db.tasks.update(id, { done: true });
-});
+export const completeTask = mutation(
+  { access: "authenticated", idempotent: true, input: { id: tasks.id } },
+  async ({ db }, { id }) => await db.tasks.update(id, { done: true }),
+);
 ```
+
+The same fields define validation, the generated client, OpenAPI and WordPress
+Abilities exposed through MCP. Use a plain object like `limits` to share fields
+across actions. Spread it into a larger input with `{ ...limits, id: tasks.id }`.
+
+The caller may omit `limit`. The handler receives `20` when the caller omits it.
+You can infer both types from the same object.
+
+```ts
+type OpenTasksInput = f.input<typeof limits>; // { limit?: number }
+type OpenTasksArgs = f.infer<typeof limits>;  // { limit: number }
+```
+
+A missing top-level `.optional()` field stays absent. Inside groups and repeater
+items, an omitted optional field becomes `null`. For an action with an existing
+TypeScript contract you can omit `input` and annotate the second parameter,
+such as `async (ctx, { id }: { id: number }) => ...`. Jobs use this annotation form.
+
+Pick only values callers should provide. Reusing `tasks.id` requires an integer.
+It does not check whether that row exists or grant permission to modify it.
+Use the caller's `db` and set the action's own access rule. Access runs before
+input validation. Check permissions that depend on the input inside the handler.
 
 | Option | On | What it does |
 |---|---|---|
+| `input` | both | A map of field builders or column references. Omit it to use the handler annotation. |
 | `access` | both | Who may call it. Default `"editor"`. A function rule can run read-only queries; see [access rules](/docs/core/queries-and-access#declarative-access-rules). |
 | `rateLimit` | both | Calls per user (or per address when signed out), such as `"10/min"`. A mutation open to `"anyone"` defaults to `"30/min"`; `false` turns it off. |
 | `agents` | both | Publish it as an Ability agents can discover. Default `true`. |
@@ -75,10 +101,10 @@ a fresh key.
 Server handlers can import `node:buffer`, `node:crypto`, `node:events`, `node:path`, `node:querystring`, `node:string_decoder`, `node:util`, and `node:zlib`. The bare module names work too. Use `crypto.subtle` and `crypto.getRandomValues` for Web Crypto.
 
 ```ts
-import { query } from "spacepress";
+import { f, query } from "spacepress";
 import { createHash } from "node:crypto";
 
-export const checksum = query({}, (_ctx, { text }: { text: string }) => {
+export const checksum = query({ input: { text: f.text() } }, (_ctx, { text }) => {
 	return createHash("sha256").update(text).digest("hex") as string;
 });
 ```
@@ -98,7 +124,9 @@ creating a task, ask a worker to generate a summary a minute later.
 If the mutation rolls back, the job never runs.
 
 ```ts
+// sp/jobs.ts
 import { job, mutation } from "spacepress";
+import { tasks } from "./server";
 
 export const summarize = job({ retries: 5 }, async ({ db }, { id }: { id: number }) => {
 	const task = await db.tasks.get(id);
@@ -112,8 +140,8 @@ export const summarize = job({ retries: 5 }, async ({ db }, { id }: { id: number
 });
 
 export const addTask = mutation(
-	{ access: "authenticated" },
-	async ({ db }, { title, project }: { title: string; project: number }) => {
+	{ access: "authenticated", input: { title: tasks.title, project: tasks.project } },
+	async ({ db }, { title, project }) => {
 		const row = await db.tasks.create({ title, project });
 		await summarize.enqueue({ id: row.id }, { delay: 60, key: `summary-${row.id}` });
 		return row;
@@ -156,6 +184,16 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
   return { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify(rows) };
 }
 ```
+
+### Verified downloads
+
+A public GET handler can return an attachment from a public file bucket or a remote HTTPS URL. The request path must end in `/<sha256>/<filename>`. Supply a lowercase SHA-256, byte count and safe ASCII filename from a trusted record.
+
+```ts
+return { download: { filename, size, sha256, bucket: "assets", fileId } };
+```
+
+For remote downloads, supply `url` in place of `bucket` and `fileId`. Never forward an arbitrary request URL. SpacePress checks each redirect, verifies the bytes before sending headers and handles HEAD and conditional requests. The runtime controls content type, disposition and caching. Public anonymous downloads opt into immutable caching for a year. Use a separate URL for content that changes.
 
 ## Connectors
 
@@ -207,13 +245,13 @@ export const attachments = files({
 Import the helpers from `spacepress/server` and call them inside a server function. For example, a semicolon-delimited price list can use commas for decimal fractions.
 
 ```ts
-import { query } from "spacepress";
+import { f, query } from "spacepress";
 import { parseCsv, parseMinorUnits, formatMinorUnits, HttpError } from "spacepress/server";
 import type { MoneyFormat } from "spacepress/server";
 
 const euros: MoneyFormat = { scale: 2, decimalSeparator: ",", groupSeparator: "." };
 
-export const previewPrices = query({ access: "editor" }, async (_ctx, { text }: { text: string }) => {
+export const previewPrices = query({ access: "editor", input: { text: f.text() } }, async (_ctx, { text }) => {
   return parseCsv(text, ";").map((row) => {
     const [label, price] = row;
     if (row.length !== 2 || !label || price === undefined) {
