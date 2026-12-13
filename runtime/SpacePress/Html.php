@@ -298,18 +298,18 @@ final class Html {
 		return new self( static fn (): string => JsJobs::runComponent( $component, $props ) );
 	}
 
+	/** Replacement map for {@see self::escape()}. */
+	private const ESCAPE = array(
+		'&' => '&amp;',
+		'<' => '&lt;',
+		'>' => '&gt;',
+		'"' => '&quot;',
+		"'" => '&#x27;',
+	);
+
 	/** `&`, `<`, `>`, `"` and `'`, spelled as react-dom/server spells them. */
 	public static function escape( string $text ): string {
-		return strtr(
-			$text,
-			array(
-				'&' => '&amp;',
-				'<' => '&lt;',
-				'>' => '&gt;',
-				'"' => '&quot;',
-				"'" => '&#x27;',
-			)
-		);
+		return strpbrk( $text, "&<>\"'" ) === false ? $text : strtr( $text, self::ESCAPE );
 	}
 
 	/**
@@ -318,17 +318,116 @@ final class Html {
 	 * (or the lazy children Closure) is placed as it is.
 	 */
 	public static function child( mixed $value ): string {
-		return match ( true ) {
-			null === $value, JsUndefined::Value === $value, is_bool( $value ) => '',
-			is_string( $value ) => self::escape( $value ),
-			is_int( $value ), is_float( $value ), $value instanceof JsBigInt => Js::str( $value ),
-			$value instanceof self => $value->html(),
-			$value instanceof JsArray => implode( '', array_map( self::child( ... ), $value->a ) ),
-			default => throw new JsError(
-				'Objects are not valid as a React child (found: ' . Js::str( $value ) . '). If you meant to render a collection of children, use an array instead.',
-				'Error',
-			),
-		};
+		if ( $value instanceof self ) {
+			return is_string( $value->body ) ? $value->body : ( $value->body )();
+		}
+		if ( is_string( $value ) ) {
+			return self::escape( $value );
+		}
+		if ( null === $value || JsUndefined::Value === $value || is_bool( $value ) ) {
+			return '';
+		}
+		if ( $value instanceof JsArray ) {
+			$out = '';
+			foreach ( $value->a as $item ) {
+				if ( $item instanceof self ) {
+					$out .= is_string( $item->body ) ? $item->body : ( $item->body )();
+				} elseif ( is_string( $item ) ) {
+					$out .= self::escape( $item );
+				} elseif ( null !== $item && JsUndefined::Value !== $item && ! is_bool( $item ) ) {
+					$out .= self::child( $item );
+				}
+			}
+			return $out;
+		}
+		if ( is_int( $value ) || is_float( $value ) ) {
+			return Js::numStr( $value );
+		}
+		if ( $value instanceof JsBigInt ) {
+			return (string) $value;
+		}
+		throw new JsError(
+			'Objects are not valid as a React child (found: ' . Js::str( $value ) . '). If you meant to render a collection of children, use an array instead.',
+			'Error',
+		);
+	}
+
+	/** Typed fast path for a `string | bool | null | undefined` JSX child. */
+	public static function text( mixed $value ): string {
+		return is_string( $value ) ? self::escape( $value ) : '';
+	}
+
+	/** Typed fast path for a `string | number | bool | null | undefined` JSX child. */
+	public static function scalar( mixed $value ): string {
+		if ( is_string( $value ) ) {
+			return self::escape( $value );
+		}
+		if ( is_int( $value ) || is_float( $value ) ) {
+			return Js::numStr( $value );
+		}
+		return '';
+	}
+
+	/** Single-attribute fast path for a statically verified HTML/SVG attribute name. */
+	public static function attr( string $name, mixed $value, bool $allow_bool = false ): string {
+		if ( is_string( $value ) ) {
+			return ' ' . $name . '="' . self::escape( $value ) . '"';
+		}
+		if ( null === $value || JsUndefined::Value === $value || $value instanceof \Closure ) {
+			return '';
+		}
+		if ( is_bool( $value ) ) {
+			return $allow_bool ? ' ' . $name . '="' . ( $value ? 'true' : 'false' ) . '"' : '';
+		}
+		if ( is_int( $value ) || is_float( $value ) ) {
+			return ' ' . $name . '="' . Js::numStr( $value ) . '"';
+		}
+		return ' ' . $name . '="' . self::escape( Js::str( $value ) ) . '"';
+	}
+
+	/** Single-attribute fast path for a statically verified URL attribute name. */
+	public static function url_attr( string $name, mixed $value, bool $drop_empty = false, string $data_media_tag = '' ): string {
+		if ( is_string( $value ) ) {
+			$url = $value;
+		} elseif ( null === $value || JsUndefined::Value === $value || is_bool( $value ) || $value instanceof \Closure ) {
+			return '';
+		} else {
+			$url = Js::str( $value );
+		}
+		if ( $drop_empty && '' === $url ) {
+			return '';
+		}
+		if ( ! self::safeUrl( $url ) && ( '' === $data_media_tag || ! self::safe_data_media_url( $data_media_tag, 'src', $url ) ) ) {
+			return '';
+		}
+		return ' ' . $name . '="' . self::escape( $url ) . '"';
+	}
+
+	/** Single-attribute fast path for a statically verified boolean attribute name. */
+	public static function bool_attr( string $name, mixed $value ): string {
+		if ( null === $value || JsUndefined::Value === $value || $value instanceof \Closure ) {
+			return '';
+		}
+		return Js::truthy( $value ) ? ' ' . $name . '=""' : '';
+	}
+
+	/** Single-attribute fast path for React's overloaded boolean attributes (`capture`, `download`). */
+	public static function overloaded_bool_attr( string $name, mixed $value ): string {
+		if ( null === $value || JsUndefined::Value === $value || false === $value || $value instanceof \Closure ) {
+			return '';
+		}
+		if ( true === $value ) {
+			return ' ' . $name . '=""';
+		}
+		return ' ' . $name . '="' . self::escape( is_string( $value ) ? $value : Js::str( $value ) ) . '"';
+	}
+
+	/** Single-attribute fast path for a dynamic `style` attribute (already narrowed via {@see self::styleOf()}). */
+	public static function style_attr( mixed $value ): string {
+		if ( null === $value || JsUndefined::Value === $value || $value instanceof \Closure ) {
+			return '';
+		}
+		return self::style( $value );
 	}
 
 	/** Children, concatenated when placed. */
@@ -337,7 +436,11 @@ final class Html {
 			static function () use ( $values ): string {
 				$out = '';
 				foreach ( $values as $value ) {
-					$out .= self::child( $value );
+					if ( $value instanceof self ) {
+						$out .= is_string( $value->body ) ? $value->body : ( $value->body )();
+					} else {
+						$out .= self::child( $value );
+					}
 				}
 				return $out;
 			}
@@ -355,8 +458,37 @@ final class Html {
 			static function () use ( $literals, $children ): string {
 				$out = $literals[0];
 				foreach ( $children as $i => $child ) {
-					$out .= self::child( $child );
+					if ( $child instanceof self ) {
+						$out .= is_string( $child->body ) ? $child->body : ( $child->body )();
+					} else {
+						$out .= self::child( $child );
+					}
 					$out .= $literals[ $i + 1 ];
+				}
+				return $out;
+			}
+		);
+	}
+
+	/**
+	 * Interleaved pre-escaped markup strings (even indices) and lazy child values (odd indices).
+	 * Preserves left-to-right argument evaluation order when dynamic markup follows a lazy slot.
+	 */
+	public static function tpl( mixed ...$parts ): self {
+		return new self(
+			static function () use ( $parts ): string {
+				$out = (string) ( $parts[0] ?? '' );
+				$n   = count( $parts );
+				for ( $i = 1; $i < $n; $i += 2 ) {
+					$child = $parts[ $i ];
+					if ( $child instanceof self ) {
+						$out .= is_string( $child->body ) ? $child->body : ( $child->body )();
+					} else {
+						$out .= self::child( $child );
+					}
+					if ( $i + 1 < $n ) {
+						$out .= $parts[ $i + 1 ];
+					}
 				}
 				return $out;
 			}
@@ -735,7 +867,10 @@ final class Html {
 	 */
 	public static function safeUrl( string $url ): bool { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Preserve the existing PHP method name.
 		// Browsers ignore leading and trailing C0 controls and spaces, and tabs and newlines anywhere.
-		$url = (string) preg_replace( '/[\t\n\r]/', '', trim( $url, "\x00..\x20" ) );
+		$url = trim( $url, "\x00..\x20" );
+		if ( strpbrk( $url, "\t\n\r" ) !== false ) {
+			$url = str_replace( array( "\t", "\n", "\r" ), '', $url );
+		}
 		if ( str_starts_with( $url, '//' ) || str_starts_with( $url, '/\\' ) || str_starts_with( $url, '\\' ) ) {
 			return false;
 		}
@@ -755,7 +890,10 @@ final class Html {
 		if ( 'src' !== $attr ) {
 			return false;
 		}
-		$clean   = (string) preg_replace( '/[\t\n\r]/', '', trim( $url, "\x00..\x20" ) );
+		$clean = trim( $url, "\x00..\x20" );
+		if ( strpbrk( $clean, "\t\n\r" ) !== false ) {
+			$clean = str_replace( array( "\t", "\n", "\r" ), '', $clean );
+		}
 		$pattern = match ( $tag ) {
 			'img' => '#^data:image/(?:png|jpe?g|gif|webp|avif|svg\+xml|x-icon|vnd\.microsoft\.icon|bmp);base64,[A-Za-z0-9+/=]+\z#i',
 			'audio' => '#^data:audio/(?:mpeg|ogg|wav|webm|aac|flac);base64,[A-Za-z0-9+/=]+\z#i',

@@ -12,6 +12,25 @@ pub(super) enum Lit<'a> {
     Num(f64),
 }
 
+/// An attribute value on a foldable intrinsic element: literal or dynamic PHP expression.
+#[derive(Clone, Copy)]
+pub(super) enum AttrVal<'a> {
+    Lit(Lit<'a>),
+    Dyn {
+        php: &'a str,
+        ty: &'a crate::types::Ty,
+        pure: bool,
+        /// Precomputed truthy PHP expression when `ty` cannot hold a `\Closure`.
+        truthy_php: Option<&'a str>,
+    },
+}
+
+/// One fragment of a compiled open tag (`<tag ...`), either static markup or a PHP string expression.
+pub(super) enum TagPart {
+    Static(String),
+    Dyn(String),
+}
+
 /// Whether `Html::element` renders `tag` from its attributes and children alone. Form controls
 /// (value and checked handling, attribute order), `pre`/`listing` (a doubled leading newline that
 /// depends on the child) and custom elements (their own attribute rules) are left to it.
@@ -25,6 +44,291 @@ pub(super) fn foldable_tag(tag: &str) -> bool {
 /// HTML void elements, by the exact tag `Html::element` receives.
 pub(super) fn is_void(tag: &str) -> bool {
     VOID.contains(&tag)
+}
+
+/// `<tag` followed by its attributes (static and/or dynamic), as `Html::element` writes them
+/// (without the closing `>` or `/>`); `None` when an attribute's rendering or side-effect/override
+/// semantics stay on `Html::element`.
+pub(super) fn open_tag_parts(tag: &str, attrs: &[(&str, AttrVal<'_>)]) -> Option<Vec<TagPart>> {
+    // `<img src={...}>` can inject `width`/`height`/`srcSet` via `Assets::metaForUrl`, and
+    // `fetchPriority="high"` triggers `Assets::preloadImage`: keep those on `Html::element`.
+    if tag == "img" {
+        if attrs
+            .iter()
+            .any(|(name, _)| matches!(*name, "fetchPriority" | "fetchpriority"))
+        {
+            return None;
+        }
+        let dynamic_src = attrs
+            .iter()
+            .any(|(name, val)| *name == "src" && matches!(val, AttrVal::Dyn { .. }));
+        if dynamic_src {
+            let has_dim = attrs.iter().any(|(name, _)| matches!(*name, "width" | "height"));
+            let has_srcset = attrs.iter().any(|(name, _)| matches!(*name, "srcSet" | "srcset"));
+            if !(has_dim && has_srcset) {
+                return None;
+            }
+        }
+    }
+
+    if attrs.iter().all(|(_, v)| matches!(v, AttrVal::Lit(_))) {
+        let lits: Vec<(&str, Lit)> = attrs
+            .iter()
+            .map(|(n, v)| match v {
+                AttrVal::Lit(l) => (*n, *l),
+                AttrVal::Dyn { .. } => unreachable!(),
+            })
+            .collect();
+        return open_tag(tag, &lits).map(|s| vec![TagPart::Static(s)]);
+    }
+
+    // Repeated attribute names keep first position and last value in PHP array literals; leave
+    // dynamic duplicate names to `Html::element` so evaluation order and override semantics stay exact.
+    for (i, (name, _)) in attrs.iter().enumerate() {
+        if attrs[i + 1..].iter().any(|(other, _)| other == name) {
+            return None;
+        }
+    }
+
+    let mut parts = vec![TagPart::Static(format!("<{tag}"))];
+    for &(name, value) in attrs {
+        match value {
+            AttrVal::Lit(lit) => {
+                if let Some(s) = literal_attr_fragment(tag, name, lit)?
+                    && !s.is_empty()
+                {
+                    parts.push(TagPart::Static(s));
+                }
+            }
+            AttrVal::Dyn {
+                php,
+                ty,
+                pure,
+                truthy_php,
+            } => {
+                dynamic_attr_parts(tag, name, php, ty, pure, truthy_php, &mut parts)?;
+            }
+        }
+    }
+    Some(parts)
+}
+
+/// One literal attribute rendered identically to `Html::attributes` + `Html::attribute`.
+/// Returns `None` when the attribute must stay on `Html::element`, `Some(None)` when skipped,
+/// or `Some(Some(markup))` when rendered.
+fn literal_attr_fragment(tag: &str, name: &str, value: Lit) -> Option<Option<String>> {
+    if matches!(
+        name,
+        "children" | "key" | "ref" | "suppressContentEditableWarning" | "suppressHydrationWarning"
+    ) {
+        return Some(None);
+    }
+    let written = alias(name).unwrap_or(if name == "xlinkHref" { "xlink:href" } else { name });
+    if !written.is_ascii() {
+        return None;
+    }
+    if !safe_ascii_name(written) {
+        return Some(None);
+    }
+    let lower = written.to_ascii_lowercase();
+    let folded = match lower.strip_prefix("xlink:") {
+        Some(rest) => format!("xlink{rest}"),
+        None => lower,
+    };
+    if folded.len() > 2 && folded.starts_with("on") {
+        return Some(None);
+    }
+    if folded == "srcdoc" {
+        return Some(None);
+    }
+    let url = URL.contains(&folded.as_str()) || URL.contains(&folded.strip_prefix("xlink").unwrap_or(&folded));
+    if url
+        && let Lit::Str(text) = value
+        && !super::safe_url(text)
+        && !super::safe_data_media_url(tag, &folded, text)
+    {
+        return Some(None);
+    }
+    Some(Some(attribute(name, value, tag)?))
+}
+
+/// Append fragments for one dynamic attribute, matching `Html::attributes` + `Html::attribute` byte for byte.
+fn dynamic_attr_parts(
+    tag: &str,
+    name: &str,
+    php: &str,
+    ty: &crate::types::Ty,
+    pure: bool,
+    truthy_php: Option<&str>,
+    parts: &mut Vec<TagPart>,
+) -> Option<()> {
+    let push_discard = |parts: &mut Vec<TagPart>| {
+        if !pure {
+            parts.push(TagPart::Dyn(format!("((null === ({php})) ? '' : '')")));
+        }
+    };
+    if matches!(
+        name,
+        "children" | "key" | "ref" | "suppressContentEditableWarning" | "suppressHydrationWarning"
+    ) {
+        push_discard(parts);
+        return Some(());
+    }
+    let written = alias(name).unwrap_or(if name == "xlinkHref" { "xlink:href" } else { name });
+    if !written.is_ascii() {
+        return None;
+    }
+    if !safe_ascii_name(written) {
+        push_discard(parts);
+        return Some(());
+    }
+    let lower = written.to_ascii_lowercase();
+    let folded = match lower.strip_prefix("xlink:") {
+        Some(rest) => format!("xlink{rest}"),
+        None => lower,
+    };
+    if (folded.len() > 2 && folded.starts_with("on")) || folded == "srcdoc" {
+        push_discard(parts);
+        return Some(());
+    }
+    let is_url = URL.contains(&folded.as_str()) || URL.contains(&folded.strip_prefix("xlink").unwrap_or(&folded));
+    if is_url {
+        let drop_empty = name == "src" || (name == "href" && tag != "a");
+        let data_media_tag = if folded == "src" && matches!(tag, "img" | "audio" | "video" | "source") {
+            tag
+        } else {
+            ""
+        };
+        let call = if !drop_empty && data_media_tag.is_empty() {
+            format!("\\SpacePress\\Html::url_attr({}, {php})", super::php_str(written))
+        } else if data_media_tag.is_empty() {
+            format!("\\SpacePress\\Html::url_attr({}, {php}, true)", super::php_str(written))
+        } else {
+            format!(
+                "\\SpacePress\\Html::url_attr({}, {php}, {drop_empty}, {})",
+                super::php_str(written),
+                super::php_str(data_media_tag)
+            )
+        };
+        parts.push(TagPart::Dyn(call));
+        return Some(());
+    }
+    if name.eq_ignore_ascii_case("style") {
+        parts.push(TagPart::Dyn(format!("\\SpacePress\\Html::style_attr({php})")));
+        return Some(());
+    }
+    if matches!(name, "defaultValue" | "defaultChecked" | "innerHTML") {
+        push_discard(parts);
+        return Some(());
+    }
+    if matches!(name, "autoFocus" | "multiple" | "muted") || BOOLEAN.contains(&name) {
+        let attr_name = if matches!(name, "autoFocus" | "multiple" | "muted") {
+            name.to_ascii_lowercase()
+        } else {
+            name.to_string()
+        };
+        if let Some(truthy) = truthy_php {
+            parts.push(TagPart::Dyn(format!(
+                "(({truthy}) ? {} : '')",
+                super::php_str(&format!(" {attr_name}=\"\""))
+            )));
+        } else {
+            parts.push(TagPart::Dyn(format!(
+                "\\SpacePress\\Html::bool_attr({}, {php})",
+                super::php_str(&attr_name)
+            )));
+        }
+        return Some(());
+    }
+    if BOOLEANISH.contains(&name) {
+        if ty.is_str() {
+            parts.push(TagPart::Static(format!(" {name}=\"")));
+            parts.push(TagPart::Dyn(format!("\\SpacePress\\Html::escape({php})")));
+            parts.push(TagPart::Static("\"".to_string()));
+        } else if ty.is_num() {
+            parts.push(TagPart::Static(format!(" {name}=\"")));
+            parts.push(TagPart::Dyn(format!("\\SpacePress\\Js::numStr({php})")));
+            parts.push(TagPart::Static("\"".to_string()));
+        } else if ty.is_bool() {
+            parts.push(TagPart::Static(format!(" {name}=\"")));
+            parts.push(TagPart::Dyn(format!("(({php}) ? 'true' : 'false')")));
+            parts.push(TagPart::Static("\"".to_string()));
+        } else {
+            parts.push(TagPart::Dyn(format!(
+                "\\SpacePress\\Html::attr({}, {php}, true)",
+                super::php_str(name)
+            )));
+        }
+        return Some(());
+    }
+    if matches!(name, "capture" | "download") {
+        if ty.is_str() {
+            parts.push(TagPart::Static(format!(" {name}=\"")));
+            parts.push(TagPart::Dyn(format!("\\SpacePress\\Html::escape({php})")));
+            parts.push(TagPart::Static("\"".to_string()));
+        } else if ty.is_num() {
+            parts.push(TagPart::Static(format!(" {name}=\"")));
+            parts.push(TagPart::Dyn(format!("\\SpacePress\\Js::numStr({php})")));
+            parts.push(TagPart::Static("\"".to_string()));
+        } else if ty.is_bool() {
+            parts.push(TagPart::Dyn(format!(
+                "(({php}) ? {} : '')",
+                super::php_str(&format!(" {name}=\"\""))
+            )));
+        } else {
+            parts.push(TagPart::Dyn(format!(
+                "\\SpacePress\\Html::overloaded_bool_attr({}, {php})",
+                super::php_str(name)
+            )));
+        }
+        return Some(());
+    }
+    if matches!(name, "cols" | "rows" | "size" | "span" | "rowSpan" | "start") {
+        return None;
+    }
+    if name.len() > 2 && name.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("on")) {
+        push_discard(parts);
+        return Some(());
+    }
+    let allow_bool = written
+        .get(..5)
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|p| p == "data-" || p == "aria-");
+    if ty.is_str() {
+        parts.push(TagPart::Static(format!(" {written}=\"")));
+        parts.push(TagPart::Dyn(format!("\\SpacePress\\Html::escape({php})")));
+        parts.push(TagPart::Static("\"".to_string()));
+    } else if ty.is_num() {
+        parts.push(TagPart::Static(format!(" {written}=\"")));
+        parts.push(TagPart::Dyn(format!("\\SpacePress\\Js::numStr({php})")));
+        parts.push(TagPart::Static("\"".to_string()));
+    } else if ty.is_bool() {
+        if allow_bool {
+            parts.push(TagPart::Static(format!(" {written}=\"")));
+            parts.push(TagPart::Dyn(format!("(({php}) ? 'true' : 'false')")));
+            parts.push(TagPart::Static("\"".to_string()));
+        } else {
+            push_discard(parts);
+        }
+    } else if ty.all(|t| {
+        matches!(
+            t,
+            crate::types::Ty::Null | crate::types::Ty::Undefined | crate::types::Ty::Void
+        )
+    }) {
+        push_discard(parts);
+    } else if allow_bool {
+        parts.push(TagPart::Dyn(format!(
+            "\\SpacePress\\Html::attr({}, {php}, true)",
+            super::php_str(written)
+        )));
+    } else {
+        parts.push(TagPart::Dyn(format!(
+            "\\SpacePress\\Html::attr({}, {php})",
+            super::php_str(written)
+        )));
+    }
+    Some(())
 }
 
 /// `<tag` followed by its attributes, as `Html::element` writes them (without the closing `>` or
@@ -41,40 +345,9 @@ pub(super) fn open_tag(tag: &str, attrs: &[(&str, Lit)]) -> Option<String> {
     let mut out = format!("<{tag}");
     // Html::attributes.
     for (name, value) in merged {
-        if matches!(
-            name,
-            "children" | "key" | "ref" | "suppressContentEditableWarning" | "suppressHydrationWarning"
-        ) {
-            continue;
+        if let Some(fragment) = literal_attr_fragment(tag, name, value)? {
+            out.push_str(&fragment);
         }
-        let written = alias(name).unwrap_or(if name == "xlinkHref" { "xlink:href" } else { name });
-        // Html::safeName's pattern admits these ASCII names; anything else is left to it.
-        if !written.is_ascii() {
-            return None;
-        }
-        if !safe_ascii_name(written) {
-            continue;
-        }
-        let lower = written.to_ascii_lowercase();
-        let folded = match lower.strip_prefix("xlink:") {
-            Some(rest) => format!("xlink{rest}"),
-            None => lower,
-        };
-        if folded.len() > 2 && folded.starts_with("on") {
-            continue;
-        }
-        if folded == "srcdoc" {
-            continue;
-        }
-        let url = URL.contains(&folded.as_str()) || URL.contains(&folded.strip_prefix("xlink").unwrap_or(&folded));
-        if url
-            && let Lit::Str(text) = value
-            && !super::safe_url(text)
-            && !super::safe_data_media_url(tag, &folded, text)
-        {
-            continue;
-        }
-        out.push_str(&attribute(name, value, tag)?);
     }
     Some(out)
 }
@@ -578,5 +851,236 @@ mod tests {
         );
         assert!(open_tag("td", &[("rowSpan", Lit::Str("2"))]).is_none());
         assert!(open_tag("p", &[("style", Lit::Str("color:red"))]).is_none());
+    }
+
+    /// Dynamic attributes lowered via `open_tag_parts` render byte-for-byte identically to
+    /// `\SpacePress\Html::element` across all tags, attribute categories, and PHP runtime values.
+    #[test]
+    fn open_tag_parts_dynamic_matches_html_element_in_php() {
+        if std::process::Command::new("php").arg("-v").output().is_err() {
+            return;
+        }
+        use crate::types::Ty;
+
+        let tags = ["div", "a", "area", "svg", "use", "video", "audio", "source", "p", "hr"];
+        let names = [
+            "className",
+            "htmlFor",
+            "tabIndex",
+            "id",
+            "title",
+            "data-x",
+            "aria-hidden",
+            "href",
+            "HREF",
+            "src",
+            "SRC",
+            "action",
+            "formAction",
+            "xlinkHref",
+            "xlink:href",
+            "poster",
+            "cite",
+            "data",
+            "hidden",
+            "disabled",
+            "open",
+            "autoFocus",
+            "multiple",
+            "muted",
+            "draggable",
+            "spellCheck",
+            "contentEditable",
+            "capture",
+            "download",
+            "key",
+            "defaultValue",
+            "defaultChecked",
+            "innerHTML",
+            "strokeWidth",
+            "fillRule",
+            "rowSpan",
+            "cols",
+            "a b",
+            "1x",
+        ];
+        // (ty, php_expr, truthy_override)
+        let typed_values: &[(&str, Ty, &str, Option<&str>)] = &[
+            ("str_empty", Ty::Str, "''", Some("$v !== ''")),
+            ("str_plain", Ty::Str, "'hello'", Some("$v !== ''")),
+            ("str_esc", Ty::Str, "'<&\"\\x27>'", Some("$v !== ''")),
+            ("str_js", Ty::Str, "'javascript:alert(1)'", Some("$v !== ''")),
+            ("str_tab_js", Ty::Str, "\"java\\tscript:x\"", Some("$v !== ''")),
+            ("str_proto", Ty::Str, "'//evil.example'", Some("$v !== ''")),
+            ("str_https", Ty::Str, "'https://ok.example/?a=1&b=2'", Some("$v !== ''")),
+            (
+                "str_data_png",
+                Ty::Str,
+                "'data:image/png;base64,AA=='",
+                Some("$v !== ''"),
+            ),
+            (
+                "str_data_mp4",
+                Ty::Str,
+                "'data:video/mp4;base64,AA=='",
+                Some("$v !== ''"),
+            ),
+            ("num_zero", Ty::Num, "0", Some("\\SpacePress\\Js::truthy($v)")),
+            ("num_neg_zero", Ty::Num, "-0.0", Some("\\SpacePress\\Js::truthy($v)")),
+            ("num_int", Ty::Num, "42", Some("\\SpacePress\\Js::truthy($v)")),
+            ("num_float", Ty::Num, "1.5", Some("\\SpacePress\\Js::truthy($v)")),
+            ("num_nan", Ty::Num, "NAN", Some("\\SpacePress\\Js::truthy($v)")),
+            ("bool_true", Ty::Bool, "true", Some("$v")),
+            ("bool_false", Ty::Bool, "false", Some("$v")),
+            ("dyn_null", Ty::Unknown, "null", None),
+            ("dyn_undef", Ty::Unknown, "\\SpacePress\\JsUndefined::Value", None),
+            ("dyn_true", Ty::Unknown, "true", None),
+            ("dyn_false", Ty::Unknown, "false", None),
+            ("dyn_str", Ty::Unknown, "'a&b'", None),
+            ("dyn_empty", Ty::Unknown, "''", None),
+            ("dyn_js", Ty::Unknown, "' JavaScript:x'", None),
+            ("dyn_num", Ty::Unknown, "7", None),
+            ("dyn_closure", Ty::Unknown, "static fn () => 1", None),
+        ];
+
+        let mut php = String::from("<?php\nrequire $argv[1];\n$mismatches = [];\n$checked = 0;\n");
+        let mut folded_count = 0usize;
+        for &tag in &tags {
+            let suffix = if is_void(tag) { "/>" } else { "></" };
+            let tail = if is_void(tag) {
+                "/>".to_string()
+            } else {
+                format!("></{tag}>")
+            };
+            let _ = suffix;
+            for &name in &names {
+                for (label, ty, val_php, truthy) in typed_values {
+                    let attrs = [(
+                        name,
+                        AttrVal::Dyn {
+                            php: "$v",
+                            ty,
+                            pure: false,
+                            truthy_php: *truthy,
+                        },
+                    )];
+                    let Some(parts) = open_tag_parts(tag, &attrs) else {
+                        continue;
+                    };
+                    folded_count += 1;
+                    let mut expr_parts: Vec<String> = parts
+                        .into_iter()
+                        .map(|p| match p {
+                            TagPart::Static(s) => super::super::php_str(&s),
+                            TagPart::Dyn(d) => d,
+                        })
+                        .collect();
+                    expr_parts.push(super::super::php_str(&tail));
+                    let lowered = expr_parts.join(" . ");
+                    php.push_str(&format!(
+                        "$v = {val_php}; $want = \\SpacePress\\Html::element({}, [{} => $v])->html(); $got = {lowered}; $checked++; if ($want !== $got) {{ $mismatches[] = {} . ': want=' . $want . ' got=' . $got; }}\n",
+                        super::super::php_str(tag),
+                        super::super::php_str(name),
+                        super::super::php_str(&format!("<{tag} {name}={label}>")),
+                    ));
+                }
+            }
+        }
+        // Also test dynamic `img` guards: dynamic `src` without width/height+srcSet must bail;
+        // `fetchPriority` must bail; literal `src` + dynamic `alt` must fold.
+        assert!(
+            open_tag_parts(
+                "img",
+                &[
+                    (
+                        "src",
+                        AttrVal::Dyn {
+                            php: "$s",
+                            ty: &Ty::Str,
+                            pure: true,
+                            truthy_php: None
+                        }
+                    ),
+                    ("alt", AttrVal::Lit(Lit::Str("x"))),
+                ]
+            )
+            .is_none()
+        );
+        assert!(
+            open_tag_parts(
+                "img",
+                &[
+                    ("src", AttrVal::Lit(Lit::Str("/hero.jpg"))),
+                    ("fetchPriority", AttrVal::Lit(Lit::Str("high"))),
+                ]
+            )
+            .is_none()
+        );
+        assert!(
+            open_tag_parts(
+                "img",
+                &[
+                    ("src", AttrVal::Lit(Lit::Str("/hero.jpg"))),
+                    (
+                        "alt",
+                        AttrVal::Dyn {
+                            php: "$a",
+                            ty: &Ty::Str,
+                            pure: true,
+                            truthy_php: None
+                        }
+                    ),
+                ]
+            )
+            .is_some()
+        );
+        // Duplicate dynamic attribute names must bail.
+        assert!(
+            open_tag_parts(
+                "div",
+                &[
+                    (
+                        "id",
+                        AttrVal::Dyn {
+                            php: "$a",
+                            ty: &Ty::Str,
+                            pure: true,
+                            truthy_php: None
+                        }
+                    ),
+                    ("id", AttrVal::Lit(Lit::Str("b"))),
+                ]
+            )
+            .is_none()
+        );
+        php.push_str("echo json_encode(['checked' => $checked, 'mismatches' => $mismatches]);\n");
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("dyn_cases.php");
+        std::fs::write(&script, php).unwrap();
+        let runtime = concat!(env!("CARGO_MANIFEST_DIR"), "/runtime/SpacePress/bootstrap.php");
+        let out = std::process::Command::new("php")
+            .arg(&script)
+            .arg(runtime)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let res: serde_json::Value =
+            serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("bad json ({e}):\n{stdout}"));
+        assert_eq!(res["checked"].as_u64().unwrap() as usize, folded_count);
+        let mismatches = res["mismatches"].as_array().unwrap();
+        assert!(
+            mismatches.is_empty(),
+            "{} mismatches of {}:\n{}",
+            mismatches.len(),
+            folded_count,
+            mismatches
+                .iter()
+                .take(20)
+                .map(|m| m.as_str().unwrap_or(""))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        assert!(folded_count > 5000, "expected >5000 dynamic cases, got {folded_count}");
     }
 }

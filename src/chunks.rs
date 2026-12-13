@@ -1814,6 +1814,7 @@ fn outline_large_variadic_html_calls(code: &mut String, next_helper_id: &mut usi
 
     const TARGETS: &[(&[u8], usize)] = &[
         (b"\\SpacePress\\Html::template(", 1),
+        (b"\\SpacePress\\Html::tpl(", 0),
         (b"\\SpacePress\\Html::children(", 0),
         (b"\\SpacePress\\Html::element(", 2),
     ];
