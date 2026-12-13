@@ -1147,16 +1147,23 @@ final class AppRouter {
 		$id   = (int) ( $row->p[ $spec['primaryKey'] ] ?? 0 );
 		$urls = KindUrls::instance();
 		if ( null !== $urls ) {
+			$can_fast_path = \SpacePress\Extensions::constraintReadsSafe();
 			// Both sides without the home path: under a subdirectory install the request path
 			// starts with it (`/blog/notes/a`), and the item's path never does (`/notes/a`).
 			if ( ! empty( $spec['taxonomy'] ) ) {
-				$term = get_term( $id, $spec['wp']['taxonomy'] );
-				if ( ! $term instanceof \WP_Term ) {
-					return null; }
-				$want = $urls->termPath( $name, $term );
+				$want = $can_fast_path ? $urls->termPathFromRow( $name, $row->p, $spec ) : false;
+				if ( false === $want ) {
+					$term = get_term( $id, $spec['wp']['taxonomy'] );
+					if ( ! $term instanceof \WP_Term ) {
+						return null; }
+					$want = $urls->termPath( $name, $term );
+				}
 			} else {
-				$post = get_post( $id );
-				$want = $post instanceof \WP_Post ? $urls->path( $name, $post ) : null;
+				$want = $can_fast_path ? $urls->pathFromRow( $name, $row->p, $spec ) : false;
+				if ( false === $want ) {
+					$post = get_post( $id );
+					$want = $post instanceof \WP_Post ? $urls->path( $name, $post ) : null;
+				}
 			}
 			$have = '/' . trim( (string) ( $path ?? $this->path() ), '/' );
 			if ( null !== $want && rawurldecode( $have ) !== rawurldecode( $want ) ) {
@@ -1587,7 +1594,7 @@ final class AppRouter {
 					throw new \SpacePress\JsError( '`metadata.jsonLd` must be a JSON-LD object, or a list of them, holding only strings, numbers, booleans, null, arrays and objects', 'TypeError' );
 				}
 			}
-			$meta['jsonLd'] = array_map( static fn ( JsObject $document ): string => (string) Js::jsonStringify( $document ), $list );
+			$meta['jsonLd'] = array_map( static fn ( JsObject $document ): mixed => Js::jsonTree( $document ), $list );
 		}
 		foreach ( array( 'openGraph', 'twitter', 'robots' ) as $group ) {
 			if ( is_array( $meta[ $group ] ?? null ) ) {
@@ -1715,6 +1722,7 @@ final class AppRouter {
 		$template       = null;
 		$title          = null;
 		$out            = array();
+		$seen_json_ld   = array();
 		// `defineConfig({ meta })` first, so the root layout and the page override it field by field.
 		foreach ( array( SiteMeta::defaults(), ...$metadata ) as $meta ) {
 			foreach ( $meta as $key => $value ) {
@@ -1733,13 +1741,27 @@ final class AppRouter {
 					}
 					continue;
 				}
-				if ( ( 'scripts' === $key || 'jsonLd' === $key ) && is_array( $value ) ) {
-					// Each layout's scripts and JSON-LD and the page's all appear, each once, layouts' first.
-					// A JSON-LD document is the same one whatever order its keys are written in.
-					$out[ $key ] = self::once(
-						array( ...( $out[ $key ] ?? array() ), ...array_values( $value ) ),
-						'jsonLd' === $key ? static fn ( mixed $text ): mixed => is_string( $text ) ? self::sorted_keys( json_decode( $text ) ) : $text : null
-					);
+				if ( 'scripts' === $key && is_array( $value ) ) {
+					// Each layout's scripts and the page's all appear, each once, layouts' first.
+					$out[ $key ] = self::once( array( ...( $out[ $key ] ?? array() ), ...array_values( $value ) ) );
+					continue;
+				}
+				if ( 'jsonLd' === $key && is_array( $value ) ) {
+					// Each layout's JSON-LD and the page's all appear, each once, layouts' first.
+					// Keep decoded objects through dedup so json_ld() encodes once without re-parsing.
+					$out['jsonLd'] ??= array();
+					foreach ( $value as $entry ) {
+						$doc = is_string( $entry ) ? json_decode( $entry ) : $entry;
+						if ( ! is_object( $doc ) ) {
+							continue;
+						}
+						$norm = self::sorted_keys( $doc );
+						$sig  = json_encode( $norm, JSON_INVALID_UTF8_SUBSTITUTE ) ?: serialize( $norm ); // phpcs:ignore Universal.Operators.DisallowShortTernary.Found -- An unencodable value still has an identity.
+						if ( ! isset( $seen_json_ld[ $sig ] ) ) {
+							$seen_json_ld[ $sig ] = true;
+							$out['jsonLd'][]      = $doc;
+						}
+					}
 					continue;
 				}
 				if ( 'links' === $key && is_array( $value ) ) {
@@ -2097,8 +2119,8 @@ final class AppRouter {
 	 */
 	private static function json_ld( array $head ): string {
 		$out = '';
-		foreach ( is_array( $head['jsonLd'] ?? null ) ? $head['jsonLd'] : array() as $text ) {
-			$document = is_string( $text ) ? json_decode( $text ) : null;
+		foreach ( is_array( $head['jsonLd'] ?? null ) ? $head['jsonLd'] : array() as $entry ) {
+			$document = is_object( $entry ) ? $entry : ( is_string( $entry ) ? json_decode( $entry ) : null );
 			if ( ! is_object( $document ) ) {
 				continue;
 			}
