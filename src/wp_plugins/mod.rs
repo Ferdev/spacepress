@@ -333,9 +333,9 @@ pub fn digest(bytes: &[u8]) -> String {
 #[cfg(feature = "cli")]
 const MAX_ZIP: u64 = 64 * 1024 * 1024;
 #[cfg(feature = "cli")]
-const DOWNLOAD_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(60);
+const DOWNLOAD_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
 #[cfg(feature = "cli")]
-const DOWNLOAD_TOTAL_TIMEOUT: Duration = Duration::from_secs(120);
+const DOWNLOAD_TOTAL_TIMEOUT: Duration = Duration::from_secs(60);
 #[cfg(feature = "cli")]
 const DOWNLOAD_MIN_ATTEMPT_BUDGET: Duration = Duration::from_secs(5);
 #[cfg(feature = "cli")]
@@ -352,21 +352,27 @@ enum DownloadError {
 }
 
 #[cfg(feature = "cli")]
+fn is_transient_io(io: &io::Error) -> bool {
+    matches!(
+        io.kind(),
+        io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::TimedOut
+            | io::ErrorKind::Interrupted
+            | io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::WouldBlock
+    )
+}
+
+#[cfg(feature = "cli")]
 fn retryable_download_error(error: &ureq::Error) -> bool {
     match error {
         ureq::Error::StatusCode(408 | 429 | 500 | 502 | 503 | 504)
         | ureq::Error::Timeout(_)
         | ureq::Error::ConnectionFailed => true,
-        ureq::Error::Io(io) => matches!(
-            io.kind(),
-            io::ErrorKind::ConnectionReset
-                | io::ErrorKind::ConnectionAborted
-                | io::ErrorKind::BrokenPipe
-                | io::ErrorKind::TimedOut
-                | io::ErrorKind::Interrupted
-                | io::ErrorKind::UnexpectedEof
-                | io::ErrorKind::WouldBlock
-        ),
+        ureq::Error::Io(io) | ureq::Error::Decompress(_, io) => is_transient_io(io),
         _ => false,
     }
 }
@@ -525,6 +531,7 @@ mod tests {
         enum Scripted {
             Status(&'static str, Vec<u8>),
             Truncated { declared_len: usize, partial: Vec<u8> },
+            Gzip { declared_len: usize, body: Vec<u8> },
         }
 
         fn test_plugin() -> Plugin {
@@ -570,6 +577,13 @@ mod tests {
                                 "HTTP/1.1 200 OK\r\nContent-Length: {declared_len}\r\nConnection: close\r\n\r\n"
                             );
                             let _ = conn.write_all(&partial);
+                        }
+                        Scripted::Gzip { declared_len, body } => {
+                            let _ = write!(
+                                conn,
+                                "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {declared_len}\r\nConnection: close\r\n\r\n"
+                            );
+                            let _ = conn.write_all(&body);
                         }
                     }
                 }
@@ -687,6 +701,78 @@ mod tests {
             assert_eq!(hits.load(Ordering::SeqCst), 1);
             assert!(pauses.is_empty());
             assert_eq!(std::fs::read_dir(cache.path()).unwrap().count(), 0);
+        }
+
+        #[test]
+        fn classifies_connection_refused_and_gzip_decompress_errors() {
+            assert!(retryable_download_error(&ureq::Error::Io(io::Error::new(
+                io::ErrorKind::ConnectionRefused,
+                "refused",
+            ))));
+            assert!(retryable_download_error(&ureq::Error::Decompress(
+                "gzip",
+                io::Error::new(io::ErrorKind::UnexpectedEof, "eof"),
+            )));
+            assert!(retryable_download_error(&ureq::Error::Decompress(
+                "gzip",
+                io::Error::new(io::ErrorKind::ConnectionReset, "reset"),
+            )));
+            assert!(!retryable_download_error(&ureq::Error::Decompress(
+                "gzip",
+                io::Error::new(io::ErrorKind::InvalidInput, "corrupt gzip"),
+            )));
+            assert!(!retryable_download_error(&ureq::Error::Io(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "denied",
+            ))));
+        }
+
+        #[test]
+        fn retries_truncated_gzip_body_and_fails_fast_on_corrupt_gzip() {
+            let payload = b"complete gzipped archive payload".to_vec();
+            let expected_sha = digest(&payload);
+            let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            encoder.write_all(&payload).unwrap();
+            let gzipped = encoder.finish().unwrap();
+            let truncated = gzipped[..gzipped.len() / 2].to_vec();
+
+            let (url, hits) = spawn_scripted(vec![
+                Scripted::Gzip {
+                    declared_len: gzipped.len(),
+                    body: truncated,
+                },
+                Scripted::Gzip {
+                    declared_len: gzipped.len(),
+                    body: gzipped,
+                },
+            ]);
+            let cache = tempfile::tempdir().unwrap();
+            let mut pauses = Vec::new();
+            let (path, sha) = acquire_with(&test_plugin(), Some(&expected_sha), cache.path(), &url, &mut |wait| {
+                pauses.push(wait);
+            })
+            .unwrap();
+            assert_eq!(sha, expected_sha);
+            assert_eq!(std::fs::read(&path).unwrap(), payload);
+            assert_eq!(hits.load(Ordering::SeqCst), 2);
+            assert_eq!(pauses, vec![DOWNLOAD_RETRY_BACKOFFS[0]]);
+
+            // Invalid compressed data must fail fast without retrying.
+            let corrupt = b"not a valid gzip stream".to_vec();
+            let (bad_url, bad_hits) = spawn_scripted(vec![Scripted::Gzip {
+                declared_len: corrupt.len(),
+                body: corrupt,
+            }]);
+            let bad_cache = tempfile::tempdir().unwrap();
+            let mut bad_pauses = Vec::new();
+            let err = acquire_with(&test_plugin(), None, bad_cache.path(), &bad_url, &mut |wait| {
+                bad_pauses.push(wait);
+            })
+            .unwrap_err();
+            assert!(err.to_string().contains("download failed"), "{err}");
+            assert!(!err.to_string().contains("attempts"), "{err}");
+            assert_eq!(bad_hits.load(Ordering::SeqCst), 1);
+            assert!(bad_pauses.is_empty());
         }
     }
 }
