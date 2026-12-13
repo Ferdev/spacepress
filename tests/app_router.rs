@@ -402,7 +402,8 @@ fn app_router_serves_pages_on_wordpress() {
             "comment": [500, false], "close": [500, false], "both": [500, false],
             "deferInline": [500, false], "badSrc": [500, false], "badStrategy": [500, false],
             "jsonFn": [500, false], "jsonNested": [500, false], "robots": [500, false], "graph": [500, false],
-            "inherited": true
+            "ogImage": [500, false], "inherited": true,
+            "layoutCard": format!("{base}/layout.png"), "explicitCard": format!("{base}/specific.png")
         })
     );
     assert!(
@@ -1810,6 +1811,7 @@ fn refuses_route_shapes_and_exports_with_a_fix() {
             "{ openGraph: { image: 1 } }",
             "`metadata.openGraph` must be { title?, description?",
         ),
+        ("{ ogImage: 42 }", "`metadata.ogImage` must be a string"),
         ("{ openGraph: { imageWidth: 12.5 } }", "`metadata.openGraph` must be"),
         (
             "{ openGraph: { imageWidth: \"1200\" } }",
@@ -6594,7 +6596,7 @@ fn modern_asset_pipeline_works_end_to_end_on_wordpress() {
     .unwrap();
     std::fs::write(
         project.join("sp/app/page.tsx"),
-        "import { Image } from \"spacepress/app\";\nimport \"./small.css\";\nimport \"./large.css\";\nimport heroUrl from \"./hero.png\";\nimport heroMeta from \"./hero.png?meta\";\nimport heroInline from \"./hero.png?inline\";\nimport rawNote from \"./note.txt?raw\";\nimport standaloneCssUrl from \"./standalone.css?url\";\nimport clientScriptUrl from \"./client.js?url\";\nimport iconUrl from \"../components/icon.svg\";\nimport { Badge } from \"../components/Badge\";\nexport const metadata = {\n  openGraph: { image: heroUrl },\n  links: [{ rel: \"icon\", href: iconUrl, type: \"image/svg+xml\" }],\n  scripts: [clientScriptUrl],\n};\nexport default function Home() {\n  return (\n    <main data-raw={rawNote} data-css-url={standaloneCssUrl}>\n      <Image className=\"priority-img\" src={heroMeta} alt=\"Hero\" priority />\n      <Image className=\"lazy-img\" src={heroUrl} alt=\"Lazy\" />\n      <img className=\"plain-img\" src={heroUrl} alt=\"Plain\" />\n      <img className=\"inline-img\" src={heroInline} alt=\"Inline\" />\n      <Badge />\n    </main>\n  );\n}\n",
+        "import { Image } from \"spacepress/app\";\nimport \"./small.css\";\nimport \"./large.css\";\nimport heroUrl from \"./hero.png\";\nimport heroMeta from \"./hero.png?meta\";\nimport heroInline from \"./hero.png?inline\";\nimport rawNote from \"./note.txt?raw\";\nimport standaloneCssUrl from \"./standalone.css?url\";\nimport clientScriptUrl from \"./client.js?url\";\nimport iconUrl from \"../components/icon.svg\";\nimport { Badge } from \"../components/Badge\";\nexport const metadata = {\n  ogImage: heroUrl,\n  links: [{ rel: \"icon\", href: iconUrl, type: \"image/svg+xml\" }],\n  scripts: [clientScriptUrl],\n};\nexport default function Home() {\n  return (\n    <main data-raw={rawNote} data-css-url={standaloneCssUrl}>\n      <Image className=\"priority-img\" src={heroMeta} alt=\"Hero\" priority />\n      <Image className=\"lazy-img\" src={heroUrl} alt=\"Lazy\" />\n      <img className=\"plain-img\" src={heroUrl} alt=\"Plain\" />\n      <img className=\"inline-img\" src={heroInline} alt=\"Inline\" />\n      <Badge />\n    </main>\n  );\n}\n",
     )
     .unwrap();
 
@@ -6698,7 +6700,7 @@ fn modern_asset_pipeline_works_end_to_end_on_wordpress() {
         client_icon.contains("/wp-content/plugins/spacepress-app-modernassets/sp/app/assets/icon-"),
         "{client_icon}"
     );
-    // Static metadata asset imports (.js?url in scripts, icon in links, hero in openGraph.image) resolve to wp-content/.
+    // Static metadata asset imports (.js?url in scripts, icon in links, hero in ogImage) resolve to wp-content/.
     let scripts = seen["scripts"].as_array().unwrap();
     assert_eq!(scripts.len(), 1, "{seen}");
     assert!(

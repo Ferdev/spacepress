@@ -92,7 +92,7 @@ Run `npm run status` in the project directory to check the site. Run `npm run st
 <File name=".mcp.json" />
 </FileTree>
 
-- `spacepress.config.ts` defines a synced `notes` collection and a `site` global.
+- `spacepress.config.ts` defines a synced `notes` collection and the site title in `meta.title`.
 - `sp/server.ts` exports the [`greet` mutation](/docs/core/actions-jobs-routes#server-functions). The [home page form](/docs/core/pages-and-islands#forms-that-post-to-an-action) submits to it.
 - `sp/app/notes/[slug]/page.tsx` renders one note. `sp/app/account/page.tsx` requires a signed-in visitor.
 - `content/notes/` holds the [Markdown files that sync with WordPress](/docs/integrations/markdown-sync).

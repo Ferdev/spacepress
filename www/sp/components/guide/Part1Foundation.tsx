@@ -20,7 +20,7 @@ export const claps = table({
 	access: { read: "anyone", create: "admin", update: "admin", delete: "admin" },
 });
 
-export default defineConfig({ name: "editorial" });`;
+export default defineConfig({ name: "editorial", meta: { title: "Editorial" } });`;
 
 const MIGRATION_BASE_GUIDE = `import { table, defineConfig, f } from "spacepress";
 
@@ -132,7 +132,7 @@ export function Part1Foundation() {
         <h2>Storage and migrations<HeadingAnchor id="data-modeling" label="Storage and migrations" /></h2>
         <p>
           Use <code>collection()</code> when editors need WordPress publishing features. Use <code>extend()</code> to
-          add fields to existing WordPress posts or pages. For a single set of site settings, use <code>global()</code>.
+          add fields to existing WordPress posts or pages. Set the public site title and description in <code>spacepress.config.ts</code> under <code>meta</code>.
           Choose <code>table()</code> when you need SQL columns and indexes, as the clap counter does.
         </p>
         <h3>Add a field to an existing table</h3>

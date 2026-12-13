@@ -10,18 +10,18 @@ Every `spacepress build` writes two things a frontend can import from `sp/_gener
 
 | File | What it is | Use it from |
 |---|---|---|
-| `api.js` / `api.d.ts` (`#sp/api`) | Typed references: `api.<kind>.list(query)`, `api.<kind>.get(id, query)`, `api.<query>(input)`, `api.<mutation>`, `api.<global>.get()`, `api.<bucket>` | `"use client"` islands with `useLive(api.<kind>.list(...))`, `useMutation(api.<name>)` and `uploadFile(api.<bucket>, file)` from `"spacepress/react"`, and external React apps |
-| `client/` | A dependency-free `fetch` client: `createClient(options)` for kinds, actions, globals, media, revisions, uploads, sign-in and live subscriptions; `react.ts` with `createHooks(React)` | Next.js, Vite, Astro, Node, Bun, Deno, mobile |
+| `api.js` / `api.d.ts` (`#sp/api`) | Typed references: `api.<kind>.list(query)`, `api.<kind>.get(id, query)`, `api.<query>(input)`, `api.<mutation>`, `api.<bucket>` | `"use client"` islands with `useLive(api.<kind>.list(...))`, `useMutation(api.<name>)` and `uploadFile(api.<bucket>, file)` from `"spacepress/react"`, and external React apps |
+| `client/` | A dependency-free `fetch` client: `createClient(options)` for kinds, actions, media, revisions, uploads, sign-in and live subscriptions; `react.ts` with `createHooks(React)` | Next.js, Vite, Astro, Node, Bun, Deno, mobile |
 
 ## How calls reach WordPress
 
-Each kind's `list`, `get`, `create`, `update`, `delete`, pagination and staged steps, each query and mutation (`client.actions.<name>`), and each global's reads and writes run as one of the app's WordPress Abilities through core's run route:
+Each kind's `list`, `get`, `create`, `update`, `delete`, pagination and staged steps and each query and mutation (`client.actions.<name>`) run as one of the app's WordPress Abilities through core's run route:
 
 ```text
 /wp-json/wp-abilities/v1/abilities/<app>/<name>/run
 ```
 
-`client.posts.list()` runs `<app>/posts-list`, `client.actions.rate()` runs `<app>/rate`, and a global's `get()` runs `<app>/global-<name>-get`. WordPress checks each ability's input schema, permission and output. Run answers are `private, no-store`.
+`client.posts.list()` runs `<app>/posts-list` and `client.actions.rate()` runs `<app>/rate`. WordPress checks each ability's input schema, permission and output. Run answers are `private, no-store`.
 
 The app API under `/wp-json/spacepress/v1/` carries the rest: `count()` and live subscriptions, media, revisions, soft-delete `restore` and `purge`, `auth.me()`, uploads, file downloads, sign-in, the schema, and every call on a kind that has no abilities, such as a taxonomy. Route all of `/wp-json/*` to WordPress and never cache it.
 

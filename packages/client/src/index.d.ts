@@ -223,6 +223,7 @@ export type BoundClient<TApp extends AppDefinition = AppDefinition> = {
         : (input: I) => Promise<O>
       : (input?: Record<string, unknown>) => Promise<unknown>;
   };
+  /** @deprecated Scheduled for removal alongside `global()`. */
   readonly globals: {
     readonly [K in keyof NonNullable<TApp["globals"]>]: NonNullable<TApp["globals"]>[K] extends {
       row: infer R;

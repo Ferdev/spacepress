@@ -20,7 +20,7 @@ export interface LiveActionQueryRef<T = unknown> {
   readonly __type?: T;
 }
 
-/** Typed descriptor returned by `api.<global>.get()` from `#sp/api`. */
+/** @deprecated Scheduled for removal alongside `global()`. */
 export interface LiveGlobalRef<T = unknown> {
   readonly __sp: "global";
   readonly name: string;
