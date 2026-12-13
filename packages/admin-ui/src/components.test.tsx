@@ -387,6 +387,88 @@ describe("@spacepress/admin-ui components", () => {
     await waitFor(() => expect(sent).toEqual([{ status: "scheduled" }]));
   });
 
+  test("a derived slug changes only on request, and invalid input blocks the navigation guard", async () => {
+    const sent: unknown[] = [];
+    const states: DocumentChangeHandle[] = [];
+    const row = { id: 1, headline: "Journal", handle: "first" };
+    const client = makeClient((req) => {
+      if (req.method === "PATCH") {
+        sent.push(req.body);
+        Object.assign(row, req.body);
+      }
+      return { status: 200, headers: {}, body: { data: { ...row } } };
+    });
+    const collection = {
+      ...NOTES,
+      kindType: "table",
+      title: "headline",
+      slug: "handle",
+      columns: columns({
+        headline: { type: "text", label: "Title" },
+        handle: { type: "slug", source: "headline", notNull: true, help: "Short identifier" },
+      }),
+    };
+    const user = userEvent.setup();
+    render(
+      <AdminClientProvider client={client}>
+        <EditDocumentView collection={collection} id="1" onChangeState={(state) => states.push(state)} />
+      </AdminClientProvider>,
+    );
+    const title = await screen.findByRole("textbox", { name: "Title" });
+    const slug = screen.getByRole("textbox", { name: "Handle" });
+    expect(slug).not.toBeRequired();
+    expect(slug).toHaveAccessibleDescription("Short identifier");
+    await user.clear(title);
+    await user.type(title, "Café by the river");
+    expect(slug).toHaveValue("first");
+    const save = screen.getByRole("button", { name: "Save changes" });
+    await user.click(save);
+    await waitFor(() => expect(sent).toEqual([{ headline: "Café by the river" }]));
+    expect(await screen.findByText("Saved.")).toBeVisible();
+    await user.type(slug, "!");
+    expect(screen.queryByText("Saved.")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("single hyphens");
+    expect(save).toBeDisabled();
+    expect(states.at(-1)).toMatchObject({ valid: false, dirty: true });
+    await expect(states.at(-1)?.save()).rejects.toThrow("Fix errors");
+    await user.click(screen.getByRole("button", { name: "Use Title" }));
+    expect(slug).toHaveValue("cafe-by-the-river");
+    expect(states.at(-1)).toMatchObject({ valid: true });
+    await user.click(save);
+    await waitFor(() => expect(sent).toEqual([
+      { headline: "Café by the river" },
+      { handle: "cafe-by-the-river" },
+    ]));
+  });
+
+  test("new records allow server-generated slugs while unrelated text keeps its own rules", async () => {
+    const sent: unknown[] = [];
+    const client = makeClient((req) => {
+      sent.push(req.body);
+      return { status: 201, headers: {}, body: { data: { id: 1 } } };
+    });
+    const collection = {
+      ...NOTES,
+      slug: "handle",
+      columns: columns({
+        title: { type: "text" },
+        handle: { type: "slug", source: "title", notNull: true },
+        slug: { type: "text" },
+      }),
+    };
+    const user = userEvent.setup();
+    render(
+      <AdminClientProvider client={client}>
+        <NewDocumentView collection={collection} onCreated={() => {}} />
+      </AdminClientProvider>,
+    );
+    await user.type(screen.getByRole("textbox", { name: "Title" }), "My note");
+    await user.type(screen.getByRole("textbox", { name: "Slug" }), "Garden slug!");
+    expect(screen.getByRole("textbox", { name: "Handle" })).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Create Note" }));
+    await waitFor(() => expect(sent).toEqual([{ title: "My note", slug: "Garden slug!" }]));
+  });
+
   test("authored status and publishedAt fields retain their own defaults and optional controls", async () => {
     const sent: unknown[] = [];
     const client = makeClient((req) => {
@@ -409,7 +491,7 @@ describe("@spacepress/admin-ui components", () => {
       </AdminClientProvider>,
     );
     expect(screen.queryByText("Publishing")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Published At")).toHaveAttribute("type", "datetime-local");
+    expect(screen.getByRole("button", { name: /Published At/ })).toHaveTextContent("Set date and time");
     const status = screen.getByRole("combobox", { name: "Status" });
     expect(status).toHaveTextContent("scheduled");
     await user.click(status);
@@ -555,7 +637,8 @@ describe("@spacepress/admin-ui components", () => {
 
     // Delete with confirmation dialog
     const betaRow = screen.getByRole("row", { name: /Beta/ });
-    await user.click(within(betaRow).getByRole("button", { name: "Delete" }));
+    await user.click(within(betaRow).getByRole("button", { name: /^Actions for / }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
     const dialog = screen.getByRole("alertdialog");
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(deleted).toEqual(["2"]));
@@ -1139,21 +1222,21 @@ describe("@spacepress/admin-ui components", () => {
     expect(formSubmitted).toBe(0);
   });
 
-  test("CollectionList delete dialog focuses Cancel, closes on Escape restoring focus, refreshes on partial delete, and filters unsafe _link", async () => {
+  test("CollectionList delete dialog focuses Cancel, closes on Escape restoring focus, refreshes on partial delete, and limits View to published post links", async () => {
     let rows: Row[] = [
       {
         id: 1,
         title: "Alpha",
         slug: "alpha",
-        status: "published",
-        _link: "https://example.test/alpha",
+        status: "publish",
+        link: "https://example.test/alpha",
       },
       {
         id: 2,
         title: "Beta",
         slug: "beta",
         status: "draft",
-        _link: "javascript:alert(1)",
+        link: "https://example.test/beta",
       },
     ];
     const client = makeClient((req) => {
@@ -1164,17 +1247,17 @@ describe("@spacepress/admin-ui components", () => {
       if (req.method === "DELETE" && req.path.endsWith("/2")) {
         return { status: 500, headers: {}, body: { message: "Locked record" } };
       }
-      if (req.path.startsWith("/spacepress/v1/articles?")) {
-        return { status: 200, headers: {}, body: { data: rows } };
+      if (req.path.startsWith("/wp/v2/articles?")) {
+        return { status: 200, headers: {}, body: rows };
       }
       return { status: 404, headers: {}, body: {} };
-    });
+    }, { native: { articles: { path: "/wp/v2/articles", postType: "articles", terms: {} } } });
 
     const user = userEvent.setup();
     render(
       <AdminClientProvider client={client}>
         <CollectionList
-          collection={SAMPLE_COLLECTION}
+          collection={{ ...SAMPLE_COLLECTION, kindType: "post" }}
           query={{ page: 1, perPage: 20 }}
           onQueryChange={() => undefined}
           onCreate={() => undefined}
@@ -1184,16 +1267,23 @@ describe("@spacepress/admin-ui components", () => {
     );
 
     const alphaRow = await screen.findByRole("row", { name: /Alpha/ });
-    expect(within(alphaRow).getByRole("link", { name: /^View\b/ })).toHaveAttribute(
+    const trigger = within(alphaRow).getByRole("button", { name: "Actions for Alpha" });
+    trigger.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(await screen.findByRole("menuitem", { name: /^View\b/ })).toHaveAttribute(
       "href",
       "https://example.test/alpha",
     );
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(trigger).toHaveFocus());
     const betaRow = screen.getByRole("row", { name: /Beta/ });
-    expect(within(betaRow).queryByRole("link", { name: /^View\b/ })).not.toBeInTheDocument();
-
-    // Open delete confirmation dialog: Cancel receives focus, Escape closes and restores focus.
-    const deleteTrigger = within(betaRow).getByRole("button", { name: "Delete" });
+    const deleteTrigger = within(betaRow).getByRole("button", { name: "Actions for Beta" });
     await user.click(deleteTrigger);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryByRole("menuitem", { name: /^View\b/ })).not.toBeInTheDocument();
+
+    // The trigger outlives the menu, so Cancel can return focus to the row.
+    await user.click(within(menu).getByRole("menuitem", { name: "Delete" }));
 
     const dialog = screen.getByRole("alertdialog", { name: "Delete Article" });
     const cancelBtn = within(dialog).getByRole("button", { name: "Cancel" });
@@ -1354,7 +1444,8 @@ describe("@spacepress/admin-ui components", () => {
     render(<PagedHarness />);
 
     const deleteRow = async (row: HTMLElement) => {
-      await user.click(within(row).getByRole("button", { name: "Delete" }));
+      await user.click(within(row).getByRole("button", { name: /^Actions for / }));
+      await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
       const dialog = screen.getByRole("alertdialog", { name: "Delete Article" });
       await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     };
@@ -1424,7 +1515,8 @@ describe("@spacepress/admin-ui components", () => {
     );
 
     const row = await screen.findByRole("row", { name: /Alpha/ });
-    await user.click(within(row).getByRole("button", { name: "Delete" }));
+    await user.click(within(row).getByRole("button", { name: /^Actions for / }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
     const dialogBackdrop = screen.getByRole("alertdialog", { name: "Delete Article" });
     await user.click(within(dialogBackdrop).getByRole("button", { name: "Delete" }));
 

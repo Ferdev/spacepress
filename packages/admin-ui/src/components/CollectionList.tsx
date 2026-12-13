@@ -1,17 +1,21 @@
+import { moreHorizontal } from "@wordpress/icons";
 import {
   AlertDialog,
   Badge,
   Button,
   Checkbox,
   EmptyState,
+  Icon,
   Input,
   Link,
+  Menu,
   Notice,
   Popover,
   Tabs,
 } from "@wordpress/ui";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { buttonProps } from "./buttonProps.js";
 import { formatErrorMessage, type ListResult, type SpacepressAdminClient } from "../client.js";
 import {
   allowed,
@@ -191,7 +195,7 @@ function renderCellValue(id: string, col: Column | undefined, value: unknown): R
   if (col.type === "date" || col.type === "timestamp" || col.type === "datetime") {
     return <span className="sp-ui-cell-muted">{formatDate(value)}</span>;
   }
-  if (id === "slug" || col.type === "url" || col.type === "email") {
+  if (col.type === "slug" || col.type === "url" || col.type === "email") {
     const textVal = formatCellText(value);
     return textVal === "—" ? (
       <span className="sp-ui-cell-muted">—</span>
@@ -341,6 +345,52 @@ function ListSearch({
   );
 }
 
+function RowActions({
+  title,
+  link,
+  onEdit,
+  onDelete,
+}: {
+  title: string;
+  link?: string;
+  onEdit: () => void;
+  onDelete?: (trigger: HTMLButtonElement | null) => void;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <Menu.Root>
+      <Menu.Trigger
+        ref={trigger}
+        aria-label={`Actions for ${title}`}
+        render={<Button type="button" {...buttonProps("ghost", "compact", "sp-ui-row-actions")} />}
+      >
+        <Icon icon={moreHorizontal} size={20} aria-hidden />
+      </Menu.Trigger>
+      <Menu.Popup
+        className="sp-ui-root sp-ui-menu"
+        positioner={<Menu.Positioner align="end" />}
+      >
+        <Menu.Item onClick={onEdit}>
+          <Menu.ItemLabel>Edit</Menu.ItemLabel>
+        </Menu.Item>
+        {link && (
+          <Menu.LinkItem href={link} openInNewTab rel="noopener noreferrer">
+            <Menu.ItemLabel>View</Menu.ItemLabel>
+          </Menu.LinkItem>
+        )}
+        {onDelete && (
+          <>
+            <Menu.Separator />
+            <Menu.Item className="sp-ui-delete" onClick={() => onDelete(trigger.current)}>
+              <Menu.ItemLabel>Delete</Menu.ItemLabel>
+            </Menu.Item>
+          </>
+        )}
+      </Menu.Popup>
+    </Menu.Root>
+  );
+}
+
 export function CollectionListLoading({ title }: { title: string }) {
   return (
     <div className="sp-ui-root sp-ui-page" aria-busy="true">
@@ -405,8 +455,6 @@ export function CollectionListView({
   const isNative = Boolean(client.nativeConfig(c.name));
   const canCreate = allowed(c.access.create, client.role);
   const canDelete = allowed(c.access.delete, client.role);
-  const actionWidth = canDelete ? 224 : 140;
-  const selectionWidth = canDelete ? 52 : 0;
 
   const titleField = c.title && c.title in c.columns ? c.title : c.primaryKey;
   const defaultSecondaryColumns = useMemo(
@@ -428,6 +476,11 @@ export function CollectionListView({
     }
     return defaultSecondaryColumns;
   }, [visibleColumns, titleField, availableSecondaryColumns, defaultSecondaryColumns]);
+
+  const implicitDate = !c.ui?.defaultColumns && !isViewModified &&
+    secondaryColumns.length === 2 && secondaryColumns[0] === "status" &&
+    secondaryColumns[1] === defaultSecondaryColumns[1] &&
+    (isNative || c.columns.status?.system || c.columns.publishedAt?.system);
 
   const toggleColumn = (colId: string) => {
     if (!onVisibleColumnsChange) return;
@@ -525,11 +578,8 @@ export function CollectionListView({
         <div className="sp-ui-toolbar-right">
           {canDelete && visibleSelected.length > 0 ? (
             <Button
-              tone="neutral"
-              variant="minimal"
-              size="compact"
               type="button"
-              className="sp-ui-btn sp-ui-btn-danger sp-ui-btn-sm"
+              {...buttonProps("danger", "compact")}
               onClick={(e) =>
                 openConfirmDelete(
                   rows.filter((r) => selected.has(rowId(r))),
@@ -544,9 +594,7 @@ export function CollectionListView({
             <Popover.Trigger
               render={
                 <Button
-                  tone="neutral"
-                  size="compact"
-                  className="sp-ui-btn sp-ui-btn-secondary sp-ui-btn-sm"
+                  {...buttonProps("secondary", "compact")}
                 />
               }
             >
@@ -606,12 +654,9 @@ export function CollectionListView({
               {onResetView ? (
                 <div className="sp-ui-view-config-footer">
                   <Button
-                    tone="neutral"
-                    variant="minimal"
-                    size="compact"
                     focusableWhenDisabled={false}
                     type="button"
-                    className="sp-ui-btn sp-ui-btn-ghost sp-ui-btn-sm"
+                    {...buttonProps("ghost", "compact")}
                     disabled={!isViewModified}
                     onClick={() => {
                       onResetView();
@@ -637,11 +682,8 @@ export function CollectionListView({
           >
             <span>{actionError}</span>
             <Button
-              tone="neutral"
-              variant="minimal"
-              size="compact"
               type="button"
-              className="sp-ui-btn sp-ui-btn-ghost sp-ui-btn-sm"
+              {...buttonProps("ghost", "compact")}
               onClick={() => setActionError("")}
             >
               Dismiss
@@ -667,10 +709,8 @@ export function CollectionListView({
           </EmptyState.Description>
           {page > 1 ? (
             <Button
-              tone="neutral"
-              size="compact"
               type="button"
-              className="sp-ui-btn sp-ui-btn-secondary sp-ui-btn-sm"
+              {...buttonProps("secondary", "compact")}
               onClick={() => changeQuery({ page: Math.max(1, page - 1) })}
             >
               Previous page
@@ -681,16 +721,16 @@ export function CollectionListView({
         <>
           <div className="sp-ui-table-wrap">
             <table
-              className="sp-ui-table"
+              className={implicitDate ? "sp-ui-table sp-ui-auto-date" : "sp-ui-table"}
               aria-busy={!isCurrentReady}
               style={{
-                minWidth: `calc(var(--sp-title-width) + ${secondaryColumns.length} * var(--sp-column-width) + ${selectionWidth + actionWidth}px)`,
+                minWidth: `calc(var(--sp-title-width) + ${secondaryColumns.length} * var(--sp-column-width) + var(--sp-action-width) + ${canDelete ? "var(--sp-selection-width)" : "0px"} - var(--sp-hidden-width, 0px))`,
               }}
             >
               <thead>
                 <tr>
                   {canDelete ? (
-                    <th className="sp-ui-selection" style={{ width: selectionWidth }}>
+                    <th className="sp-ui-selection">
                       <Checkbox
                         className="sp-ui-checkbox"
                         aria-label={`Select all ${c.label}`}
@@ -708,7 +748,6 @@ export function CollectionListView({
                     const titleHeading = c.columns[titleField]?.label ?? humanLabel(titleField);
                     return (
                       <th
-                        className={secondaryColumns.length ? "sp-ui-title-column" : undefined}
                         aria-sort={
                           titleSortable && orderBy === titleField
                             ? direction === "asc"
@@ -743,6 +782,7 @@ export function CollectionListView({
                     return (
                       <th
                         key={colId}
+                        className="sp-ui-secondary"
                         aria-sort={
                           sortable && orderBy === colId
                             ? direction === "asc"
@@ -769,7 +809,9 @@ export function CollectionListView({
                       </th>
                     );
                   })}
-                  <th style={{ textAlign: "right", width: actionWidth }}>Actions</th>
+                  <th className="sp-ui-actions-column">
+                    <span className="sp-ui-sr-only">Actions</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -793,7 +835,6 @@ export function CollectionListView({
                   const checked = selected.has(id);
                   const titleText = formatCellText(row[titleField]);
                   const href = safeHref(getRowHref?.(row));
-                  const link = safeHref(row._link);
                   return (
                     <tr key={id}>
                       {canDelete ? (
@@ -848,41 +889,12 @@ export function CollectionListView({
                         <td key={colId}>{renderCellValue(colId, c.columns[colId], row[colId])}</td>
                       ))}
                       <td>
-                        <div className="sp-ui-row-actions">
-                          <Button
-                            tone="neutral"
-                            variant="minimal"
-                            size="compact"
-                            type="button"
-                            className="sp-ui-btn sp-ui-btn-ghost sp-ui-btn-sm"
-                            onClick={() => onEdit(row)}
-                          >
-                            Edit
-                          </Button>
-                          {link ? (
-                            <Link
-                              variant="unstyled"
-                              href={link}
-                              openInNewTab
-                              rel="noopener noreferrer"
-                              className="sp-ui-btn sp-ui-btn-ghost sp-ui-btn-sm"
-                            >
-                              View
-                            </Link>
-                          ) : null}
-                          {canDelete ? (
-                            <Button
-                              tone="neutral"
-                              variant="minimal"
-                              size="compact"
-                              type="button"
-                              className="sp-ui-btn sp-ui-btn-ghost sp-ui-btn-sm"
-                              onClick={(e) => openConfirmDelete([row], e.currentTarget)}
-                            >
-                              Delete
-                            </Button>
-                          ) : null}
-                        </div>
+                        <RowActions
+                          title={titleText === "—" ? `${singular} #${id}` : titleText}
+                          link={client.viewLink(c, row)}
+                          onEdit={() => onEdit(row)}
+                          onDelete={canDelete ? (trigger) => openConfirmDelete([row], trigger) : undefined}
+                        />
                       </td>
                     </tr>
                   );
@@ -905,22 +917,18 @@ export function CollectionListView({
               </span>
               <div className="sp-ui-pagination-controls">
                 <Button
-                  tone="neutral"
-                  size="compact"
                   focusableWhenDisabled={false}
                   type="button"
-                  className="sp-ui-btn sp-ui-btn-secondary sp-ui-btn-sm"
+                  {...buttonProps("secondary", "compact")}
                   disabled={page <= 1}
                   onClick={() => changeQuery({ page: Math.max(1, page - 1) })}
                 >
                   Previous
                 </Button>
                 <Button
-                  tone="neutral"
-                  size="compact"
                   focusableWhenDisabled={false}
                   type="button"
-                  className="sp-ui-btn sp-ui-btn-secondary sp-ui-btn-sm"
+                  {...buttonProps("secondary", "compact")}
                   disabled={!hasNext}
                   onClick={() => changeQuery({ page: page + 1 })}
                 >
@@ -949,7 +957,7 @@ export function CollectionListView({
             <Button
               focusableWhenDisabled={false}
               type="button"
-              className="sp-ui-btn sp-ui-btn-primary"
+              {...buttonProps("primary")}
               disabled={!canCreate}
               onClick={onCreate}
             >

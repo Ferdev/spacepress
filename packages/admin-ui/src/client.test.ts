@@ -385,6 +385,34 @@ describe("@spacepress/admin-ui client & transports", () => {
     expect(await client.uploadFile("docs", new File(["hi"], "new.pdf"))).toMatchObject({ id: 4 });
   });
 
+  test("view links use the saved destination and never a field, draft, or foreign origin", async () => {
+    const notes: Collection = {
+      name: "notes", label: "Notes", primaryKey: "id", kindType: "post",
+      columns: columns({ title: { type: "text" }, status: { type: "text" } }), access: {},
+    };
+    const data = { id: 8, slug: "first", status: "published", _link: "/untrusted", viewPath: "/field/" };
+    let wrapped = false;
+    let viewPath: string | undefined;
+    const { transport } = mockTransport(({ path }) => {
+      expect(path).toBe("/spacepress/v1/notes/8?viewPath=1");
+      return { status: 200, headers: {}, body: wrapped ? { data, viewPath } : data };
+    });
+    const client = new SpacepressAdminClient({ transport, publicUrl: "https://example.test/" });
+    const custom = { ...notes, columns: { ...notes.columns, ...columns({ viewPath: { type: "text" } }) } };
+    expect(client.viewLink(custom, (await client.read(custom, "8")).row)).toBeUndefined();
+    expect(client.viewLink(custom, await client.save(custom, { slug: "first" }, "8"))).toBeUndefined();
+    wrapped = true;
+    for (viewPath of [undefined, "//other.test", "https://other.test/", "/oops?preview=true", "/\\other.test"]) {
+      expect(client.viewLink(notes, (await client.read(notes, "8")).row)).toBeUndefined();
+    }
+    viewPath = "/journal/2026/first-2/";
+    const row = await client.save(notes, { slug: "first" }, "8");
+    expect(client.viewLink(notes, row)).toBe("https://example.test/journal/2026/first-2/");
+    expect(client.viewLink(notes, { ...row, status: "draft" })).toBeUndefined();
+    expect(client.viewLink({ ...notes, kindType: "table" }, row)).toBeUndefined();
+    expect(client.viewLink({ ...notes, columns: columns({ _link: { type: "text" } }) }, row)).toBeUndefined();
+  });
+
   test("facade list reads continuation cursor when perPage=100 reaches the API limit cap", async () => {
     const notes: Collection = {
       name: "notes",

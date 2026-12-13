@@ -5,6 +5,7 @@ import {
   map,
   object,
   parseDescribedSchema,
+  safeHref,
   text,
   type Collection,
   type Row,
@@ -112,6 +113,8 @@ export type SpacepressAdminClientOptions = {
   role?: string;
   /** Optional native WordPress post-type transport map (when talking directly to `/wp/v2/*`). */
   native?: NativeCollectionMap;
+  /** The host's published origin. Only local, runtime-resolved destinations are joined to it. */
+  publicUrl?: string | null;
   /**
    * When true (e.g. external hosts without a `native` post-type map), treat
    * `kindType === "post"` collections with a writable content column as
@@ -135,6 +138,7 @@ export class SpacepressAdminClient {
   private readonly transport: AdminTransport;
   readonly apiPrefix: string;
   private currentRole: string;
+  private readonly publicUrl?: string | null;
   private readonly nativeMap: NativeCollectionMap;
   private readonly inferNativePostEditor: boolean;
   readonly readable?: string[];
@@ -145,6 +149,7 @@ export class SpacepressAdminClient {
     this.transport = options.transport;
     this.apiPrefix = (options.apiPrefix ?? "/spacepress/v1").replace(/\/+$/, "");
     this.currentRole = options.role ?? "subscriber";
+    this.publicUrl = options.publicUrl;
     this.nativeMap = options.native ?? {};
     this.inferNativePostEditor = options.inferNativePostEditor ?? false;
     this.readable = options.readable;
@@ -277,12 +282,52 @@ export class SpacepressAdminClient {
     if (typeof r.modified_gmt === "string" && r.modified_gmt) {
       result._modified = r.modified_gmt;
     }
-    if (typeof r.link === "string" && r.link) {
+    if (!("_link" in c.columns) && typeof r.link === "string" && r.link) {
       result._link = r.link;
     }
     if (result.status === "publish") result.status = "published";
     if (result.status === "future") result.status = "scheduled";
     return result;
+  }
+
+  private recordPath(c: Collection, suffix: string): string {
+    const path = this.targetPath(c.name, suffix);
+    return this.publicUrl && c.kindType === "post" && !this.nativeConfig(c.name)
+      ? `${path}?viewPath=1`
+      : path;
+  }
+
+  private fromFacadeRecord(c: Collection, payload: unknown): Row {
+    return isRow(payload) && "data" in payload
+      ? this.fromFacade(c, payload.data, payload.viewPath)
+      : this.fromFacade(c, payload);
+  }
+
+  /** Never treat a field authored in the app as navigation metadata. */
+  private fromFacade(c: Collection, value: unknown, viewPath?: unknown): Row {
+    const row = object(value);
+    if ("_link" in c.columns) return row;
+    const path = safeHref(viewPath);
+    if (!path && !("_link" in row)) return row;
+    const fields = { ...row };
+    delete fields._link;
+    if (path?.startsWith("/") && !/[?#\\]/.test(path)) fields._link = path;
+    return fields;
+  }
+
+  viewLink(c: Collection, row: Row): string | undefined {
+    if (row.status !== "published" || "_link" in c.columns) return undefined;
+    const link = safeHref(row._link);
+    if (!link) return undefined;
+    if (this.nativeConfig(c.name)) return link;
+    if (c.kindType !== "post" || !link.startsWith("/") || !this.publicUrl) return undefined;
+    try {
+      const base = new URL(this.publicUrl);
+      const url = new URL(link, base);
+      return url.origin === base.origin && !url.username && !url.password ? safeHref(url.href) : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   toNative(c: Collection, values: Row): Row {
@@ -415,7 +460,7 @@ export class SpacepressAdminClient {
       hasMore: Boolean(cursor) || rows.length > opts.perPage,
       rows: rows
         .slice(0, opts.perPage)
-        .map((r: unknown) => (isNative ? this.fromNative(c, r) : object(r))),
+        .map((r: unknown) => (isNative ? this.fromNative(c, r) : this.fromFacade(c, r))),
       total: typeof total === "number" && Number.isFinite(total) ? total : undefined,
     };
   }
@@ -425,8 +470,8 @@ export class SpacepressAdminClient {
     let editable = allowed(c.access.update, this.currentRole);
     const nativeTransport = this.nativeConfig(c.name);
     if (!nativeTransport) {
-      const payload = await this.requestJson({ path: this.targetPath(c.name, one), signal });
-      return { row: object(unwrapEnvelope(payload)), editable };
+      const payload = await this.requestJson({ path: this.recordPath(c, one), signal });
+      return { row: this.fromFacadeRecord(c, payload), editable };
     }
     const basePath = `${nativeTransport.path}${one}`;
     let value: unknown;
@@ -447,11 +492,13 @@ export class SpacepressAdminClient {
   async save(c: Collection, values: Row, id?: string): Promise<Row> {
     const isNative = Boolean(this.nativeConfig(c.name));
     const payload = await this.requestJson({
-      path: this.targetPath(c.name, id ? `/${encodeURIComponent(id)}` : ""),
+      path: this.recordPath(c, id ? `/${encodeURIComponent(id)}` : ""),
       method: id && !isNative ? "PATCH" : "POST",
       body: isNative ? this.toNative(c, values) : values,
     });
-    return isNative ? this.fromNative(c, payload) : object(unwrapEnvelope(payload));
+    return isNative
+      ? this.fromNative(c, payload)
+      : this.fromFacadeRecord(c, payload);
   }
 
   async remove(c: Collection, id: string): Promise<void> {

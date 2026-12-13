@@ -2,6 +2,7 @@ import { arrowLeft } from "@wordpress/icons";
 import { Button, Icon, Link, LinkButton, Notice } from "@wordpress/ui";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
+import { buttonProps } from "./buttonProps.js";
 import { AdminApiError } from "../client.js";
 import { allowed, defaults, singularLabel, type Collection, type Row } from "../model.js";
 import { DocumentForm, DocumentHeader, type DocumentChangeHandle } from "./DocumentForm.js";
@@ -26,9 +27,7 @@ function documentHeader(
   );
   const props = {
     title: label,
-    className: "sp-ui-document-back",
-    variant: "minimal",
-    tone: "neutral",
+    ...buttonProps("ghost", "compact", "sp-ui-document-back"),
   } as const;
   const back =
     onBack &&
@@ -194,6 +193,7 @@ export function NewDocumentView({
         key={c.name}
         header={documentHeader(c, false, { onBack, backHref, headerActions })}
         group={publishingGroup(c)}
+        collection={c}
         kindType={c.kindType}
         notice={
           !canCreate ? (
@@ -230,6 +230,9 @@ export type EditDocumentProps = {
   backHref?: string;
   /** Called when the record requires Gutenberg instead of the schema form. */
   onNativeEditorRequired?: (row: Row) => ReactNode;
+  /** Hosts may open the saved destination with their own account handoff. */
+  renderViewLink?: (url: string) => ReactNode;
+  onRecordSaved?: (row: Row) => void;
   onChangeState?: (state: DocumentChangeHandle) => void;
   headerActions?: ReactNode;
 };
@@ -251,12 +254,24 @@ export function EditDocumentContent({
   onBack,
   backHref,
   onNativeEditorRequired,
+  renderViewLink,
+  onRecordSaved,
   onChangeState,
   headerActions,
   state,
 }: EditDocumentProps & { state: LoadState<{ row: Row; editable: boolean }> }) {
   const client = useAdminClient();
-  const submit = useCallback((changes: Row) => client.save(c, changes, id), [client, c, id]);
+  const [saved, setSaved] = useState<{ initial: Row; row: Row }>();
+  const initial = state.kind === "ready" ? state.value.row : undefined;
+  const submit = useCallback(
+    async (changes: Row) => {
+      const row = await client.save(c, changes, id);
+      if (initial) setSaved({ initial, row });
+      onRecordSaved?.(row);
+      return row;
+    },
+    [client, c, id, initial, onRecordSaved],
+  );
 
   const header = documentHeader(c, true, { onBack, backHref, headerActions });
   if (state.kind !== "ready") {
@@ -280,11 +295,18 @@ export function EditDocumentContent({
     return <>{onNativeEditorRequired(row)}</>;
   }
 
+  const url = client.viewLink(c, saved?.initial === row ? saved.row : row);
+  const view = url && (renderViewLink ? renderViewLink(url) : (
+    <LinkButton {...buttonProps("secondary", "compact")} href={url} openInNewTab rel="noopener noreferrer">
+      View
+    </LinkButton>
+  ));
   return (
     <div className="sp-ui-root sp-ui-page">
       <DocumentForm
-        header={header}
+        header={{ ...header, actions: <>{headerActions}{view}</> }}
         group={publishingGroup(c)}
+        collection={c}
         kindType={c.kindType}
         key={`${c.name}/${id}`}
         fields={c.columns}

@@ -13,11 +13,16 @@
 	const { registerBlockType, getBlockType } = wp.blocks;
 	const { createElement: el, Fragment, useEffect, useLayoutEffect, useRef, useState, createPortal } = wp.element;
 	const { BlockControls, InnerBlocks, InspectorControls, MediaUpload, MediaUploadCheck, useBlockProps } = wp.blockEditor;
-	const { BaseControl, Button, PanelBody, Popover, SelectControl, Spinner, TextControl, ToggleControl, ToolbarButton, ToolbarDropdownMenu, ToolbarGroup } = wp.components;
+	const { BaseControl, Button, Notice, PanelBody, Popover, SelectControl, Spinner, TextControl, ToggleControl, ToolbarButton, ToolbarDropdownMenu, ToolbarGroup, __experimentalVStack: VStack } = wp.components;
 	const { select } = wp.data;
 	const { __ } = wp.i18n;
 
 	// ------------------------------------------------------------------ sidebar fields
+
+	function choices(field, required) {
+		const options = (field.options || []).map((value) => ({ label: value, value }));
+		return required ? options : [{ label: __('Not set'), value: '' }, ...options];
+	}
 
 	/**
 	 * A sidebar field. `required`: the field is required inside its object, so clearing it stores its
@@ -28,8 +33,7 @@
 		const empty = required ? inline.empty(f) : undefined;
 		switch (f.kind) {
 			case 'choice': {
-				const options = [{ label: '', value: '' }].concat((f.options || []).map((v) => ({ label: v, value: v })));
-				return el(SelectControl, { key, label, value: value ?? '', options, onChange: (v) => onChange(v === '' ? empty : v) });
+				return el(SelectControl, { key, label, value: value ?? empty ?? '', options: choices(f, required), onChange: (v) => onChange(v === '' ? empty : v) });
 			}
 			case 'boolean':
 				return el(ToggleControl, { key, label, checked: !!value, onChange: (v) => onChange(v) });
@@ -77,34 +81,85 @@
 		}
 	}
 
+	// A React preview and its server fallback edit the same props. Keep the
+	// toolbar and inspector in agreement about which choices can be cleared.
+	function settings(spec, attributes, setAttributes) {
+		const fields = Object.entries(spec.fields || {});
+		if (!fields.length) {
+			return null;
+		}
+		const toolbar = [];
+		const controls = fields.map(([key, field]) => {
+			const label = field.label || key;
+			const change = (value) => setAttributes({ [key]: value });
+			const requiredChoice = field.kind === 'choice' && spec.required?.includes(key);
+			if (field.kind === 'boolean') {
+				toolbar.push(el(ToolbarButton, { key, label, isPressed: !!attributes[key], onClick: () => change(!attributes[key]) }, label));
+			} else if (field.kind === 'choice') {
+				const value = attributes[key] ?? (requiredChoice ? inline.empty(field) : '');
+				toolbar.push(el(ToolbarDropdownMenu, {
+					key,
+					icon: null,
+					text: value ? label + ': ' + value : label,
+					label,
+					controls: choices(field, requiredChoice).map((option) => ({
+						title: option.label,
+						role: 'menuitemradio',
+						isActive: value === option.value,
+						onClick: () => change(option.value === '' ? undefined : option.value),
+					})),
+				}));
+			}
+			return control(field, attributes[key], change, key, requiredChoice);
+		});
+		return el(
+			Fragment,
+			null,
+			toolbar.length ? el(BlockControls, null, el(ToolbarGroup, null, toolbar)) : null,
+			el(InspectorControls, null, el(PanelBody, { title: spec.tag }, el(VStack, { spacing: 4 }, controls)))
+		);
+	}
+
 	// ------------------------------------------------------------------ the preview
 
 	/** The rendered, marked preview of a block, refetched (debounced) when its attributes change. */
 	function usePreview(name, attributes, paused) {
-		const [state, setState] = useState({ html: null, error: null });
+		const [state, setState] = useState({ html: null, error: false });
+		const [attempt, setAttempt] = useState(0);
 		const key = JSON.stringify(attributes);
 		useEffect(() => {
 			if (paused) {
 				return undefined;
 			}
 			let live = true;
+			const failed = () => live && setState((s) => ({ html: s.html, error: true }));
 			const timer = setTimeout(() => {
 				const postId = select('core/editor') && select('core/editor').getCurrentPostId ? select('core/editor').getCurrentPostId() : undefined;
 				wp.apiFetch({
 					path: wp.url.addQueryArgs('/wp/v2/block-renderer/' + name, { context: 'edit', spEdit: 1, post_id: postId }),
 					method: 'POST',
 					data: { attributes },
-				}).then(
-					(r) => live && setState({ html: r.rendered, error: null }),
-					(e) => live && setState((s) => ({ html: s.html, error: e.message || String(e) }))
-				);
+				}).then((response) => {
+					const html = response?.rendered;
+					if (typeof html !== 'string' || !html.trim()) {
+						failed();
+					} else if (live) {
+						setState({ html, error: false });
+					}
+				}, failed);
 			}, state.html === null ? 0 : 300);
 			return () => {
 				live = false;
 				clearTimeout(timer);
 			};
-		}, [name, key, paused]);
-		return state;
+		}, [name, key, paused, attempt]);
+		return {
+			...state,
+			retry() {
+				setState((s) => ({ html: s.html, error: false }));
+				setAttempt((n) => n + 1);
+			},
+		};
 	}
 
 	function edit(name, spec) {
@@ -232,29 +287,10 @@
 				setItem(null);
 			};
 
-			const toolbar = Object.entries(fields)
-				.filter(([, f]) => f.kind === 'choice' || f.kind === 'boolean')
-				.map(([key, f]) =>
-					f.kind === 'boolean'
-						? el(ToolbarButton, { key, label: f.label, isPressed: !!attributes[key], onClick: () => update(key, !attributes[key]) }, f.label)
-						: el(ToolbarDropdownMenu, {
-								key,
-								icon: null,
-								text: (f.label || key) + (attributes[key] ? ': ' + attributes[key] : ''),
-								label: f.label || key,
-								controls: (spec.required.includes(key) ? [] : ['']).concat(f.options || []).map((option) => ({
-									title: option === '' ? __('Not set') : option,
-									isActive: (attributes[key] ?? '') === option,
-									onClick: () => update(key, option === '' ? undefined : option),
-								})),
-							})
-				);
-
 			return el(
 				Fragment,
 				null,
-				toolbar.length > 0 ? el(BlockControls, null, el(ToolbarGroup, null, toolbar)) : null,
-				el(InspectorControls, null, el(PanelBody, { title: spec.tag }, Object.entries(fields).map(([key, f]) => control(f, attributes[key], (v) => setAttributes({ [key]: v }), key)))),
+				settings(spec, attributes, setAttributes),
 				el(MediaUploadCheck, null, el(MediaUpload, {
 					allowedTypes: ['image'],
 					// A picked image fills the prop and, when there is one and it is empty, its alt text.
@@ -276,9 +312,14 @@
 					'div',
 					blockProps,
 					el('div', { ref: container, className: 'sp-inline-preview', onClick, onKeyDown }),
-					preview.html === null ? el(Spinner) : null,
-					preview.error ? el('p', { className: 'sp-inline-error', role: 'alert' }, preview.error) : null,
-					spec.children ? (slot ? createPortal(el(InnerBlocks), slot) : preview.html === null ? null : el(InnerBlocks)) : null
+					preview.error
+						? el(Notice, {
+								status: 'warning',
+								isDismissible: false,
+								actions: [{ label: __('Retry preview'), onClick: preview.retry }],
+							}, preview.html === null ? __('Could not load the block preview.') : __('The block preview is out of date.'))
+						: preview.html === null ? el(Spinner) : null,
+					spec.children ? (slot ? createPortal(el(InnerBlocks), slot) : preview.html === null && !preview.error ? null : el(InnerBlocks)) : null
 				),
 				isSelected && link && link.anchor && link.anchor.isConnected
 					? el(
@@ -307,7 +348,6 @@
 	}
 
 	function reactEdit(name, spec) {
-		const fields = spec.fields || {};
 		const fallbackEdit = edit(name, spec);
 		return function ReactIslandEdit(props) {
 			const { attributes, setAttributes } = props;
@@ -321,14 +361,14 @@
 				if (ready) {
 					return undefined;
 				}
-				const onReady = (event) => {
-					if (!event.detail || event.detail.name === name) {
-						if (window.spReactBlocks && window.spReactBlocks[name]) {
-							setReady(true);
-						}
+				const onReady = () => {
+					if (window.spReactBlocks?.[name]) {
+						setReady(true);
 					}
 				};
 				window.addEventListener('sp:react-block-ready', onReady);
+				// The module can finish loading between render and this effect.
+				onReady();
 				return () => window.removeEventListener('sp:react-block-ready', onReady);
 			}, [ready]);
 
@@ -360,29 +400,10 @@
 				return el(fallbackEdit, props);
 			}
 
-			const toolbar = Object.entries(fields)
-				.filter(([, f]) => f.kind === 'choice' || f.kind === 'boolean')
-				.map(([key, f]) =>
-					f.kind === 'boolean'
-						? el(ToolbarButton, { key, label: f.label, isPressed: !!attributes[key], onClick: () => setAttributes({ [key]: !attributes[key] }) }, f.label)
-						: el(ToolbarDropdownMenu, {
-								key,
-								icon: null,
-								text: (f.label || key) + (attributes[key] ? ': ' + attributes[key] : ''),
-								label: f.label || key,
-								controls: (spec.required.includes(key) ? [] : ['']).concat(f.options || []).map((option) => ({
-									title: option === '' ? __('Not set') : option,
-									isActive: (attributes[key] ?? '') === option,
-									onClick: () => setAttributes({ [key]: option === '' ? undefined : option }),
-								})),
-							})
-				);
-
 			return el(
 				Fragment,
 				null,
-				toolbar.length > 0 ? el(BlockControls, null, el(ToolbarGroup, null, toolbar)) : null,
-				el(InspectorControls, null, el(PanelBody, { title: spec.tag }, Object.entries(fields).map(([key, f]) => control(f, attributes[key], (v) => setAttributes({ [key]: v }), key)))),
+				settings(spec, attributes, setAttributes),
 				el(
 					'div',
 					blockProps,
