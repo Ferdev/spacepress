@@ -571,6 +571,7 @@ const isFrontendSource = (name) => /\.(?:html?|mdx?|png|jpe?g|gif|webp|avif|woff
 // opens carries the reload client, all from the site's own address.
 export const DEV_PLUGIN = `<?php
 // Written by spacepress dev. Local development only.
+if (!defined('SP_DEV_BAR')) define('SP_DEV_BAR', true);
 // Allow identity callbacks on the site's HTTP origin.
 if (!defined('SP_IDENTITY_DEV_HTTP')) define('SP_IDENTITY_DEV_HTTP', true);
 // Studio's PHP looks at a file's modification time at most every two seconds

@@ -153,13 +153,20 @@ final class Editing {
 			} elseif ( null !== $collection ) {
 				return null;
 			}
-			return array(
+			$record = array(
 				'kind'       => 'record',
 				'id'         => $id,
 				'collection' => $collection,
 				'postType'   => $post->post_type,
 				'actions'    => array( 'edit' ),
 			);
+			// A site may install the admin and runtime independently. Older admins and
+			// schema-only forms keep the ordinary record editor.
+			if ( function_exists( 'sp_admin_inplace_request' ) && post_type_supports( $post->post_type, 'editor' )
+				&& ( null === $collection || ! empty( $spec['content'] ) ) ) {
+				$record['inplace'] = true;
+			}
+			return $record;
 		}
 		return null;
 	}

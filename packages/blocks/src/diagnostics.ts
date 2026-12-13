@@ -7,6 +7,8 @@ import type { SourceLocation } from "./nodes.ts";
  * reads `--json` output can switch on it.
  */
 export type DiagnosticCode =
+  | "output_failed"
+  | "layout_language"
   // mapper
   | "style_prop_unsupported"
   | "unmappable_element"

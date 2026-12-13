@@ -891,14 +891,185 @@ pub fn watch_dirs(project: &Path, client: &Client, only: &Option<Vec<String>>) -
     Ok(dirs)
 }
 
+fn read_page_file(project: &Path, path: &Path) -> Result<Option<String>, String> {
+    check_sync_path(project, path).map_err(|e| e.to_string())?;
+    match std::fs::read_to_string(path) {
+        Ok(contents) => Ok(Some(contents)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Page files belong to the app router. Publish sends file changes to the site, and sync only
+/// brings edits back. Never let a site name anything outside the configured app's existing pages.
+fn sync_page(
+    project: &Path,
+    root: &Path,
+    site_id: &str,
+    record: &Value,
+    check: bool,
+    report: &mut Report,
+) -> Result<(), String> {
+    let (Some(file), Some(source)) = (record["file"].as_str(), record["source"].as_str()) else {
+        return Err("invalid content page export".into());
+    };
+    if !file.starts_with("app/")
+        || !file.ends_with("/page.md")
+        || file.split('/').any(|p| {
+            p.is_empty()
+                || p.starts_with('.')
+                || p == "node_modules"
+                || p.contains(['\\', ':'])
+                || p.chars().any(char::is_control)
+        })
+    {
+        return Err("invalid app page path in content page export".into());
+    }
+    let path = root.join(file);
+    let name = report.rel(&path);
+    let local = read_page_file(project, &path)?;
+    // The site knows the last published file. Between publishes a second editor save must
+    // also recognize the last pull, shared with sf sync --pages for this site and route.
+    let key = bytes_digest(format!("{site_id}\n{file}").as_bytes());
+    let marker = project.join(".sp/page-bases").join(format!("{key}.sha256"));
+    let previous = read_page_file(project, &marker)?;
+    let source_hash = bytes_digest(source.replace("\r\n", "\n").as_bytes());
+    let local_hash = local
+        .as_ref()
+        .map(|text| bytes_digest(text.replace("\r\n", "\n").as_bytes()));
+    let remember = || {
+        if !check && previous.as_ref() != Some(&source_hash) {
+            if read_page_file(project, &marker)? != previous {
+                return Err("another sync updated the page base; run spacepress sync again".into());
+            }
+            write_atomic(&marker, source_hash.as_bytes())?;
+        }
+        Ok(())
+    };
+    if local_hash.as_ref() == Some(&source_hash) {
+        return remember();
+    }
+    if local_hash
+        .as_ref()
+        .is_none_or(|hash| record["base"] != hash.as_str() && previous.as_ref() != Some(hash))
+    {
+        let copy = project
+            .join(".sp/conflicts")
+            .join(format!("page-{}.md", bytes_digest(source.as_bytes())));
+        if !check {
+            check_sync_path(project, &copy).map_err(|e| e.to_string())?;
+            if !copy.exists() {
+                write_atomic(&copy, source.as_bytes())?;
+            }
+            report.note(format!("Review the site's copy at {}. Keep the local changes separately until the site's copy has been published.", report.rel(&copy)));
+        }
+        report.conflict(format!(
+            "{name}: local file missing or changed since the site was built"
+        ));
+    } else if check {
+        report.pending(format!("{name}: pull editor changes"));
+    } else {
+        check_sync_path(project, &path).map_err(|e| e.to_string())?;
+        if std::fs::read_to_string(&path).ok() != local {
+            return Err(format!("{name} changed during sync; run spacepress sync again"));
+        }
+        write_atomic(&path, source.as_bytes())?;
+        remember()?;
+        report.written(&path);
+        report.applied();
+    }
+    Ok(())
+}
+
+fn sync_pages(project: &Path, client: &Client, schema: &Value, check: bool, report: &mut Report) -> Result<(), String> {
+    let site_id = schema["site"]["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or("missing site id in page sync schema")?;
+    let root = crate::layout::Layout::from_project(project)
+        .map_err(|e| e.message)?
+        .root_path(project);
+    let mut after = 0;
+    loop {
+        let page = client
+            .get(&format!("/sync/pages/export?after={after}"))
+            .map_err(|p| report.problem("reading editor changes", &p))?;
+        let records = page["records"].as_array().ok_or("invalid content page export")?;
+        for record in records {
+            sync_page(project, &root, site_id, record, check, report)?;
+        }
+        match page.get("next") {
+            Some(Value::Null) => return Ok(()),
+            next => {
+                after = next
+                    .and_then(Value::as_u64)
+                    .filter(|n| *n > after)
+                    .ok_or("invalid content page cursor")?
+            }
+        }
+    }
+}
+
+/// Check the site before sending a build. Old runtimes don't advertise page sync. A site with
+/// tracked collections uses the ordinary read-only sync plan, including three-way conflicts.
+pub fn before_push(project: &Path, site: &str, client: &Client) -> Result<(), String> {
+    let schema = match client.get("") {
+        Ok(schema) => schema,
+        Err(p) if p.status == 404 => return Ok(()),
+        Err(p) => return Err(format!("checking editor changes: {}", p.message())),
+    };
+    let mut report = Report::new(project);
+    let bases = Bases::load(project)?;
+    if schema["site"]["id"].as_str().is_some_and(|id| bases.knows_site(id)) {
+        run_with_schema(
+            project,
+            client,
+            &Options {
+                only: None,
+                check: true,
+                adopt: false,
+            },
+            &mut report,
+            schema,
+        )?;
+    } else if schema["pageSync"] == true {
+        sync_pages(project, client, &schema, true, &mut report)?;
+    }
+    if let Some(reason) = report
+        .conflicts
+        .first()
+        .or(report.pending.first())
+        .or(report.failures.first())
+        .or(report.refused.first())
+    {
+        return Err(format!(
+            "{reason}. Before pushing, run spacepress sync --site {site} --no-commit and review the changes."
+        ));
+    }
+    Ok(())
+}
+
 pub fn run(project: &Path, client: &Client, options: &Options, report: &mut Report) -> Result<(), String> {
     let schema = client
         .get("")
         .map_err(|p| report.problem("could not read the site's schema", &p))?;
+    run_with_schema(project, client, options, report, schema)
+}
+
+fn run_with_schema(
+    project: &Path,
+    client: &Client,
+    options: &Options,
+    report: &mut Report,
+    schema: Value,
+) -> Result<(), String> {
     let site = schema["site"]["id"]
         .as_str()
         .ok_or("the site's schema has no site id; rebuild and deploy with this SpacePress version")?
         .to_string();
+    if schema["pageSync"] == true && options.only.is_none() && !options.adopt {
+        sync_pages(project, client, &schema, options.check, report)?;
+    }
     let mut bases = Bases::load(project)?;
     let known = bases.knows_site(&site);
     if !known {

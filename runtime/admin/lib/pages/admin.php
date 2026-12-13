@@ -39,10 +39,11 @@ foreach ( wp_styles()->queue as $style ) {
 // Run `sp_admin_init`.
 do_action( 'sp_admin_init' );
 
-// Always enable the experimental DataViews media modal. The Gutenberg plugin
+// Enable the DataViews media modal and manual placement in Grid blocks. The Gutenberg plugin
 // is optional here: fall back to the core WordPress version for cache busting.
 wp_register_script( 'spacepress-admin-gutenberg-experiments', '', array(), defined( 'GUTENBERG_VERSION' ) ? GUTENBERG_VERSION : get_bloginfo( 'version' ), false );
 wp_add_inline_script( 'spacepress-admin-gutenberg-experiments', 'window.__experimentalDataViewsMediaModal = true' );
+wp_add_inline_script( 'spacepress-admin-gutenberg-experiments', 'window.__experimentalEnableGridInteractivity = true' );
 wp_enqueue_script( 'spacepress-admin-gutenberg-experiments' );
 
 // The boot module dependencies come from the committed module build.
@@ -106,6 +107,7 @@ function sp_admin_get_boot_context() {
 				'theme'                    => $embed['theme'],
 				// `?return=<relative-path>`: same-tab return link back to the live page.
 				'return_path'              => sp_admin_return_path_request(),
+				'inplace'                  => sp_admin_inplace_request(),
 			)
 		)
 	);

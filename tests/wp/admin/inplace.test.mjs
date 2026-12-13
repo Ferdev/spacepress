@@ -1,0 +1,178 @@
+// Run after cargo build and installing the admin's Playwright Chromium.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { DEV_PLUGIN } from '../../../scripts/dev/studio.mjs';
+
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+const { chromium, expect } = createRequire(join(root, 'runtime/admin/apps/package.json'))('@playwright/test');
+
+test('edit the visible block, insert content, review revisions and return to the page', async (t) => {
+  const app = await mkdtemp(join(tmpdir(), 'sp-inplace-'));
+  t.after(() => rm(app, { recursive: true, force: true }));
+  await mkdir(join(app, 'sp/app/about'), { recursive: true });
+  await mkdir(join(app, 'sp/components'));
+  await writeFile(join(app, 'spacepress.config.ts'), 'export default { name: "canvas" };');
+  await writeFile(join(app, 'sp/schema.ts'), 'export {};');
+  await writeFile(join(app, 'sp/app/layout.tsx'), `
+    import type { LayoutProps } from "spacepress/app";
+    import "./page.css";
+    export const template = "blank";
+    export default function Layout({ children }: LayoutProps) { return <div className="paper">
+      <header><a href="/about/">Site navigation</a></header>
+      <main>{children}</main><footer>Site footer</footer>
+    </div>; }
+  `);
+  await writeFile(join(app, 'sp/app/page.css'), '.paper .slide { min-height: 100vh; color: rgb(17, 119, 68) }');
+  await writeFile(join(app, 'sp/components/slides.tsx'), `
+    export const blocks = ["Slide"];
+    export function Slide({ text }: { text: string }) {
+      return <section className="slide"><h2>{text}</h2></section>;
+    }
+  `);
+  await writeFile(join(app, 'sp/app/about/page.md'),
+    '---\ntitle: About\n---\n\n<Slide text="Opening" />\n\n<Slide text="Mission" />\n\nFirst paragraph.\n');
+  await mkdir(join(app, 'sp/app/grid'));
+  await writeFile(join(app, 'sp/app/grid/page.md'), `---
+title: Grid example
+---
+
+<!-- wp:group {"layout":{"type":"grid","columnCount":3}} -->
+<div class="wp-block-group"><!-- wp:paragraph -->
+<p>Grid child</p>
+<!-- /wp:paragraph --></div>
+<!-- /wp:group -->
+`);
+  const compiler = join(process.env.CARGO_TARGET_DIR ?? join(root, 'target'), 'debug/spacepress');
+  execFileSync(compiler, ['build', app], { cwd: root, stdio: 'inherit' });
+  const content = join(app, 'sp/dist/wp-content');
+  await mkdir(join(content, 'mu-plugins'), { recursive: true });
+  await writeFile(join(content, 'mu-plugins/dev.php'), DEV_PLUGIN);
+  await writeFile(join(content, 'mu-plugins/offline.php'),
+    "<?php add_filter('pre_http_request', static fn () => new WP_Error('offline'));");
+  const wp = spawn('php', ['tests/php/wp.php', 'serve', content, 'reader=subscriber'], {
+    cwd: root, env: { ...process.env, SP_WP_THEMES: '1' }, stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const finished = once(wp, 'exit');
+  t.after(async () => { wp.kill(); await finished; });
+  const lines = createInterface({ input: wp.stdout });
+  const first = await lines[Symbol.asyncIterator]().next();
+  assert.ok(!first.done, 'WordPress started');
+  const { url, users } = JSON.parse(first.value);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+
+  async function visit(name) {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(60000);
+    await page.goto(url + '/about/');
+    await page.getByText('Sign in to edit', { exact: true }).click();
+    await page.locator('#user_login').fill(name);
+    await page.locator('#user_pass').fill('spacepress-test-' + name);
+    const lookup = page.waitForResponse((response) => response.url().includes('action=sp_dev_bar'));
+    await page.locator('#wp-submit').click();
+    await page.waitForURL(url + '/about/');
+    const links = await (await lookup).json();
+    assert.equal(Boolean(links.edit), name === 'admin');
+    return page;
+  }
+  const viewer = await visit('reader');
+  await expect(viewer.getByRole('link', { name: 'Edit', exact: true })).toHaveCount(0);
+  await viewer.close();
+
+  const page = await visit('admin');
+  await page.goto(url + '/about/?section=slides');
+  await page.getByText('Mission', { exact: true }).evaluate((node) => node.closest('.slide').scrollIntoView());
+  await page.getByRole('link', { name: 'Edit', exact: true }).click();
+  const host = page.frameLocator('iframe[title="Edit page"]');
+  const canvas = host.frameLocator('iframe[name="editor-canvas"]');
+  const selected = canvas.locator('.is-selected .slide');
+  await expect(selected).toHaveText('Mission', { timeout: 30000 });
+  await expect(selected).toBeInViewport();
+  await expect(canvas.locator('header')).toHaveText('Site navigation');
+  await expect(canvas.locator('header a')).not.toHaveAttribute('href');
+  await expect(canvas.locator('footer')).toHaveText('Site footer');
+  const placement = host.getByRole('button', { name: 'Block placement', exact: true });
+  await placement.click();
+  await expect(host.getByRole('menuitem', { name: 'Insert after' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(selected).toHaveCSS('color', 'rgb(17, 119, 68)');
+  const styles = host.getByRole('button', { name: 'Use page styles' });
+  await styles.click();
+  await expect(canvas.locator('header')).toHaveCount(0);
+  await expect(selected).not.toHaveCSS('color', 'rgb(17, 119, 68)');
+  await styles.click();
+  const heading = selected.getByText('Mission', { exact: true });
+  await heading.click();
+  await heading.fill('Edited mission');
+  await page.keyboard.press('Enter');
+  await expect(selected).toHaveText('Edited mission');
+  await canvas.locator('.is-selected[data-block]').focus();
+  await page.keyboard.press('ControlOrMeta+Shift+d');
+  await expect(canvas.locator('.slide')).toHaveCount(3);
+  const added = canvas.locator('.slide').last().getByText('Edited mission', { exact: true });
+  await added.click();
+  await added.fill('New slide');
+  await page.keyboard.press('Enter');
+  await canvas.getByText('First paragraph.', { exact: true }).click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('New paragraph.');
+  await host.getByRole('button', { name: 'Save', exact: true }).first().click();
+  await host.getByText('updated.', { exact: false }).first().waitFor();
+  const nav = host.getByRole('navigation', { name: 'Page editing' });
+  await nav.getByRole('button', { name: /Revisions/ }).click();
+  await host.getByRole('button', { name: 'Exit', exact: true }).click();
+  await nav.getByRole('button', { name: 'Create page from this' }).click();
+  const dialog = host.getByRole('dialog');
+  await dialog.getByRole('textbox', { name: 'Page title' }).fill('Another deck');
+  await dialog.getByRole('button', { name: 'Create draft' }).click();
+  const link = dialog.getByRole('link', { name: 'Open draft in a new tab' });
+  const popup = page.context().waitForEvent('page');
+  await link.click();
+  const draft = await popup;
+  const draftCanvas = draft.frameLocator('iframe[name="editor-canvas"]');
+  await expect(draftCanvas.getByText('Another deck', { exact: true })).toBeVisible({ timeout: 30000 });
+  await expect(draftCanvas.locator('header')).toHaveText('Site navigation');
+  await expect(draftCanvas.locator('footer')).toHaveText('Site footer');
+  await expect(draftCanvas.locator('.slide')).toHaveText(['Opening', 'Edited mission', 'New slide']);
+  await expect(draft.getByRole('button', { name: 'Publish', exact: true }).first()).toBeVisible();
+  await draft.close();
+  await nav.getByRole('button', { name: 'Back to page' }).click();
+  await expect(page.getByText('Edited mission', { exact: true })).toBeVisible();
+  await expect(page.getByText('New slide', { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(url + '/about/?section=slides');
+  await expect(page.getByText('New paragraph.', { exact: true })).toBeVisible();
+
+  await page.goto(url + '/grid/');
+  await page.getByRole('link', { name: 'Edit', exact: true }).click();
+  await canvas.getByText('Grid child', { exact: true }).click();
+  await placement.click();
+  await host.getByRole('menuitem', { name: /Parent/ }).click();
+  await expect(canvas.locator('.wp-block-group.is-selected')).toBeVisible();
+  const manual = host.getByRole('radio', { name: 'Manual', exact: true });
+  await expect(manual).toBeVisible();
+  await manual.click();
+  await expect(manual).toHaveAttribute('aria-checked', 'true');
+  await host.getByRole('button', { name: 'Save', exact: true }).first().click();
+  await host.getByText('updated.', { exact: false }).first().waitFor();
+
+  const sync = (mode) => execFileSync(compiler, ['sync', app, '--site', url, mode, '--json'], {
+    cwd: root, env: { ...process.env, SP_APP_PASSWORD: users.admin.appPassword },
+  });
+  sync('--no-commit');
+  const deck = await readFile(join(app, 'sp/app/about/page.md'), 'utf8');
+  assert.match(deck, /Edited mission/);
+  assert.match(deck, /New slide/);
+  assert.match(deck, /New paragraph/);
+  assert.doesNotMatch(deck, /Site navigation|Site footer/);
+  assert.match(await readFile(join(app, 'sp/app/grid/page.md'), 'utf8'), /isManualPlacement/);
+  sync('--check');
+});

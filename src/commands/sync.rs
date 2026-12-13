@@ -386,7 +386,7 @@ pub fn run(args: &[String]) -> ExitCode {
     }
     // Only a missing credential falls back to minting; a misconfigured one (both env vars set) is reported.
     let stored = match super::remote::sign_in(&site) {
-        Ok(Some(signed)) => Some(signed.credential),
+        Ok(Some(signed)) => Some(signed),
         Ok(None) if dev_site => None,
         Ok(None) => {
             let e = super::remote::require(&site).err().unwrap_or_default();
@@ -400,11 +400,14 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     let minted = stored.is_none();
     let connect = |fresh: bool| -> Result<Client, String> {
-        let credential = match &stored {
-            Some(credential) => credential.clone(),
-            None => Credential::AppPassword(super::dev::credential(&project, &site, fresh)?),
-        };
-        Client::new(&site, credential)
+        match &stored {
+            Some(signed) => Ok(Client::new(&site, signed.credential.clone())?
+                .with_rest_root(signed.rest.as_deref().unwrap_or_default())),
+            None => Client::new(
+                &site,
+                Credential::AppPassword(super::dev::credential(&project, &site, fresh)?),
+            ),
+        }
     };
     let mut client = match connect(false) {
         Ok(c) => c,

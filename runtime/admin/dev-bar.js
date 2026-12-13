@@ -1,0 +1,119 @@
+// The local site and the editor share an origin. Only the editor loads WordPress
+// assets or writes content. Production uses the host's authenticated launch.
+( () => {
+	if ( window.self !== window.top || document.querySelector( 'sp-dev-bar' ) ) return;
+	const host = document.createElement( 'sp-dev-bar' );
+	const root = host.attachShadow( { mode: 'open' } );
+	const style = document.createElement( 'style' );
+	style.textContent = `
+		:host { all: initial; position: fixed; inset: auto auto 18px 18px; z-index: 2147483647 }
+		nav { display: flex; padding: 4px; background: #1e1e1e; color: #fff; border: 1px solid #ffffff36;
+			border-radius: 12px; box-shadow: 0 2px 12px #0003; font: 500 14px/1.5 system-ui, sans-serif }
+		nav:empty { display: none }
+		a { color: inherit; text-decoration: none; padding: 6px 12px; border-radius: 8px }
+		a:hover, a:focus-visible { background: #ffffff30 }
+		a[data-edit] { background: #fff; color: #1e1e1e }
+		dialog { width: 100%; height: 100%; max-height: none; max-width: none; padding: 0; border: none; margin: 0 }
+		button { position: absolute; inset: auto auto 18px 18px; padding: 8px 14px; border: 0;
+			background: #1e1e1e; color: #fff; font: 500 14px/1.5 system-ui, sans-serif; border-radius: 8px; cursor: pointer }
+		iframe { display: block; width: 100%; height: 100%; border: none }
+	`;
+	const nav = document.createElement( 'nav' );
+	nav.setAttribute( 'aria-label', 'SpacePress development' );
+	root.append( style, nav );
+	document.body.append( host );
+
+	function openEditor( url ) {
+		const dialog = document.createElement( 'dialog' );
+		const frame = document.createElement( 'iframe' );
+		dialog.setAttribute( 'aria-label', 'Edit page' );
+		frame.title = 'Edit page';
+		// Keep an exit if login expires, the editor fails, or a link opens a different screen.
+		const back = document.createElement( 'button' );
+		back.textContent = 'Back to page';
+		back.onclick = close;
+		let observer;
+		frame.onload = () => {
+			observer?.disconnect();
+			back.hidden = false;
+			const doc = frame.contentDocument;
+			if ( ! doc ) return;
+			const update = () => { back.hidden = Boolean( doc.querySelector( '.spacepress-page-navigation' ) ); };
+			observer = new MutationObserver( update );
+			observer.observe( doc, { childList: true, subtree: true } );
+			update();
+		};
+		url.searchParams.set( 'embed', '1' );
+		frame.src = url.href;
+		let dirty = false;
+		function close() {
+			if ( dirty && ! window.confirm( 'Leave without saving your changes?' ) ) return;
+			observer?.disconnect();
+			window.removeEventListener( 'message', receive );
+			dialog.close();
+			dialog.remove();
+			location.reload();
+		}
+		function receive( event ) {
+			if ( event.source !== frame.contentWindow || event.origin !== location.origin ) return;
+			if ( event.data?.type === 'spacepress:dirty' ) dirty = event.data.dirty === true;
+			if ( event.data?.type === 'spacepress:close-editor' ) close();
+		}
+		window.addEventListener( 'message', receive );
+		dialog.oncancel = ( event ) => {
+			event.preventDefault();
+			close();
+		};
+		dialog.append( frame, back );
+		root.append( dialog );
+		dialog.showModal();
+	}
+
+	function link( label, href ) {
+		const a = document.createElement( 'a' );
+		a.textContent = label;
+		a.href = href;
+		nav.append( a );
+		return a;
+	}
+
+	let request;
+	async function refresh() {
+		request?.abort();
+		request = new AbortController();
+		const path = location.pathname;
+		const url = new URL( window.spDevBarUrl, location.href );
+		url.searchParams.set( 'path', path );
+		nav.replaceChildren();
+		const response = await fetch( url, { signal: request.signal, cache: 'no-store' } );
+		if ( ! response.ok ) return;
+		const links = await response.json();
+		if ( path !== location.pathname ) return;
+		if ( links.login ) link( 'Sign in to edit', links.login );
+		if ( links.admin ) link( 'SpacePress', links.admin );
+		if ( ! links.edit ) return;
+		const edit = new URL( links.edit, location.href );
+		edit.searchParams.set( 'return', path + location.search );
+		const a = link( 'Edit', edit.href );
+		a.dataset.edit = '';
+		if ( ! links.inplace || edit.origin !== location.origin ) return;
+		a.onclick = ( event ) => {
+			if ( event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ) return;
+			event.preventDefault();
+			const content = document.querySelector( '.wp-block-post-content' ) ?? document.getElementById( 'main-deck' );
+			const blocks = Array.from( content?.children ?? [] );
+			const active = blocks.findIndex( ( block ) => block.matches( '.slide.is-active' ) );
+			const index = active >= 0 ? active : blocks.findIndex( ( block ) => {
+				const rect = block.getBoundingClientRect();
+				return rect.bottom > 0 && rect.top < innerHeight;
+			} );
+			edit.searchParams.set( 'inplace', '1' );
+			if ( index >= 0 ) edit.searchParams.set( 'block', String( index ) );
+			openEditor( edit );
+		};
+	}
+	// A dev site may be rebuilding. A failed lookup simply leaves the toolbar empty.
+	const update = () => refresh().catch( () => {} );
+	document.addEventListener( 'sp:navigated', update );
+	update();
+} )();

@@ -893,6 +893,21 @@ fn page_md_is_a_wordpress_page() {
         body.contains(r#"<pre class="spacepress-code language-sh"><code><span class="spacepress-code-line">spacepress build</span>"#),
         "{body}"
     );
+    assert_eq!(seen["upgrade source"], true);
+    assert_eq!(seen["copy denied"], 403);
+    assert_eq!(seen["copy protected"], 403);
+    assert_eq!(seen["copy collision"], 409);
+    assert_eq!(
+        seen["copy draft"],
+        serde_json::json!(["draft", "second-guide", true, false, 404])
+    );
+    assert_eq!(seen["copy original"], true);
+    let copy = &seen["copy public"];
+    assert_eq!(copy["status"], 200);
+    assert_eq!(copy["title"], "Second guide · Field Notes");
+    assert!(text(&copy["canonical"]).ends_with("/second-guide/"), "{copy}");
+    assert!(text(&copy["body"]).starts_with(r#"<div class="site"><nav>"#), "{copy}");
+    assert!(text(&copy["body"]).contains("My new guide."), "{copy}");
     let stored = &seen["guide stored"];
     assert_eq!(
         (
@@ -1047,6 +1062,12 @@ fn page_md_is_a_wordpress_page() {
     // and moving its file to another route group keeps the same Page.
     // The record keeps what the last applied file said, so the next file is compared with it.
     assert_eq!(seen["third record"], "draft");
+    let exports = seen["published draft"].as_array().expect("editor export");
+    assert_eq!(exports.len(), 1, "{exports:?}");
+    let published = spacepress::sync::front_matter::parse_document(&text(&exports[0]["source"])).unwrap();
+    assert_eq!(published.front["title"], "Field guide, revised");
+    assert!(!published.front.contains_key("status"));
+    assert!(published.body.contains("Edited in the block editor."));
     assert_eq!(seen["fourth guide"], 200);
     assert_eq!(seen["fourth guide stored"]["id"], seen["guide stored"]["id"]);
     assert_eq!(seen["fourth guide stored"]["status"], "publish");

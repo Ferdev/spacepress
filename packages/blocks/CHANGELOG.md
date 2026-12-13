@@ -7,6 +7,8 @@ are this package's own and independent of the `spacepress` compiler's.
 
 ### Added
 
+- `spacepress-blocks import <file.html>` converts an HTML document or article
+  fragment into a draft SpacePress page with editable Gutenberg blocks.
 - `spacepress-blocks content <file.tsx>`: compile one TSX file to Gutenberg block
   markup, with HTML tags mapped to core blocks, `blockComponent()` and
   `<Block name>` for named blocks, and diagnostics with `file:line:column`.

@@ -261,12 +261,20 @@ fn setup_with(env: &[(&str, &str)]) -> (PathBuf, Site) {
 
 /// `setup_with()`, for a project whose config is `config`.
 fn setup_config(config: &str, env: &[(&str, &str)]) -> (PathBuf, Site) {
+    setup_page(config, env, None)
+}
+
+fn setup_page(config: &str, env: &[(&str, &str)], page: Option<&str>) -> (PathBuf, Site) {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let project = std::env::temp_dir().join(format!("spacepress-sync-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&project);
     std::fs::create_dir_all(project.join("content/notes")).unwrap();
     std::fs::write(project.join("spacepress.config.ts"), config).unwrap();
+    if let Some(source) = page {
+        std::fs::create_dir_all(project.join("sp/app/guide")).unwrap();
+        std::fs::write(project.join("sp/app/guide/page.md"), source).unwrap();
+    }
     // A component content may use as a block (`<Note kind="tip">…</Note>` in a Markdown file).
     std::fs::create_dir_all(project.join("sp/components")).unwrap();
     std::fs::write(
@@ -4284,4 +4292,94 @@ export default defineConfig({ name: "slugrefs", seed: true });
 fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[test]
+fn editor_changes_to_app_pages_are_checked_before_push_and_pulled_without_overwriting_local_changes() {
+    let source = "---\ntitle: First\nid: about\ncanonical: /help\nrobots: { index: false }\n---\n\nBefore.\n";
+    let (project, site) = setup_page(
+        r#"import { defineConfig } from "spacepress"; export default defineConfig({ name: "pageedits" });"#,
+        &[],
+        Some(source),
+    );
+    let path = "sp/app/guide/page.md";
+    let client = spacepress::sync::client::Client::new(
+        &site.url(),
+        spacepress::sync::client::Credential::AppPassword(site.token.clone()),
+    )
+    .unwrap();
+    let check = || spacepress::sync::apply::before_push(&project, &site.url(), &client);
+    let schema = site.call("GET", "", None).1;
+    assert_eq!(schema["data"]["pageSync"], true);
+    let site_id = schema["data"]["site"]["id"].as_str().unwrap();
+    let key = sha256_hex(format!("{site_id}\napp/guide/page.md").as_bytes());
+    let marker = project.join(".sp/page-bases").join(format!("{key}.sha256"));
+    let id = site
+        .rows("pages")
+        .into_iter()
+        .find(|row| row["slug"] == "guide")
+        .unwrap()["id"]
+        .clone();
+    let edit = |title: &str| {
+        let (status, response) = core_call(
+            &site,
+            "POST",
+            &format!("/wp/v2/pages/{id}"),
+            serde_json::json!({
+                "title": title, "content": "<!-- wp:paragraph --><p>Edited in Gutenberg.</p><!-- /wp:paragraph -->",
+            }),
+        );
+        assert_eq!(status, 200, "{response}");
+    };
+    check().unwrap();
+    edit("After");
+    assert_eq!(
+        site.as_user(&site.author).call("GET", "/sync/pages/export", None).0,
+        403
+    );
+    assert!(check().unwrap_err().contains(path));
+    let out = sync(&project, &site, &["--check"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert_eq!(read(&project, path), source);
+    assert!(!marker.exists());
+    let out = sync(&project, &site, &["--no-commit"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(data(&out)["applied"], 1);
+    let text = read(&project, path);
+    let doc = spacepress::sync::front_matter::parse_document(&text).unwrap();
+    assert_eq!(doc.front["title"], "After");
+    assert_eq!(doc.front["id"], "about");
+    assert_eq!(doc.front["canonical"], "/help");
+    assert_eq!(doc.front["robots"]["index"], false);
+    assert_eq!(doc.body.trim(), "Edited in Gutenberg.");
+    check().unwrap();
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), sha256_hex(text.as_bytes()));
+    edit("Second change before publishing");
+    std::fs::write(project.join(path), text.replace('\n', "\r\n")).unwrap();
+    let out = sync(&project, &site, &["--check"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), sha256_hex(text.as_bytes()));
+    let out = sync(&project, &site, &["--no-commit"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let second = read(&project, path);
+    let doc = spacepress::sync::front_matter::parse_document(&second).unwrap();
+    assert_eq!(doc.front["title"], "Second change before publishing");
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), sha256_hex(second.as_bytes()));
+    check().unwrap();
+    edit("Newer");
+    std::fs::write(project.join(path), "# Edited locally\n").unwrap();
+    let out = sync(&project, &site, &["--no-commit"]);
+    assert_eq!(out.status.code(), Some(5), "{out:?}");
+    assert_eq!(read(&project, path), "# Edited locally\n");
+    assert_eq!(data(&out)["conflicts"].as_array().unwrap().len(), 1);
+    let copy = std::fs::read_dir(project.join(".sp/conflicts"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let draft = spacepress::sync::front_matter::parse_document(&std::fs::read_to_string(copy).unwrap()).unwrap();
+    assert_eq!(draft.front["title"], "Newer");
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), sha256_hex(second.as_bytes()));
+    let _ = std::fs::remove_dir_all(&project);
 }

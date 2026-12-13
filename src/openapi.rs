@@ -1858,6 +1858,19 @@ pub fn document(schema: &Schema) -> Value {
     b.account();
     b.live();
     b.search();
+    if schema.app.as_ref().is_some_and(|app| !app.content.is_empty()) {
+        b.tag("Sync", "Keep site edits and content files in step.");
+        b.paths.add("/sync/pages/export", "get", Op::new("Sync", "sync.pages.export", "Read page edits", "Published app pages changed in WordPress that this editor can read and edit. Pass next as after, including for empty slices.")
+            .rule(&Access::editor())
+            .params([query("after", "Page offset from the previous result.", json!({ "type": "integer", "minimum": 0 }))])
+            .ok(200, envelope("Edited source files.", json!({
+                "type": "object", "required": ["records", "next"],
+                "properties": { "records": { "type": "array", "items": {
+                    "type": "object", "required": ["file", "base", "source"],
+                    "properties": { "file": { "type": "string" }, "base": { "type": ["string", "null"] }, "source": { "type": "string" } }
+                } }, "next": { "type": ["integer", "null"] } }
+            }))));
+    }
     b.tag("Schema", "The app described to its clients.");
     b.paths.add("/", "get", Op::new("Schema", "schema", "Describe the app", "The app's kinds with the WordPress route behind each, their fields and access rules, and its actions. `spacepress sync` and `spacepress doctor` read it.")
         .rule(&Access::anyone())

@@ -188,6 +188,45 @@ $out['llms']             = fetch( "$url/llms.txt" )['body'];
 $byId         = fetch( "$url/?page_id=" . $out['guide stored']['id'] );
 $out['by id'] = array( $byId['status'], $byId['headers']['location'][0] ?? null );
 
+// A copy is a native draft. Its layout follows the app, its body and permalink belong to the copy.
+$duplicate = static function ( string $user, int $id, string $slug ) use ( $site ): WP_REST_Response {
+	$site->actAs( $user );
+	$request = new WP_REST_Request( 'POST', "/spacepress-admin/v1/pages/$id/copy" );
+	$request->set_body_params( array( 'title' => 'Second guide', 'slug' => $slug, 'status' => 'publish' ) );
+	$response = rest_do_request( $request );
+	$site->actAs( null );
+	return $response;
+};
+$source = $out['guide stored'];
+$out['copy denied'] = $duplicate( 'reader', $source['id'], 'second-guide' )->get_status();
+$out['copy protected'] = $duplicate( 'chief', $out['terms stored']['id'], 'copied-terms' )->get_status();
+$out['copy collision'] = $duplicate( 'chief', $source['id'], 'notes' )->get_status();
+$draft = $duplicate( 'chief', $source['id'], 'second-guide' );
+if ( 201 !== $draft->get_status() ) {
+	throw new RuntimeException( wp_json_encode( $draft->get_data() ) );
+}
+$copy = get_post( $draft->get_data()['id'] );
+$out['copy draft'] = array(
+	$copy->post_status,
+	$copy->post_name,
+	$copy->post_content === $source['content'],
+	metadata_exists( 'post', $copy->ID, '_sp_route' ),
+	fetch( "$url/second-guide/" )['status'],
+);
+$edit( 'chief', array( 'ID' => $copy->ID, 'post_status' => 'publish', 'post_content' => '<!-- wp:paragraph --><p>My new guide.</p><!-- /wp:paragraph -->' ) );
+$out['copy public'] = page( fetch( "$url/second-guide/" ) );
+$out['copy original'] = $stored( '/guide' ) === $source;
+\SpacePress\Wp\Purges::flush();
+
+// Simulate a build recorded before page sync added file hashes, then upgrade unchanged.
+$legacy = get_option( 'sp_approuter_content' );
+$initial_hash = $legacy['pages']['/guide']['sourceHash'];
+unset( $legacy['pages']['/guide']['sourceHash'] );
+$legacy['builds'] = array();
+update_option( 'sp_approuter_content', $legacy );
+\SpacePress\Wp\ContentPages::install();
+$out['upgrade source'] = $initial_hash && $initial_hash === ( get_option( 'sp_approuter_content' )['pages']['/guide']['sourceHash'] ?? null );
+
 // ---- an editor changes the Page in wp-admin: the route shows it, and its cached copies are purged.
 $guide = (int) $out['guide stored']['id'];
 delete_option( 'test_purges' );
@@ -330,6 +369,8 @@ $edit(
 	)
 );
 wp_cache_flush();
+$export = fetch( "$url/wp-json/spacepress/v1/sync/pages/export", array( $cookie( 'chief' ), 'X-WP-Nonce: ' . $session( 'chief', 'wp_rest' ) ) );
+$out['published draft'] = json_decode( $export['body'], true )['data']['records'] ?? $export['status'];
 $out['third record'] = get_option( 'sp_approuter_content' )['pages']['/guide']['status'] ?? null;
 $install( $argv[4] );
 $site->startServer();

@@ -19,6 +19,12 @@ Open the matching file under `content/notes/` to see the edit. Sync compares eac
 
 Without `--site`, sync uses the project's running local site. For a remote site, pass `--site https://example.com` to both commands after [signing in](/docs/operations/cli-and-deploy#preview-a-deployment).
 
+## Pull page edits
+
+For published, unprotected app pages backed by `page.md`, run `npx spacepress sync --check` to see pending editor changes and `npx spacepress sync --no-commit` to pull them. The same commands also process configured collections. Review the files before pushing. The next build delivers file changes to the site.
+
+On supported sites, push stops when a page has pending editor changes. If you also changed its file locally, sync keeps your file and writes the editor version under `.sp/conflicts/`. Keep a copy of your local changes, restore the saved editor version to the source file and push that version. Then reapply your changes. Guarded routes, private drafts and WordPress-only copies stay outside this page export.
+
 ## Configure sync
 
 Add a `sync` glob to any `collection()`, `extend("posts" | "pages", ...)`, `taxonomy()`, `product()`, or `table()`:
