@@ -550,7 +550,7 @@ type RelationValue<
 	kind: "one";
 	collection: infer T extends CollectionKey;
 	optional: infer O;
-} ? RowWith<T, NestedWith<V>> | (O extends false ? never : null) : R extends {
+} ? RowWith<T, NestedWith<V>> | (O extends false ? never : null) | (V extends object ? ("where" extends keyof V ? null : never) | ("offset" extends keyof V ? V["offset"] extends 0 | undefined ? never : null : never) | ("limit" extends keyof V ? 0 extends V["limit"] ? null : never : never) : never) : R extends {
 	kind: "many";
 	collection: infer T extends CollectionKey;
 } ? RowWith<T, NestedWith<V>>[] : never;
@@ -560,8 +560,9 @@ type WithValue<
 	V
 > = P extends keyof Rels<K> ? RelationValue<Rels<K>[P], V> : P extends CollectionDescriptors[K]["mediaList"][number] ? Media[] | (null extends Row<K>[P & keyof Row<K>] ? null : never) : P extends CollectionDescriptors[K]["media"][number] ? Media | null : P extends CollectionDescriptors[K]["files"][number] ? PrivateFile | number | (null extends Row<K>[P & keyof Row<K>] ? null : never) : never;
 /**
-* A row of collection `K` loaded with `with: W`: `one` relations become the related row (or null when
-* optional), `many` relations a list, and requested media columns are replaced in place by media rows.
+* A row of collection `K` loaded with `with: W`: `one` relations become the related row or null,
+* `many` relations a list, and requested media columns are replaced in place by media rows.
+* Unfiltered required relations retain API 1 types. Guard against null if read rules can hide the row.
 * Requested file columns become the file row when the bucket's read rule admits the viewer, else stay the id.
 */
 export type RowWith<
