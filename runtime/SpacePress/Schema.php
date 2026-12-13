@@ -98,10 +98,17 @@ final class Schema {
 	 * @return array<string, mixed>
 	 */
 	public static function resolveAliases( array $spec, array $data, string $ptr = '' ): array { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Preserve the existing PHP method name.
-		$map = array();
-		foreach ( $spec['columns'] ?? array() as $name => $col ) {
-			foreach ( $col['aliases'] ?? array() as $alias ) {
-				$map[ (string) $alias ] = (string) $name;
+		if ( array() === $data ) {
+			return $data;
+		}
+		if ( array_key_exists( 'aliasMap', $spec ) ) {
+			$map = $spec['aliasMap'];
+		} else {
+			$map = array();
+			foreach ( $spec['columns'] ?? array() as $name => $col ) {
+				foreach ( $col['aliases'] ?? array() as $alias ) {
+					$map[ (string) $alias ] = (string) $name;
+				}
 			}
 		}
 		if ( array() === $map ) {

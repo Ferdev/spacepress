@@ -25,6 +25,38 @@ if ( ! class_exists( Store::class, false ) ) {
 			return is_string( $id ) && preg_match( '/\A[0-9a-f]{64}\z/D', $id ) === 1;
 		}
 
+		/**
+		 * Fast-path manifest reader for live managed requests: uses the OPcache-resident
+		 * `build/<id>.php` twin emitted alongside `build/<id>.json` (zero file_get_contents,
+		 * zero SHA-256, zero json_decode) while still verifying `.json` presence; falls back to
+		 * full SHA-256 verification via {@see manifest()}.
+		 */
+		public static function manifestFast( string $root, string $build ): array { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid
+			if ( ! self::validId( $build ) ) {
+				throw new \InvalidArgumentException( 'Invalid SpacePress build ID' );
+			}
+			$php  = $root . '/build/' . $build . '.php';
+			$json = $root . '/build/' . $build . '.json';
+			if ( is_file( $php ) && is_file( $json ) ) {
+				$cached = require $php;
+				$m      = is_array( $cached ) ? ( $cached['manifest'] ?? null ) : null;
+				if ( is_array( $cached )
+					&& ( $cached['_id'] ?? null ) === $build
+					&& is_int( $cached['_jsonBytes'] ?? null )
+					&& @filesize( $json ) === $cached['_jsonBytes']
+					&& is_array( $m )
+					&& ( $m['format'] ?? null ) === self::FORMAT
+					&& is_string( $m['name'] ?? null ) && preg_match( '/\A[a-z0-9-]+\z/D', $m['name'] ) === 1
+					&& self::validId( $m['runtime'] ?? null ) && self::validId( $m['app'] ?? null )
+					&& is_bool( $m['identity'] ?? null ) && is_bool( $m['admin'] ?? null )
+					&& ( ! array_key_exists( 'sealed', $m ) || ( is_array( $m['sealed'] ) && array_is_list( $m['sealed'] )
+						&& array_filter( $m['sealed'], static fn ( $s ): bool => ! is_string( $s ) || preg_match( '/\A[a-z0-9._-]+\z/D', $s ) !== 1 ) === array() ) ) ) {
+					return $m;
+				}
+			}
+			return self::manifest( $root, $build );
+		}
+
 		/** The build's manifest, refused unless its bytes still hash to its ID. */
 		public static function manifest( string $root, string $build ): array {
 			if ( ! self::validId( $build ) ) {
@@ -102,8 +134,12 @@ if ( ! class_exists( Store::class, false ) ) {
 					foreach ( $entries as $name ) {
 						if ( 'ready' === $dir && str_ends_with( $name, '.progress.json' ) ) {
 							$id = substr( $name, 0, -14 );
+						} elseif ( str_ends_with( $name, '.json' ) ) {
+							$id = substr( $name, 0, -5 );
+						} elseif ( 'build' === $dir && str_ends_with( $name, '.php' ) ) {
+							$id = substr( $name, 0, -4 );
 						} else {
-							$id = str_ends_with( $name, '.json' ) ? substr( $name, 0, -5 ) : $name;
+							$id = $name;
 						}
 						if ( self::validId( $id ) && ! isset( $names[ $id ] ) ) {
 							if ( 'build' === $dir && str_ends_with( $name, '.json' ) && self::is_legacy_manifest( $root . '/build/' . $name, $id ) ) {
@@ -240,7 +276,7 @@ if ( ! class_exists( Store::class, false ) ) {
 			if ( null !== $before && ! is_callable( $before ) ) {
 				throw new \InvalidArgumentException( 'beforeIdentity must be callable' );
 			}
-			$manifest = Store::manifest( $root, $build );
+			$manifest = Store::manifestFast( $root, $build );
 			$runtime  = $root . '/runtime/' . $manifest['runtime'];
 			$app      = $root . '/app/' . $manifest['app'] . '/plugins/spacepress-app-' . $manifest['name'];
 			if ( ! is_file( $runtime . '/spacepress-runtime/sp/bootstrap.php' ) || ! is_file( $app . '/sp/app/schema.php' ) ) {
