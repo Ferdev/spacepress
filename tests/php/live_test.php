@@ -1288,4 +1288,48 @@ try {
 }
 check( 'RuntimeSchema::Kinds refuses reserved collection name cache', $cache_refused );
 
+// ID boundaries survive a removed anchor and a new row before the page.
+$entry = static fn ( string $name, string $owner = 'sub' ): int => $db->insert(
+	'diary',
+	array(
+		'entry'   => $name,
+		'ownerId' => $wp->userId( $owner ),
+	),
+	true
+)[0]['id'];
+$seek  = static fn ( array $opts ): array => $plain(
+	$ask(
+		'sub',
+		array(
+			'kind' => 'diary',
+			'op'   => 'paginate',
+			'args' => $opts + array(
+				'keyset' => 'desc',
+				'limit'  => 2,
+				'where'  => array( 'entry' => array( 'like' => 'page-%' ) ),
+			),
+		)
+	)
+);
+$oldest = $entry( 'page-1' );
+$entry( 'page-2' );
+$entry( 'page-hidden', 'sub2' );
+$entry( 'filtered' );
+$anchor = $entry( 'page-3' );
+$entry( 'page-4' );
+$first = $seek( array() )['data'];
+eq( 'newest first with the last returned ID', array( array_column( $first['rows'], 'entry' ), $first['cursor'] ), array( array( 'page-4', 'page-3' ), (string) $anchor ) );
+$entry( 'page-5' );
+$after_insert = $seek( array( 'cursor' => $first['cursor'] ) )['data'];
+eq( 'insertion cannot repeat a row, filters and access still apply', array( array_column( $after_insert['rows'], 'entry' ), $after_insert['cursor'] ), array( array( 'page-2', 'page-1' ), null ) );
+$db->delete( 'diary', array( 'id' => $anchor ) );
+eq( 'a deleted boundary needs no lookup', $seek( array( 'cursor' => $first['cursor'] ) )['data'], $after_insert );
+$forward = $seek( array( 'keyset' => 'asc', 'cursor' => (string) $oldest ) )['data'];
+eq( 'ascending reads resume strictly after the boundary', array_column( $forward['rows'], 'entry' ), array( 'page-2', 'page-4' ) );
+foreach ( array( '0', '-1', '1e2', '2.5', '0001', '9223372036854775808', 1, $plain( $page['data'] )['cursor'] ) as $bad ) {
+	eq( 'invalid keyset cursor', $seek( array( 'cursor' => $bad ) )['error']['pointer'], '/cursor' );
+}
+eq( 'no conflicting sort', $seek( array( 'orderBy' => array( 'entry' => 'asc' ) ) )['error']['pointer'], '/keyset' );
+eq( 'unknown direction', $seek( array( 'keyset' => 'backwards' ) )['error']['pointer'], '/keyset' );
+
 finish( 'live' );

@@ -159,6 +159,23 @@ export interface SchemaDescriptor {
   readonly buckets: readonly string[];
 }
 
+type ListQuery<TFilter, TOrder, TWith> = {
+  where?: TFilter;
+  orderBy?: TOrder;
+  limit?: number;
+  offset?: number;
+  search?: string;
+  with?: TWith;
+  deleted?: "exclude" | "include" | "only";
+  status?: string;
+  locale?: string;
+};
+
+type PageOptions = { cursor?: string | null } & (
+  | { keyset?: never }
+  | { keyset: "asc" | "desc"; orderBy?: never; offset?: never; deleted?: never }
+);
+
 export interface CollectionClient<
   TRow = Record<string, unknown>,
   TInsert = Record<string, unknown>,
@@ -167,7 +184,9 @@ export interface CollectionClient<
   TOrder = Record<string, "asc" | "desc"> | string,
   TWith = Record<string, unknown>,
 > {
-  list(query?: { where?: TFilter; orderBy?: TOrder; limit?: number; offset?: number; search?: string; with?: TWith; deleted?: "exclude" | "include" | "only"; status?: string; locale?: string }): Query<TRow[]>;
+  list(query?: ListQuery<TFilter, TOrder, TWith>): Query<TRow[]>;
+  /** Pass back the returned cursor. With keyset, rows are ordered by ID in the selected direction. */
+  paginate(query?: ListQuery<TFilter, TOrder, TWith> & PageOptions): Query<{ rows: TRow[]; cursor: string | null }>;
   get(id: number | string, options?: { with?: TWith; deleted?: "exclude" | "include" | "only"; locale?: string }): Query<TRow>;
   count(query?: { where?: TFilter; search?: string; status?: string; locale?: string }): Query<number>;
   create(data: TInsert): Promise<TRow>;
@@ -175,7 +194,6 @@ export interface CollectionClient<
   delete(id: number | string, conditions?: { ifMatch?: string; ifUnmodifiedSince?: string }): Promise<{ deleted: true; id: number | string }>;
   restore?(id: number | string): Promise<TRow>;
   purge?(id: number | string): Promise<{ purged: true; id: number | string }>;
-  paginate?(query?: Record<string, unknown>): AsyncIterable<TRow>;
   revisions?: {
     list(id: number | string): Promise<unknown[]>;
     get(id: number | string, revisionId: number): Promise<unknown>;

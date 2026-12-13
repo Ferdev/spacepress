@@ -63,6 +63,9 @@ compatibility: "Targets SpacePress 1.0 (WordPress 7.1+, PHP 8.2+). Requires the 
    the kind's access rules apply: `list`, `get`, `count`, `paginate`, `create`, `update`, `delete`.
    Use `db.system.<kind>.*` only where the caller's rights must not limit the work. A job has no
    caller and always runs as the system.
+   For a changing feed ordered by ID, use `paginate({ keyset: "desc", cursor: cursor ?? null, limit: 20 })`.
+   Return `{ rows, cursor }` and stop at a null cursor. Keep filters and direction fixed across pages.
+   Other sorts use `orderBy` and offset cursors. Never combine `keyset` with `orderBy` or `offset`.
 
 5. Options: `access` (default `"editor"`), `rateLimit: "10/min"` (a mutation open to `"anyone"`
    gets `"30/min"` unless it says otherwise), `agents: false` to keep it off the site's MCP

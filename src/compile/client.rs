@@ -963,6 +963,7 @@ impl Compiler<'_, '_> {
         let data_ty = match live_query.op.as_str() {
             "get" => Ty::union([row, Ty::Undefined]),
             "count" => Ty::union([Ty::Num, Ty::Undefined]),
+            "paginate" => Ty::union([types::query_page(row), Ty::Undefined]),
             _ => Ty::union([Ty::Array(Box::new(row)), Ty::Undefined]),
         };
         let mut error = IndexMap::new();

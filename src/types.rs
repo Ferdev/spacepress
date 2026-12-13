@@ -923,6 +923,11 @@ pub fn action_input(columns: &IndexMap<String, Column>, json_ty: &dyn Fn(&Column
     )
 }
 
+/// Both db.kind.paginate() and a live query expose the same page shape.
+pub fn query_page(row: Ty) -> Ty {
+    obj(&[("rows", Ty::Array(Box::new(row))), ("cursor", Ty::Str.nullable())])
+}
+
 pub fn obj_pub(fields: &[(&str, Ty)]) -> Ty {
     obj(fields)
 }

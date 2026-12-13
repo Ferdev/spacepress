@@ -11,6 +11,10 @@ export const recent = query({ access: "anyone" },
     return rows.map((row) => (prefix ?? "") + row.title);
   });
 
+export const notePage = query({ access: "anyone" },
+  async ({ db }, { cursor }: { cursor?: string }) =>
+    await db.notes.paginate({ keyset: "desc", cursor: cursor ?? null, columns: { title: true }, limit: 2 }));
+
 // Writes in one transaction, and queues a job on its own export.
 export const add = mutation({ access: "anyone", rateLimit: "3/min" },
   async ({ db }, { title, fail = false }: { title: string; fail?: boolean }) => {

@@ -220,6 +220,73 @@ final class Db {
 		);
 	}
 
+	/** @return array{list<array>, ?string} Rows and the next boundary, before any column projection hides the ID. */
+	public function paginate( string $collection, array|JsObject $opts, ?Viewer $viewer ): array {
+		return $this->current(
+			function () use ( $collection, $opts, $viewer ): array {
+				$opts  = Seam::query( $collection, $opts, $this->schema );
+				$limit = $opts['limit'] ?? 20;
+				if ( ! is_int( $limit ) || $limit < 1 ) {
+					throw HttpError::invalidQuery( 'limit must be a positive integer', '/limit' );
+				}
+				$limit         = min( $limit, 100 );
+				$opts['limit'] = $limit + 1;
+				$cursor        = $opts['cursor'] ?? null;
+				unset( $opts['cursor'] );
+
+				$guards = array();
+				$keyset = array_key_exists( 'keyset', $opts );
+				if ( $keyset ) {
+					$guards = $this->keyset_guards( $collection, $opts, $cursor, $viewer );
+				} else {
+					$opts['offset'] = 0;
+					if ( null !== $cursor ) {
+						$decoded = json_decode( (string) base64_decode( strtr( (string) $cursor, '-_', '+/' ), true ), true );
+						if ( ! is_array( $decoded ) || ! is_int( $decoded['offset'] ?? null ) || $decoded['offset'] < 1 ) {
+							throw HttpError::invalidQuery( 'cursor is not one paginate() returned', '/cursor' );
+						}
+						$opts['offset'] = $decoded['offset'];
+					}
+				}
+
+				// The SQL read keeps the primary key even when columns excludes it. The extra row
+				// proves another page exists. Resume after the last returned row, never the extra one.
+				$rows = $this->fetch( $collection, $opts, '', $viewer, guards: $guards, decoded: $decoded_rows );
+				$next = null;
+				if ( count( $rows ) > $limit ) {
+					$next = $keyset
+						? (string) $decoded_rows[ $limit - 1 ]['id']
+						: rtrim( strtr( base64_encode( (string) json_encode( array( 'offset' => $opts['offset'] + $limit ) ) ), '+/', '-_' ), '=' );
+				}
+
+				return array( $this->project( array_slice( $rows, 0, $limit ), $collection, $opts, '' ), $next );
+			}
+		);
+	}
+
+	/** Add the exclusive ID bound independently of caller filters and viewer access rules. */
+	private function keyset_guards( string $collection, array &$opts, mixed $cursor, ?Viewer $viewer ): array {
+		$direction = $opts['keyset'];
+		unset( $opts['keyset'] );
+		if ( ! in_array( $direction, array( 'asc', 'desc' ), true ) || isset( $opts['orderBy'] ) || isset( $opts['offset'] ) ) {
+			throw HttpError::invalidQuery( "keyset must be 'asc' or 'desc' without orderBy or offset", '/keyset' );
+		}
+		$spec = $this->schema->collection( $collection );
+		if ( 'id' !== $spec['primaryKey'] || 'integer' !== $spec['columns']['id']['type']
+			|| ( null !== $viewer && FieldAccess::mayHide( $spec['columns']['id'], $viewer ) ) ) {
+			throw HttpError::invalidQuery( 'keyset requires a readable integer id primary key', '/keyset' );
+		}
+		$opts['orderBy'] = array( 'id' => $direction );
+		if ( null === $cursor ) {
+			return array();
+		}
+		if ( ! is_string( $cursor ) || (int) $cursor < 1 || (string) (int) $cursor !== $cursor ) {
+			throw HttpError::invalidQuery( 'keyset cursor must be a positive decimal ID string', '/cursor' );
+		}
+
+		return array( array( 'id' => array( ( 'asc' === $direction ? 'gt' : 'lt' ) => (int) $cursor ) ) );
+	}
+
 	public function findFirst( string $collection, array|JsObject $opts = array(), ?Viewer $viewer = null ): ?array { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Preserve the existing PHP method name.
 		$opts = Seam::query( $collection, $opts, $this->schema );
 		return $this->findMany( $collection, array( 'limit' => 1 ) + $opts, $viewer )[0] ?? null;

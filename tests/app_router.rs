@@ -5732,6 +5732,7 @@ fn the_client_outside_wordpress_runs_the_apps_abilities() {
         serde_json::json!({ "rows": ["From Node"], "cursor": null }),
         "{seen}"
     );
+    assert_eq!(seen["seek"], seen["page"], "{seen}");
     assert_eq!(
         seen["me"],
         serde_json::json!({ "name": "root", "role": "admin" }),
@@ -5766,6 +5767,7 @@ fn the_client_outside_wordpress_runs_the_apps_abilities() {
             format!("POST {run}/guestbook-create/run"),
             format!("GET {run}/guestbook-list/run"),
             format!("GET {run}/guestbook-list/run"),
+            "POST /wp-json/spacepress/v1/_live".to_string(),
             format!("POST {run}/like/run"),
             "GET /wp-json/spacepress/v1/me".to_string(),
             format!("POST {run}/like/run"),

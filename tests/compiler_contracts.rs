@@ -3173,6 +3173,34 @@ fn configuration_refuses_unsupported_coercion_at_the_call_site() {
 }
 
 #[test]
+fn keyset_requires_a_direction_and_owns_the_order() {
+    for (options, problem) in [
+        ("keyset: 'last'", "`keyset` must be"),
+        ("orderBy: { id: 'asc' }, keyset: 'desc'", "remove `orderBy`"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("spacepress.config.ts"),
+            format!(
+                r#"
+            import {{ defineConfig, table, query }} from "spacepress";
+            export const notes = table({{}});
+            export const page = query({{}}, async ({{ db }}) => await db.notes.paginate({{ {options} }}));
+            export default defineConfig({{}});
+        "#
+            ),
+        )
+        .unwrap();
+        let (out, report) = checked(tmp.path());
+        assert_eq!(out.status.code(), Some(1), "{report}");
+        assert!(
+            report["diagnostics"][0]["message"].as_str().unwrap().contains(problem),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn query_calls_refuse_extra_options_arguments_at_the_call_site() {
     for method in ["list", "count", "paginate"] {
         let tmp = tempfile::tempdir().unwrap();

@@ -979,6 +979,40 @@ function liveServer(rows: (query: any) => unknown, poll = { minMs: 2000, maxMs: 
   return state;
 }
 
+test("keyset pages use the same ID boundary for one-shot reads and subscriptions", async () => {
+  const page = { rows: [{ id: 8, author: { id: 4 } }], cursor: "8" };
+  const lastPage = { rows: [{ id: 5, author: { id: 2 } }], cursor: null };
+  const server = liveServer((q) => q.args.cursor === "8" ? lastPage : page);
+  const first = mod.createClient({ url, realtime: { transport: fakeTransport(), pollMs: false, livePollMs: false } });
+  const args = { limit: 1, cursor: "10", where: { status: "published" }, with: { author: true } };
+  const read = first.posts.paginate({ ...args, keyset: "desc" });
+  assert.notEqual(read.key, first.posts.paginate({ ...args, keyset: "asc" }).key);
+  assert.notEqual(read.key, first.posts.paginate(args).key);
+  assert.deepEqual(await read, page);
+  const next = first.posts.paginate({ ...args, keyset: "desc", cursor: page.cursor });
+  const subscription = Promise.withResolvers<unknown>();
+  const stop = next.subscribe(subscription.resolve, subscription.reject);
+  try {
+    assert.deepEqual(await subscription.promise, lastPage);
+    assert.deepEqual(server.requests, [
+      [{ kind: "posts", op: "paginate", args: { ...args, keyset: "desc" } }],
+      [{ kind: "posts", op: "paginate", args: { ...args, keyset: "desc", cursor: "8" } }],
+    ]);
+  } finally {
+    stop();
+  }
+});
+
+test("incompatible keyset options fail for both reads and subscriptions", async () => {
+  const first = mod.createClient({ url });
+  for (const [option, value] of Object.entries({ offset: 0, orderBy: "-id", deleted: "include", keyset: "up", limit: 0, cursor: 9 })) {
+    const read = first.posts.paginate({ keyset: "desc", [option]: value });
+    const error = await read.catch((e: unknown) => e);
+    assert.deepEqual([error.status, error.code, error.pointer], [400, "invalid_query", "/" + option]);
+    assert.throws(() => read.subscribe(() => {}), { name: "TypeError", message: error.detail });
+  }
+});
+
 test("subscribe asks the subscription endpoint once, then sends back the token and hears only changes", async () => {
   seen = [];
   let title = "v1";

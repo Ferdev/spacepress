@@ -48,6 +48,15 @@ eq( 'input of the wrong type is refused before the handler runs', array( $status
 	)
 );
 eq( 'an input field the type does not declare is refused', array( $status, $problem['code'] ), array( 422, 'invalid_input' ) );
+$page = $call( 'notePage', array() )[1];
+eq( 'keyset keeps the boundary out of projected rows', $page, array(
+	'rows'   => array( array( 'title' => 'three' ), array( 'title' => 'two' ) ),
+	'cursor' => '2',
+) );
+eq( 'the projected query resumes at the next record', $call( 'notePage', array( 'cursor' => $page['cursor'] ) )[1], array(
+	'rows'   => array( array( 'title' => 'one' ) ),
+	'cursor' => null,
+) );
 $query = wp_get_ability( 'fns/recent' );
 eq( 'a query is a read-only ability', array( (bool) ( $query->get_meta_item( 'annotations' )['readonly'] ?? false ) ), array( true ) );
 eq( 'its optional input fields are not required', $query->get_input_schema()['required'] ?? array(), array() );

@@ -12976,15 +12976,12 @@ impl<'a, 'p> Compiler<'a, 'p> {
                         Ty::Array(Box::new(row_ty)),
                     )
                 } else {
-                    let mut page = IndexMap::new();
-                    page.insert("rows".to_string(), (Ty::Array(Box::new(row_ty)), false));
-                    page.insert("cursor".to_string(), (Ty::Str.nullable(), false));
                     (
                         format!(
                             "\\SpacePress\\Seam::kindPaginate({}, {opts}, {trusted})",
                             php_str(table)
                         ),
-                        Ty::Obj(page),
+                        types::query_page(row_ty),
                     )
                 }
             }
@@ -13248,7 +13245,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
     }
 
     /// The options of a kind's list/paginate/count/get: `where`, `orderBy`, `with`, `search`, `limit`,
-    /// `offset`, `columns`, `locale`, and `cursor` for paginate. `count` takes only `where`, `search`
+    /// `offset`, `columns`, `locale`, plus `cursor` and `keyset` for paginate. `count` takes only `where`, `search`
     /// and `locale`; `get` only `with`, `columns` and `locale`.
     fn kind_opts(&mut self, table: &str, e: &Expr, list: bool, paginate: bool) -> Result<(String, Ty)> {
         let ExprKind::Object(props) = &e.kind else {
@@ -13260,7 +13257,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
         };
         let allowed: &[&str] = if paginate {
             &[
-                "where", "orderBy", "with", "search", "limit", "cursor", "columns", "locale", "deleted",
+                "where", "orderBy", "with", "search", "limit", "cursor", "keyset", "columns", "locale", "deleted",
             ]
         } else if list {
             &[
@@ -13288,6 +13285,23 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 return Err(d);
             }
             match k.as_str() {
+                "keyset" => {
+                    if props
+                        .iter()
+                        .any(|p| matches!(p, Prop::KV(PropKey::Static(name), _) if name == "orderBy"))
+                    {
+                        return err(v.span, "`keyset` orders by id; remove `orderBy`");
+                    }
+                    let direction = self.expr(v)?;
+                    if !assignable(
+                        &direction.ty,
+                        &Ty::union([Ty::StrLit("asc".into()), Ty::StrLit("desc".into())]),
+                    ) {
+                        return err(v.span, "`keyset` must be \"asc\" or \"desc\"");
+                    }
+                    self.queried.insert((table.to_string(), "id".to_string()));
+                    extra.push(format!("'keyset' => {}", direction.wrapped()));
+                }
                 "search" | "cursor" => {
                     if k == "search" {
                         self.route_dep(RouteDependency::Search {

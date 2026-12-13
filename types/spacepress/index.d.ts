@@ -1168,8 +1168,10 @@ export type ReadOnlyKindApi<TSchema extends Schema, TRels, K extends keyof TSche
     q?: KindListOptions<TSchema, TRels, K, TCols, TWith> & { offset?: number },
   ): Promise<QueryRow<TSchema, TRels, K, TCols, TWith>[]>;
   /** `limit` rows (20 by default, at most 100) after `cursor`; `cursor` is null on the last page. */
+  /** With keyset, seek past the last ID in the chosen direction. Pass the cursor back unchanged. */
   paginate<TCols extends ColumnsSelection<TSchema[K]> = {}, TWith extends WithConfig<TSchema, TRels, K> = {}>(
-    q?: KindListOptions<TSchema, TRels, K, TCols, TWith> & { cursor?: string | null },
+    q?: KindListOptions<TSchema, TRels, K, TCols, TWith> & { cursor?: string | null } &
+      ({ keyset?: never } | { keyset: "asc" | "desc"; orderBy?: never }),
   ): Promise<{ rows: QueryRow<TSchema, TRels, K, TCols, TWith>[]; cursor: string | null }>;
   /** One row by id, filter (`{ slug }`), or hierarchical `{ path }`; null when missing. */
   get<TCols extends ColumnsSelection<TSchema[K]> = {}, TWith extends WithConfig<TSchema, TRels, K> = {}>(
