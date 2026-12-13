@@ -25,6 +25,8 @@ async function reads() {
 
   const ref = api.posts.paginate({ keyset: "desc", limit: 5 });
   expectType<Equal<NonNullable<typeof ref.__type>, { rows: Post[]; cursor: string | null }>>();
+  // @ts-expect-error the live reference returns plain rows, use the client for expansions
+  api.posts.paginate({ keyset: "asc", with: { authorId: true } });
   // @ts-expect-error a live page takes only a cursor
   api.posts.paginate({ keyset: "desc", offset: 1 });
   const page = await first.posts.paginate({ keyset: "desc", with: { authorId: true } });

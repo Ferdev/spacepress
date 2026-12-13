@@ -55,6 +55,8 @@ For external sign-in, set `auth: { clientId, redirectUri }` to use SpacePress Id
 For a changing feed use `client.notes.paginate({ keyset: "desc", limit: 10 })`.
 Both awaiting and subscribing use the same [ID boundary](/docs/core/queries-and-access#page-a-changing-feed-by-id)
 through `_live`. In a client component, use `useLive(api.notes.paginate({ keyset: "desc", limit: 10 }))`. Omit `orderBy`, `offset` and `deleted` in this mode.
+The `#sp/api` reference returns plain rows. Use `client.notes.paginate()` or a
+server query to load related records with `with`.
 
 A collection read such as `client.notes.list()` returns a `Query`. Use `await` for one response, or call `.subscribe()` for updates. Call the returned function to unsubscribe. The generated `client/README.md` covers sign-in, live updates, and uploads.
 

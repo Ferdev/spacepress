@@ -333,30 +333,27 @@ final class Db {
 				$cursor        = $opts['cursor'] ?? null;
 				unset( $opts['cursor'] );
 
-				$guards = array();
-				$keyset = array_key_exists( 'keyset', $opts );
-				if ( $keyset ) {
-					$guards = $this->keyset_guards( $collection, $opts, $cursor, $viewer );
-				} else {
-					$opts['offset'] = 0;
+				if ( ! array_key_exists( 'keyset', $opts ) ) {
+					$offset = 0;
 					if ( null !== $cursor ) {
 						$decoded = json_decode( (string) base64_decode( strtr( (string) $cursor, '-_', '+/' ), true ), true );
 						if ( ! is_array( $decoded ) || ! is_int( $decoded['offset'] ?? null ) || $decoded['offset'] < 1 ) {
 							throw HttpError::invalidQuery( 'cursor is not one paginate() returned', '/cursor' );
 						}
-						$opts['offset'] = $decoded['offset'];
+						$offset = $decoded['offset'];
 					}
+					$opts['offset'] = $offset;
+					$rows           = $this->findMany( $collection, $opts, $viewer );
+					$next           = count( $rows ) > $limit ? rtrim( strtr( base64_encode( (string) json_encode( array( 'offset' => $offset + $limit ) ) ), '+/', '-_' ), '=' ) : null;
+
+					return array( array_slice( $rows, 0, $limit ), $next );
 				}
 
-				// The SQL read keeps the primary key even when columns excludes it. The extra row
-				// proves another page exists. Resume after the last returned row, never the extra one.
-				$rows = $this->fetch( $collection, $opts, '', $viewer, guards: $guards, decoded: $decoded_rows );
-				$next = null;
-				if ( count( $rows ) > $limit ) {
-					$next = $keyset
-						? (string) $decoded_rows[ $limit - 1 ]['id']
-						: rtrim( strtr( base64_encode( (string) json_encode( array( 'offset' => $opts['offset'] + $limit ) ) ), '+/', '-_' ), '=' );
-				}
+				// SQL keeps the primary key even when columns excludes it. The extra row proves
+				// another page exists. Resume after the last returned row, never the extra one.
+				$guards = $this->keyset_guards( $collection, $opts, $cursor, $viewer );
+				$rows   = $this->fetch( $collection, $opts, '', $viewer, guards: $guards, decoded: $decoded_rows );
+				$next   = count( $rows ) > $limit ? (string) $decoded_rows[ $limit - 1 ]['id'] : null;
 
 				return array( $this->project( array_slice( $rows, 0, $limit ), $collection, $opts, '' ), $next );
 			}
