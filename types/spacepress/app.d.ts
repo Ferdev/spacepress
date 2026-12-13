@@ -1,7 +1,7 @@
 // "spacepress/app": pages, layouts and HTTP routes under <dir>/app/ (docs/spec/rendering.md §2–§4).
 // The native compiler lowers these helpers to PHP. Link also renders in React.
 /// <reference path="./assets.d.ts" />
-import type { AccessCtx, Action, FieldsConfig, InferFields, KindOrderBy, KindRow, KindWhere, KindWith, LoopableKind, ReadOnlyDb, RouteRequest, RouteResponse, User } from "./index.d.ts";
+import type { AccessCtx, Action, f, FieldsConfig, KindOrderBy, KindRow, KindWhere, KindWith, LoopableKind, ReadOnlyDb, RouteRequest, RouteResponse, User } from "./index.d.ts";
 import type { JSX, NativeProps, ReactChild } from "./jsx-runtime.d.ts";
 
 export type { RouteRequest, RouteResponse };
@@ -172,8 +172,8 @@ export type StaticParams<R extends keyof Routes | string = string> = Params<R>[]
 
 /** PageProps<typeof search> receives the parsed values. Missing optional search values are null. */
 export type SearchParams<S> = string extends keyof S ? S : S extends FieldsConfig
-  ? { [K in keyof S]-?: K extends keyof InferFields<S>
-      ? undefined extends InferFields<S>[K] ? Exclude<InferFields<S>[K], undefined> | null : InferFields<S>[K]
+  ? { [K in keyof S]-?: K extends keyof f.infer<S>
+      ? undefined extends f.infer<S>[K] ? Exclude<f.infer<S>[K], undefined> | null : f.infer<S>[K]
       : never }
   : S;
 

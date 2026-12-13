@@ -21,7 +21,6 @@ function previewSdk() {
   }
   return {
     f: { text: field, boolean: field, richText: field, integer, number: field },
-    fields: (fields) => fields,
     table: (fields) => ({ id: integer(), ...fields }),
     mutation: ({ input = {} }, run) => async (ctx, args) => {
       for (const [name, field] of Object.entries(input)) field.validate?.(name, args[name]);

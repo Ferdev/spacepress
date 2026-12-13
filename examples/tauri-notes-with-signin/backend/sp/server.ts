@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { f, fields, mutation, type ReadOnlyDb } from "spacepress";
+import { f, mutation, type ReadOnlyDb } from "spacepress";
 import { HttpError } from "spacepress/server";
 import { notes } from "./schema";
 
@@ -54,7 +54,7 @@ async function own(db: ReadOnlyDb, owner: string, id: number): Promise<number> {
 export const signIn = mutation(
   {
     access: "anyone", rateLimit: "10/min", agents: false,
-    input: fields({ code: f.text(), verifier: f.text(), redirectUri: f.text() }),
+    input: { code: f.text(), verifier: f.text(), redirectUri: f.text() },
   },
   async ({ db }, { code, verifier, redirectUri }) => {
     const clientId = process.env.SPACE_NOTES_CLIENT_ID;
@@ -97,8 +97,8 @@ export const signIn = mutation(
   },
 );
 
-const sessionInput = fields({ session: f.text().optional() });
-const noteInput = fields({ ...sessionInput, id: notes.id });
+const sessionInput = { session: f.text().optional() };
+const noteInput = { ...sessionInput, id: notes.id };
 
 export const signOut = mutation({ access: "anyone", agents: false, input: sessionInput }, async ({ db }, { session }) => {
   const row = await db.system.sessions.get({ tokenHash: sha256(session ?? "") });
@@ -118,7 +118,7 @@ export const whoAmI = mutation({ access: "anyone", agents: false, input: session
 /** The person's notes: pinned first, then the latest edit. `search` matches the text. */
 export const listNotes = mutation({
   access: "anyone", agents: false,
-  input: fields({ ...sessionInput, search: f.text().optional() }),
+  input: { ...sessionInput, search: f.text().optional() },
 }, async ({ db }, { session, search }) => {
   const owner = await ownerOf(db, session);
   return await db.system.notes.list({
@@ -131,7 +131,7 @@ export const listNotes = mutation({
 
 export const createNote = mutation({
   access: "anyone", agents: false,
-  input: fields({ ...sessionInput, body: notes.body }),
+  input: { ...sessionInput, body: notes.body },
 }, async ({ db }, { session, body }) => {
   const owner = await ownerOf(db, session);
   return await db.system.notes.create({ owner, body, title: titleOf(body) });
@@ -139,7 +139,7 @@ export const createNote = mutation({
 
 export const saveNote = mutation({
   access: "anyone", agents: false,
-  input: fields({ ...noteInput, body: f.text() }),
+  input: { ...noteInput, body: f.text() },
 }, async ({ db }, { session, id, body }) => {
   const note = await own(db, await ownerOf(db, session), id);
   return await db.system.notes.update(note, { body, title: titleOf(body) });
@@ -147,7 +147,7 @@ export const saveNote = mutation({
 
 export const pinNote = mutation({
   access: "anyone", agents: false,
-  input: fields({ ...noteInput, pinned: f.boolean() }),
+  input: { ...noteInput, pinned: f.boolean() },
 }, async ({ db }, { session, id, pinned }) => {
   const note = await own(db, await ownerOf(db, session), id);
   return await db.system.notes.update(note, { pinned });

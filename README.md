@@ -85,7 +85,9 @@ export const tasks = table({
 
 ### 2. Write server mutations and queries
 
-Every `.ts` file under `sp/` (outside reserved folders) is compiled automatically. The handler receives the context first and validated input second. Pick the columns callers can supply. Here `tasks.title` carries its length limits into the mutation and the generated client infers the input type. Reuse an input map with `fields()` when several actions need it.
+Every `.ts` file under `sp/` (outside reserved folders) is compiled automatically. The handler receives the context first and validated input second. Pick the columns callers can supply. Here `tasks.title` carries its length limits into the mutation and the generated client infers the input type.
+
+To share inputs across actions, define a plain object like `const shape = { title: tasks.title }`. With `f` imported from `"spacepress"`, `f.input<typeof shape>` describes what callers can send and `f.infer<typeof shape>` describes what handlers receive after defaults apply.
 
 ```ts
 // sp/server.ts

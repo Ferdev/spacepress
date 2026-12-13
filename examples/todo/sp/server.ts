@@ -1,4 +1,4 @@
-import { cron, f, fields, job, mutation, query } from "spacepress";
+import { cron, f, job, mutation, query } from "spacepress";
 import { adminDashboard, adminScreen, adminWidget, item } from "spacepress/admin";
 import { db, HttpError } from "spacepress/server";
 import {
@@ -182,8 +182,8 @@ async function runCompletionSideEffects(
 }
 
 // HTML forms send strings. The client also sends numeric IDs and counts.
-const taskIdInput = fields({ id: f.json<number | string>() });
-const taskFields = fields({
+const taskIdInput = { id: f.json<number | string>() };
+const taskFields = {
   title: f.text(),
   notes: f.text().optional(),
   url: f.text().optional(),
@@ -193,12 +193,12 @@ const taskFields = fields({
   statusBucket: f.text().optional(),
   scheduledDate: f.text().optional(),
   recurringDays: f.json<string | number>().optional(),
-});
+};
 
 export const createTask = mutation(
   {
     access: "authenticated",
-    input: fields({ ...taskFields, paraBucketId: f.json<string | number>().optional() }),
+    input: { ...taskFields, paraBucketId: f.json<string | number>().optional() },
   },
   async (ctx, input) => {
     const title = normalizeTaskTitle(input.title ?? "");
@@ -286,7 +286,7 @@ export const completeAndStopRecurring = mutation(
 );
 
 export const moveTaskBucket = mutation(
-  { access: "authenticated", input: fields({ ...taskIdInput, statusBucket: f.text() }) },
+  { access: "authenticated", input: { ...taskIdInput, statusBucket: f.text() } },
   async (_ctx, { id, statusBucket }) => {
     const taskId = parseOptionalInt(id);
     if (taskId === null) throw new HttpError(422, "invalid_input", "Valid task id required.", "/id");
@@ -312,13 +312,13 @@ export const moveTaskBucket = mutation(
 export const moveTaskColumn = mutation(
   {
     access: "authenticated",
-    input: fields({
+    input: {
       ...taskIdInput,
       groupBy: f.text(),
       targetBucketId: f.json<number | string | null>().optional(),
       targetPriority: f.json<string | null>().optional(),
       complete: f.boolean().optional(),
-    }),
+    },
   },
   async (_ctx, input) => {
     const taskId = parseOptionalInt(input.id);
@@ -359,12 +359,12 @@ export const moveTaskColumn = mutation(
   },
 );
 
-const checklistTarget = fields({
+const checklistTarget = {
   ...taskIdInput,
   index: f.json<number | string>(),
   expectedLabel: f.text().optional(),
   expectedVersion: f.text().optional(),
-});
+};
 
 function checklistVersion(list: TodoChecklistItem[]): string {
   return list.map((entry) => `${entry.done ? "1" : "0"}:${entry.label.length}:${entry.label}`).join("|");
@@ -397,7 +397,7 @@ export const toggleChecklistItem = mutation(
 );
 
 export const addChecklistItem = mutation(
-  { access: "authenticated", input: fields({ ...taskIdInput, label: f.text() }) },
+  { access: "authenticated", input: { ...taskIdInput, label: f.text() } },
   async (_ctx, { id, label }) => {
     const taskId = parseOptionalInt(id);
     if (taskId === null) throw new HttpError(422, "invalid_input", "Valid task id required.", "/id");
@@ -447,7 +447,7 @@ export const removeChecklistItem = mutation(
 );
 
 export const snoozeTask = mutation(
-  { access: "authenticated", input: fields({ ...taskIdInput, days: f.json<number | string>() }) },
+  { access: "authenticated", input: { ...taskIdInput, days: f.json<number | string>() } },
   async (_ctx, { id, days }) => {
     const taskId = parseOptionalInt(id);
     const delta = parseOptionalInt(days) ?? 1;
@@ -475,14 +475,14 @@ export const snoozeTask = mutation(
 export const updateTask = mutation(
   {
     access: "authenticated",
-    input: fields({
+    input: {
       ...taskIdInput,
       ...taskFields,
       details: f.text().optional(),
       paraBucketIds: f.text().optional(),
       pendingBucket: f.text().optional(),
       blockedBy: f.json<string | number>().optional(),
-    }),
+    },
   },
   async (_ctx, input) => {
     const taskId = parseOptionalInt(input.id);
@@ -564,7 +564,7 @@ export const deleteTask = mutation(
 );
 
 export const createBucket = mutation(
-  { access: "authenticated", input: fields({ name: f.text(), kind: f.text(), color: f.text().optional() }) },
+  { access: "authenticated", input: { name: f.text(), kind: f.text(), color: f.text().optional() } },
   async (_ctx, { name, kind, color }) => {
     const cleanName = normalizeTaskTitle(name ?? "");
     if (cleanName === "") {

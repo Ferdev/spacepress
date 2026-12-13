@@ -1,14 +1,14 @@
-import { f, fields, table } from "spacepress";
+import { f, table } from "spacepress";
 
 // Only the server functions in ./server.ts touch these tables: no client reads or writes a row
 // directly, whoever it says it is.
 const closed = { read: "system", create: "system", update: "system", delete: "system" } as const;
 
-const owned = fields({
+const owned = {
   // The person's Spacefast account id (`sub`): the same on every app that uses Sign in with
   // Spacefast, and never their email, which can change.
   owner: f.text().max(64),
-});
+};
 
 // One row per sign-in on one Mac. The app holds the session token; this table holds only its
 // SHA-256, so a copy of the table signs nobody in.

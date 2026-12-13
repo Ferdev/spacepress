@@ -63,16 +63,17 @@ Use `f.number()` for a finite number, including fractions. Store a calendar date
 
 ## Reuse fields and infer types
 
-Define a record shape once. Pass it to a table, collection, group, repeater or
+Define a plain object of field builders or columns once. Pass it to a table,
+collection, group, repeater or
 [server function](/docs/core/actions-jobs-routes#server-functions).
 
 ```ts
-import { f, fields, table, mutation, type InferSelectModel } from "spacepress";
+import { f, table, mutation, type InferSelectModel } from "spacepress";
 
-const line = fields({
+const line = {
   description: f.text().min(1).max(200),
   quantity: f.integer().min(1).default(1),
-});
+};
 export const orders = table({
   lines: f.repeater(line).min(1),
   fulfilled: f.boolean().default(false),

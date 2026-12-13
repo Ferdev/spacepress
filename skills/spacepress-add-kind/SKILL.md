@@ -58,7 +58,7 @@ compatibility: "Targets SpacePress 1.0 (WordPress 7.1+, PHP 8.2+). Requires the 
    `InferSelectModel<typeof recipes>` for a stored row and `InferInsertModel<typeof recipes>`
    for a create payload. Use `Pick` for a projection. Import these types from `"spacepress"`.
 
-   Use `fields({ ... })` for values shared by kinds, groups, repeaters and action inputs.
+   Reuse plain objects of field builders or columns across kinds, groups, repeaters and action inputs.
    Keep the validation on the builder so all uses enforce it. Prefer `f.group()` for a
    structured object, `f.repeater()` for a list of records and `f.json<T>()` for an existing
    JSON format. Avoid hand-written serialization around a text column.

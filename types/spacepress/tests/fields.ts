@@ -1,15 +1,16 @@
+import { product } from "spacepress/commerce";
 import type { PageProps } from "spacepress/app";
-import { f, fields, mutation, query, table, type InferFields, type MutationCtx, type QueryCtx } from "spacepress";
+import { collection, extend, f, global, mutation, query, table, taxonomy, type MutationCtx, type QueryCtx } from "spacepress";
 import { expectType, type Equal } from "./inference";
 import { authors, items, posts } from "./schema";
 
-const line = fields({
+const line = {
   itemId: items.id,
   unit: items.unit,
   note: f.text().optional(),
-});
+};
 const entries = table(line);
-const definition = fields({
+const definition = {
   owner: authors.id,
   title: posts.title,
   quantity: items.quantity,
@@ -18,7 +19,7 @@ const definition = fields({
   tags: f.json<{ label: string }[]>(),
   line: f.group(line),
   others: f.repeater(line).max(5).optional(),
-});
+};
 
 type Line = { itemId: number; unit: "pcs" | "g" | "kg"; note: string | null };
 type Input = {
@@ -31,7 +32,7 @@ type Input = {
   line: Line;
   others?: Line[];
 };
-expectType<Equal<InferFields<typeof definition>, Input>>();
+expectType<Equal<f.infer<typeof definition>, Input>>();
 expectType<Equal<Pick<typeof entries.$inferSelect, keyof Line>, Line>>();
 
 const write = mutation(
@@ -50,6 +51,19 @@ const write = mutation(
     return input.quantity;
   },
 );
+type CallerLine = { itemId: number; unit?: "pcs" | "g" | "kg"; note?: string | null };
+expectType<Equal<f.input<typeof line>, { itemId: number; unit?: "pcs" | "g" | "kg"; note?: string }>>();
+expectType<Equal<f.input<typeof definition>, {
+  owner: number;
+  title: string;
+  quantity?: number;
+  expiresOn?: string;
+  format?: "short" | "full";
+  tags: { label: string }[];
+  line: CallerLine;
+  others?: CallerLine[];
+}>>();
+expectType<Equal<Parameters<typeof write>, [f.input<typeof definition>]>>();
 const minimal = { owner: 1, title: "Lunch", tags: [], line: { itemId: 3 } };
 expectType<Equal<ReturnType<typeof write>, Promise<number>>>();
 write(minimal);
@@ -78,12 +92,12 @@ const read = query(
 expectType<Equal<Parameters<typeof read>, [{ title: string; limit?: number }]>>();
 expectType<Equal<ReturnType<typeof read>, Promise<string>>>();
 
-const lookup = query({ input: fields({ seo: posts.seo }) }, (_, input) => input.seo);
+const lookup = query({ input: { seo: posts.seo } }, (_, input) => input.seo);
 lookup({ seo: {} });
 expectType<Equal<ReturnType<typeof lookup>, Promise<{ metaTitle: string | null; noindex: boolean } | undefined>>>();
 
 // @ts-expect-error A literal is neither a field builder nor a column.
-fields({ version: "1.0" });
+table({ version: "1.0" });
 // @ts-expect-error A handler annotation cannot replace the declared input.
 mutation({ input: line }, (_, input: { itemId: string }) => input.itemId);
 const malformed = { input: { id: 1 }, agents: false };
@@ -119,13 +133,31 @@ explicitNull({ payload: null });
 // @ts-expect-error A required JSON field with a nullable type is still required.
 explicitNull({});
 
-const search = fields({ category: f.select(["a", "b"]).optional(), limit: f.integer().default(20) });
+const search = { category: f.select(["a", "b"]).optional(), limit: items.quantity };
 expectType<Equal<PageProps<"/", typeof search>["search"], { category: "a" | "b" | null; limit: number }>>();
 expectType<Equal<PageProps<"/", { key: string }>["search"], { key: string }>>();
 
-const lookupFields = fields({ slug: posts.slug, note: f.text().optional().default(null) });
-expectType<Equal<InferFields<typeof lookupFields>, { slug?: string; note: string | null }>>();
+const lookupFields = { slug: posts.slug, note: f.text().optional().default(null) };
+expectType<Equal<f.infer<typeof lookupFields>, { slug?: string; note: string | null }>>();
+expectType<Equal<f.input<typeof lookupFields>, { slug?: string; note?: string | null }>>();
 const lookupPost = query({ input: lookupFields }, (_, input) => input.note);
 lookupPost({});
 lookupPost({ slug: "hello", note: null });
 expectType<Equal<ReturnType<typeof lookupPost>, Promise<string | null>>>();
+
+// The same projections work at each field boundary. An id is required when reused.
+const shared = { sourceId: authors.id, unit: items.unit };
+const articles = collection({ title: posts.title, ...shared }, { title: "title" });
+const inherited = extend("pages", { fields: shared });
+const terms = taxonomy(shared);
+const defaults = global({ unit: items.unit });
+const cards = table({ sections: f.blocks({ card: shared }) });
+expectType<Equal<Pick<typeof articles.$inferInsert, keyof typeof shared>, f.input<typeof shared>>>();
+expectType<Equal<Pick<typeof inherited.$inferInsert, keyof typeof shared>, f.input<typeof shared>>>();
+expectType<Equal<Pick<typeof terms.$inferInsert, keyof typeof shared>, f.input<typeof shared>>>();
+expectType<Equal<typeof defaults.$inferSelect, { unit: "pcs" | "g" | "kg" }>>();
+expectType<Equal<typeof cards.$inferInsert["sections"][number], { layout: "card"; sourceId: number; unit?: "pcs" | "g" | "kg" }>>();
+const inventory = product({ fields: { maker: authors.bio, availableUntil: items.expiresOn } });
+expectType<Equal<typeof inventory.$inferSelect["maker"], string | null>>();
+// @ts-expect-error Projecting a required field cannot make it optional product metadata.
+product({ fields: { maker: authors.name } });

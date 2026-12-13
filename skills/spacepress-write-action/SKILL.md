@@ -26,10 +26,10 @@ compatibility: "Targets SpacePress 1.0 (WordPress 7.1+, PHP 8.2+). Requires the 
 
    ```ts
    // sp/server/ratings.ts
-   import { f, fields, query, mutation, job } from "spacepress";
+   import { f, query, mutation, job } from "spacepress";
    import { ratings } from "../schema";
 
-   const rating = fields({ recipe: ratings.recipe, stars: ratings.stars });
+   const rating = { recipe: ratings.recipe, stars: ratings.stars };
    export const rate = mutation({ access: "subscriber", input: rating },
      async ({ db }, { recipe, stars }) => {
        const row = await db.ratings.create({ recipe, stars });
@@ -47,8 +47,9 @@ compatibility: "Targets SpacePress 1.0 (WordPress 7.1+, PHP 8.2+). Requires the 
    ```
 
 2. The handler receives context first and validated input second. Reuse an existing column
-   or declare `f.*` builders in `input`. Name reusable maps with `fields()` and use
-   `InferFields<typeof rating>` for a helper that receives the validated values.
+   or declare `f.*` builders in `input`. Reuse a plain object across actions. Use
+   `f.input<typeof rating>` for caller input and `f.infer<typeof rating>` for validated
+   values after defaults apply.
    Select only fields callers may supply. Set `access` on the action separately.
 
    Use field constraints for lengths, ranges, patterns and allowed values. Defaults apply

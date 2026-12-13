@@ -1,4 +1,4 @@
-import { f, fields, type InferFields } from "spacepress";
+import { f } from "spacepress";
 import type { PageProps } from "./$types";
 import { get_current_user_id, get_post, get_userdata, home_url, is_user_logged_in, wp_login_url } from "spacepress/server/wp";
 import { Comments, Link, Live, useFormState } from "spacepress/app";
@@ -48,7 +48,7 @@ import {
   updateTask,
 } from "../server";
 
-export const search = fields({
+export const search = {
   view: f.text().optional(),
   bucket: f.text().optional(),
   q: f.text().optional(),
@@ -58,11 +58,11 @@ export const search = fields({
   priority: f.text().optional(),
   flag: f.text().optional(),
   showDone: f.text().optional(),
-});
+};
 
 export const metadata = { title: "Workspace" };
 
-type QueryState = InferFields<typeof search>;
+type QueryState = f.infer<typeof search>;
 
 function buildQuery(params: QueryState): string {
   const parts: string[] = [];

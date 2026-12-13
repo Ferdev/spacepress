@@ -20,7 +20,7 @@ to call a function alone doesn't grant access to rows.
 
 ```ts
 // sp/server.ts
-import { f, fields, mutation, query, table } from "spacepress";
+import { f, mutation, query, table } from "spacepress";
 
 export const tasks = table({
 	title: f.text().min(1),
@@ -30,24 +30,29 @@ export const tasks = table({
 	access: { read: "authenticated", create: "authenticated", update: "authenticated" },
 });
 
-const limits = fields({ limit: f.integer().min(1).max(100).default(20) });
+const limits = { limit: f.integer().min(1).max(100).default(20) };
 
 export const openTasks = query({ access: "authenticated", input: limits }, async ({ db }, { limit }) => {
   return await db.tasks.list({ where: { done: false }, limit });
 });
 
-const completion = fields({ id: tasks.id });
 export const completeTask = mutation(
-  { access: "authenticated", idempotent: true, input: completion },
+  { access: "authenticated", idempotent: true, input: { id: tasks.id } },
   async ({ db }, { id }) => await db.tasks.update(id, { done: true }),
 );
 ```
 
 The same fields define validation, the generated client, OpenAPI and WordPress
-Abilities exposed through MCP. For a single use you can write
-`input: { id: tasks.id }` directly. Use `InferFields<typeof limits>` when a helper
-needs the validated values. Here the caller can omit `limit` and the handler
-always receives a number.
+Abilities exposed through MCP. Use a plain object like `limits` to share fields
+across actions. Spread it into a larger input with `{ ...limits, id: tasks.id }`.
+
+The caller may omit `limit`. The handler receives `20` when the caller omits it.
+You can infer both types from the same object.
+
+```ts
+type OpenTasksInput = f.input<typeof limits>; // { limit?: number }
+type OpenTasksArgs = f.infer<typeof limits>;  // { limit: number }
+```
 
 A missing top-level `.optional()` field stays absent. Inside groups and repeater
 items, an omitted optional field becomes `null`. For an action with an existing

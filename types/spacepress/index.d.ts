@@ -349,12 +349,10 @@ export interface Column<
 
 export type AnyColumn = Column<ColumnKind, unknown, boolean, boolean, string, string>;
 
-/**
- * Sub-fields of `group`/`repeater`/`blocks` layouts and globals.
- */
-export type FieldsConfig = Record<string, AnyColumnBuilder>;
+/** A plain field map can mix builders with columns selected from existing kinds. */
+export type FieldsConfig = Record<string, AnyColumnBuilder | AnyColumn>;
 
-type FieldDefinitions = Record<string, AnyColumnBuilder | AnyColumn>;
+/** Copy value constraints without inheriting storage identity or slug generation. */
 type FieldBuilder<C> = C extends Column<infer K, infer D, infer N, infer H, string, string, infer W>
   ? K extends "id"
     ? ColumnBuilder<"integer", number, true, false>
@@ -362,10 +360,7 @@ type FieldBuilder<C> = C extends Column<infer K, infer D, infer N, infer H, stri
       ? ColumnBuilder<"text", string, N, false, false, false>
       : ColumnBuilder<K, D, N, H, false, false, W>
   : C;
-type FieldBuilders<F extends FieldDefinitions> = { [K in keyof F]: FieldBuilder<F[K]> };
-
-/** Reusable field definitions. A column copies its value constraints. A referenced id is a required integer. */
-export declare function fields<F extends FieldDefinitions>(definitions: F): FieldBuilders<F>;
+type FieldBuilders<F extends FieldsConfig> = { [K in keyof F]: FieldBuilder<F[K]> };
 
 /** Field builders namespace: `f.text()`, `f.integer()`, `f.ref(...)`, `f.group(...)`, etc. */
 export declare const f: {
@@ -407,9 +402,9 @@ export declare const f: {
     taxonomy: CollectionMeta<string, ColumnsConfig, false, "taxonomy", boolean> | (() => CollectionMeta<string, ColumnsConfig, false, "taxonomy", boolean>),
   ): ColumnBuilder<"refList", number[], true, true, false, false>;
   /** One object with fixed sub-fields (absent optional sub-fields read as null). */
-  group<F extends FieldsConfig>(fields: F): ColumnBuilder<"group", SelectShape<F>, true, false, HasLocalized<F>, false, InsertShape<F>>;
+  group<F extends FieldsConfig>(fields: F): ColumnBuilder<"group", SelectShape<F>, true, false, HasLocalized<F>, false, InsertShape<FieldBuilders<F>>>;
   /** A list of objects with the same sub-fields. `.min/.max` count items. */
-  repeater<F extends FieldsConfig>(fields: F): ColumnBuilder<"repeater", SelectShape<F>[], true, false, HasLocalized<F>, false, InsertShape<F>[]>;
+  repeater<F extends FieldsConfig>(fields: F): ColumnBuilder<"repeater", SelectShape<F>[], true, false, HasLocalized<F>, false, InsertShape<FieldBuilders<F>>[]>;
   /** Flexible content: a list of items, each `{ layout, ...that layout's fields }`. */
   blocks<L extends Record<string, FieldsConfig>>(
     layouts: L,
@@ -422,7 +417,7 @@ export type BlockValue<L extends Record<string, FieldsConfig>> = {
 }[keyof L & string];
 
 type BlockInput<L extends Record<string, FieldsConfig>> = {
-  [K in keyof L & string]: Simplify<{ layout: K } & InsertShape<L[K]>>;
+  [K in keyof L & string]: Simplify<{ layout: K } & InsertShape<FieldBuilders<L[K]>>>;
 }[keyof L & string];
 
 /** Select type of one column: nullable unless NOT NULL. */
@@ -460,7 +455,7 @@ type SelectShape<TCols> = Simplify<{ [K in keyof TCols]: SelectValue<TCols[K]> }
 // 3. Collections
 // ---------------------------------------------------------------------------
 
-export type ColumnsConfig = Record<string, AnyColumnBuilder>;
+export type ColumnsConfig = FieldsConfig;
 
 /** Lifecycle of a row in a drafts collection. */
 export type Status = "draft" | "published" | "scheduled";
@@ -640,7 +635,7 @@ export type Collection<
   TAuth extends boolean = false,
   TStorage extends StorageKind = "collection",
   THierarchical extends boolean = false,
-> = ColumnRefs<TName, TCols> & CollectionMeta<TName, TCols, TAuth, TStorage, THierarchical>;
+> = ColumnRefs<TName, FieldBuilders<TCols>> & CollectionMeta<TName, FieldBuilders<TCols>, TAuth, TStorage, THierarchical>;
 
 export type AnyCollection = CollectionMeta<string, ColumnsConfig, boolean, StorageKind, boolean>;
 
@@ -793,7 +788,9 @@ type TermColumns<THierarchical extends boolean> = {
 
 /** Field builders a term field takes in this release: no containers, rich text, files or lists of refs. */
 type TermFieldKind = Exclude<ColumnKind, "richText" | "file" | "group" | "repeater" | "blocks" | "slug" | "mediaList" | "refList">;
-type TermFields = Record<string, ColumnBuilder<TermFieldKind, any, boolean, boolean, false, boolean>>;
+type TermFields = Record<string,
+  ColumnBuilder<TermFieldKind, any, boolean, boolean, false, boolean> | Column<TermFieldKind | "slug">
+>;
 
 /** `taxonomy()` options (rulings 25-32). */
 export interface TaxonomyOptions<T extends AnyCollection = AnyCollection, THierarchical extends boolean = boolean> {
@@ -1544,13 +1541,15 @@ type FieldValues<F extends FieldsConfig, RequiredKeys extends keyof F, Value ext
   { [K in Exclude<keyof F, RequiredKeys>]?: F[K][typeof columnBrand][Value] }
 >;
 
-/** Validated action input. Defaults have been applied. Omitted optional fields are absent. */
-export type InferFields<F extends FieldDefinitions> =
-  FieldValues<FieldBuilders<F>, Exclude<keyof F, OptionalFieldKeys<FieldBuilders<F>>>, "data">;
+export declare namespace f {
+  /** Validated action input. Defaults have been applied. Omitted optional fields are absent. */
+  type infer<F extends FieldsConfig> =
+    FieldValues<FieldBuilders<F>, Exclude<keyof F, OptionalFieldKeys<FieldBuilders<F>>>, "data">;
 
-/** Action callers can omit defaults. Only nested storage fields accept null for optional values. */
-type ActionInput<F extends FieldDefinitions> =
-  FieldValues<FieldBuilders<F>, RequiredInsertKeys<FieldBuilders<F>>, "write">;
+  /** Action callers can omit defaults. Only nested storage fields accept null for optional values. */
+  type input<F extends FieldsConfig> =
+    FieldValues<FieldBuilders<F>, RequiredInsertKeys<FieldBuilders<F>>, "write">;
+}
 
 interface MutationOptions<TInput> extends FunctionOptions<TInput> {
   idempotent?: boolean;
@@ -1561,20 +1560,20 @@ interface MutationOptions<TInput> extends FunctionOptions<TInput> {
 }
 
 /** A read-only server function. Input fields define caller and handler types. Access runs before validation. */
-export declare function query<F extends FieldDefinitions, TResult>(
+export declare function query<F extends FieldsConfig, TResult>(
   options: FunctionOptions<never> & { input: F },
-  handler: (ctx: QueryCtx, input: InferFields<NoInfer<F>>) => TResult,
-): Action<ActionInput<F>, Awaited<TResult>>;
+  handler: (ctx: QueryCtx, input: f.infer<NoInfer<F>>) => TResult,
+): Action<f.input<F>, Awaited<TResult>>;
 export declare function query<F extends (ctx: QueryCtx, input: any) => unknown>(
   options: FunctionOptions<HandlerInput<F>> & { input?: never },
   handler: F,
 ): Action<HandlerInput<F>, Awaited<ReturnType<F>>>;
 
 /** A server function that writes in one transaction. Input fields define caller and handler types. Access runs before validation. */
-export declare function mutation<F extends FieldDefinitions, TResult>(
+export declare function mutation<F extends FieldsConfig, TResult>(
   options: MutationOptions<never> & { input: F },
-  handler: (ctx: MutationCtx, input: InferFields<NoInfer<F>>) => TResult,
-): Action<ActionInput<F>, Awaited<TResult>>;
+  handler: (ctx: MutationCtx, input: f.infer<NoInfer<F>>) => TResult,
+): Action<f.input<F>, Awaited<TResult>>;
 export declare function mutation<F extends (ctx: MutationCtx, input: any) => unknown>(
   options: MutationOptions<HandlerInput<F>> & { input?: never },
   handler: F,

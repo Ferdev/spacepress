@@ -1,4 +1,4 @@
-import { collection, defineConfig, env, extend, f, fields, files, global, job, mutation, query, table } from "spacepress";
+import { collection, defineConfig, env, extend, f, files, global, job, mutation, query, table } from "spacepress";
 import { HttpError } from "spacepress/server";
 
 export const authors = collection({
@@ -105,7 +105,7 @@ export const notifyEditors = job({ retries: 3 }, async ({ db }, { commentId }: {
   await db.comments.update(commentId, { notifiedAt: new Date().toISOString() });
 });
 
-export const approveComment = mutation({ access: "editor", input: fields({ id: comments.id }) }, async ({ db }, { id }) => {
+export const approveComment = mutation({ access: "editor", input: { id: comments.id } }, async ({ db }, { id }) => {
   const existing = await db.system.comments.get(id);
   if (!existing) throw new HttpError(404, "not_found", `No comment ${id}`);
   return await db.system.comments.update(id, { approved: true });

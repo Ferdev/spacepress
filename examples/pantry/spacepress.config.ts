@@ -1,4 +1,4 @@
-import { defineConfig, f, fields, job, mutation, query, table } from "spacepress";
+import { defineConfig, f, job, mutation, query, table } from "spacepress";
 import { db, HttpError } from "spacepress/server";
 import { UNITS, LOW_STOCK, timestamps, slugify } from "./sp/lib/fields";
 
@@ -61,7 +61,7 @@ export const notifyLowStock = job({ retries: 2 }, async ({ db }, { itemId }: { i
 });
 
 export const consume = mutation({
-  input: fields({ itemId: items.id, amount: f.integer().default(1) }),
+  input: { itemId: items.id, amount: f.integer().default(1) },
 }, async ({ db }, { itemId, amount }) => {
   const item = await db.system.items.get(itemId);
   if (!item) throw new HttpError(404, "not_found", `No item ${itemId}`);
@@ -69,7 +69,7 @@ export const consume = mutation({
   return { item: updated, message: `${updated.name}: ${updated.quantity} ${updated.unit} left` };
 });
 
-export const expiringSoon = query({ input: fields({ days: f.integer().default(3) }) }, async ({ db }, { days }) => {
+export const expiringSoon = query({ input: { days: f.integer().default(3) } }, async ({ db }, { days }) => {
   const cutoff = new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
   const soon = await db.items.list({
     where: { expiresOn: { lte: cutoff }, quantity: { gt: 0 } },

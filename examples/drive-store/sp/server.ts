@@ -1,4 +1,4 @@
-import { f, fields, mutation, query } from "spacepress";
+import { f, mutation, query } from "spacepress";
 import { adminScreen, item } from "spacepress/admin";
 import { db } from "spacepress/server";
 import { abilities, wp } from "spacepress/server/wp";
@@ -6,7 +6,7 @@ import { abilities, wp } from "spacepress/server/wp";
 export const restock = mutation({
   access: "admin",
   idempotent: true,
-  input: fields({ drive: f.integer().min(1), quantity: f.integer().min(1).max(500) }),
+  input: { drive: f.integer().min(1), quantity: f.integer().min(1).max(500) },
 }, async ({ db }, { drive, quantity }) => {
   const stock = await abilities.call("drive-store/increase-product-stock", { id: drive, quantity });
   await db.system.stockMovements.create({ drive, change: quantity, reason: "restock" });
@@ -16,7 +16,7 @@ export const restock = mutation({
 export const markShipped = mutation({
   access: "admin",
   idempotent: true,
-  input: fields({ order: f.integer().min(1) }),
+  input: { order: f.integer().min(1) },
 }, async (_ctx, { order }) => {
   const id = await abilities.call("drive-store/complete-order", { id: order });
   return { id };

@@ -1,4 +1,4 @@
-import { cron, f, fields, mutation, query } from "spacepress";
+import { cron, f, mutation, query } from "spacepress";
 import { adminDashboard, adminScreen, adminWidget, item } from "spacepress/admin";
 import { HttpError, parseCsv } from "spacepress/server";
 import {
@@ -30,12 +30,12 @@ export const closePastWorkshops = cron("0 6 * * *", async ({ db }) => {
   }
 });
 
-const reservation = fields({ eventId: events.id });
-const workshop = fields({ id: events.id });
+const reservation = { eventId: events.id };
+const workshop = { id: events.id };
 
 export const bookSeats = mutation({
   access: "authenticated",
-  input: fields({ ...reservation, seats: f.integer().min(1).max(4), allergies: f.text().max(200).optional() }),
+  input: { ...reservation, seats: f.integer().min(1).max(4), allergies: f.text().max(200).optional() },
 }, async ({ db, user, mail }, { eventId, seats, allergies }) => {
   const event = await db.system.events.get({ id: eventId, status: "published" });
   const member = user;
@@ -70,7 +70,7 @@ export const bookSeats = mutation({
 export const contactKitchen = mutation({
   access: "anyone",
   rateLimit: "5/hour",
-  input: fields({ email: f.text(), message: f.text() }),
+  input: { email: f.text(), message: f.text() },
 }, async ({ mail }, { email, message }) => {
   if (email.length > 191 || !/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(email)) throw new HttpError(422, "invalid_input", "email must be an email address", "/email");
   if (message.length < 3 || message.length > 2000) throw new HttpError(422, "invalid_input", "message must be 3 to 2000 characters", "/message");
@@ -138,7 +138,7 @@ export const workshopHistory = query({ access: "editor", input: workshop }, asyn
 
 export const revertWorkshop = mutation({
   access: "editor",
-  input: fields({ ...workshop, version: f.integer().min(1) }),
+  input: { ...workshop, version: f.integer().min(1) },
 }, async ({ db }, { id, version }) => {
   const restored = await db.events.revisions.restore(id, version);
   return { id: restored.id, title: restored.title };
@@ -147,7 +147,7 @@ export const revertWorkshop = mutation({
 // The banner the layout shows on every page. Clearing the field takes it down.
 export const postAnnouncement = mutation({
   access: "editor",
-  input: fields({ announcement: f.text().max(280).optional() }),
+  input: { announcement: f.text().max(280).optional() },
 }, async ({ db }, { announcement }) => {
   const saved = await db.system.settings.update({ announcement: announcement ? sanitize_text_field(announcement) : null });
   return { announcement: saved.announcement };
