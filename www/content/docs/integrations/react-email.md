@@ -40,12 +40,12 @@ Import the template in a [mutation](/docs/core/actions-jobs-routes#server-functi
 
 ```ts
 // sp/server.ts
-import { mutation } from "spacepress";
+import { f, mutation } from "spacepress";
 import Invitation from "../emails/invitation";
 
 export const invite = mutation(
-  { access: "editor" },
-  async ({ mail }, { name, email, url }: { name: string; email: string; url: string }) => {
+  { access: "editor", input: { name: f.text(), email: f.email(), url: f.url() } },
+  async ({ mail }, { name, email, url }) => {
     const rendered = mail.render(Invitation, { name, url });
     const queued = await mail.send({ to: email, subject: "You're invited", html: rendered.html, text: rendered.text });
     return { id: queued.id };

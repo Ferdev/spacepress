@@ -46,11 +46,11 @@ the next request, keeping the filters and sort order the same. A `null`
 cursor means the list has ended.
 
 ```ts
-import { query } from "spacepress";
+import { f, query } from "spacepress";
 
 export const noteTitles = query(
-	{ access: "anyone" },
-	async ({ db }, { cursor }: { cursor?: string }) => {
+	{ access: "anyone", input: { cursor: f.text().optional() } },
+	async ({ db }, { cursor }) => {
 		return await db.notes.paginate({
 			columns: { id: true, title: true },
 			orderBy: { publishedAt: "desc" },

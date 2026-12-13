@@ -96,10 +96,10 @@ a fresh key.
 Server handlers can import `node:buffer`, `node:crypto`, `node:events`, `node:path`, `node:querystring`, `node:string_decoder`, `node:util`, and `node:zlib`. The bare module names work too. Use `crypto.subtle` and `crypto.getRandomValues` for Web Crypto.
 
 ```ts
-import { query } from "spacepress";
+import { f, query } from "spacepress";
 import { createHash } from "node:crypto";
 
-export const checksum = query({}, (_ctx, { text }: { text: string }) => {
+export const checksum = query({ input: { text: f.text() } }, (_ctx, { text }) => {
 	return createHash("sha256").update(text).digest("hex") as string;
 });
 ```
@@ -119,7 +119,9 @@ creating a task, ask a worker to generate a summary a minute later.
 If the mutation rolls back, the job never runs.
 
 ```ts
+// sp/jobs.ts
 import { job, mutation } from "spacepress";
+import { tasks } from "./server";
 
 export const summarize = job({ retries: 5 }, async ({ db }, { id }: { id: number }) => {
 	const task = await db.tasks.get(id);
@@ -133,8 +135,8 @@ export const summarize = job({ retries: 5 }, async ({ db }, { id }: { id: number
 });
 
 export const addTask = mutation(
-	{ access: "authenticated" },
-	async ({ db }, { title, project }: { title: string; project: number }) => {
+	{ access: "authenticated", input: { title: tasks.title, project: tasks.project } },
+	async ({ db }, { title, project }) => {
 		const row = await db.tasks.create({ title, project });
 		await summarize.enqueue({ id: row.id }, { delay: 60, key: `summary-${row.id}` });
 		return row;
@@ -238,13 +240,13 @@ export const attachments = files({
 Import the helpers from `spacepress/server` and call them inside a server function. For example, a semicolon-delimited price list can use commas for decimal fractions.
 
 ```ts
-import { query } from "spacepress";
+import { f, query } from "spacepress";
 import { parseCsv, parseMinorUnits, formatMinorUnits, HttpError } from "spacepress/server";
 import type { MoneyFormat } from "spacepress/server";
 
 const euros: MoneyFormat = { scale: 2, decimalSeparator: ",", groupSeparator: "." };
 
-export const previewPrices = query({ access: "editor" }, async (_ctx, { text }: { text: string }) => {
+export const previewPrices = query({ access: "editor", input: { text: f.text() } }, async (_ctx, { text }) => {
   return parseCsv(text, ";").map((row) => {
     const [label, price] = row;
     if (row.length !== 2 || !label || price === undefined) {

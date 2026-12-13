@@ -46,12 +46,12 @@ export default function Invitation({ name, url }: { name: string; url: string })
 	);
 }`;
 
-const INVITE_MUTATION = `import { mutation } from "spacepress";
+const INVITE_MUTATION = `import { f, mutation } from "spacepress";
 import Invitation from "../emails/invitation";
 
 export const invite = mutation(
-	{ access: "admin" },
-	async ({ mail }, { to, name }: { to: string; name: string }) => {
+	{ access: "admin", input: { to: f.email(), name: f.text() } },
+	async ({ mail }, { to, name }) => {
 		const rendered = mail.render(Invitation, {
 			name,
 			url: "https://example.com/events/reading",
@@ -80,8 +80,8 @@ export const listOpenTickets = query({ access: "editor" }, async ({ db }) =>
 	await db.tickets.list({ where: { state: "open" } }));
 
 export const closeTicket = mutation(
-	{ access: "editor" },
-	async ({ db }, { id }: { id: number }) => {
+	{ access: "editor", input: { id: tickets.id } },
+	async ({ db }, { id }) => {
 		return await db.tickets.update(id, { state: "closed" });
 	},
 );

@@ -256,14 +256,15 @@ through `fetch` and the page swaps in place.
 
 ```ts
 // sp/server.ts
-import { mutation } from "spacepress";
-import { HttpError } from "spacepress/server";
+import { f, mutation } from "spacepress";
 
-export const contact = mutation({ access: "anyone", rateLimit: "5/min" }, async ({ mail }, { email, message }: { email: string; message: string }) => {
-	if (!email.includes("@")) throw new HttpError(422, "invalid_input", "Enter an email address", "/email");
-	await mail.send({ to: "team@example.com", replyTo: email, subject: "New message", text: message });
-	return { ok: true };
-});
+export const contact = mutation(
+	{ access: "anyone", rateLimit: "5/min", input: { email: f.email(), message: f.text().min(1) } },
+	async ({ mail }, { email, message }) => {
+		await mail.send({ to: "team@example.com", replyTo: email, subject: "New message", text: message });
+		return { ok: true };
+	},
+);
 ```
 
 ```tsx
