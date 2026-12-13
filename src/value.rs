@@ -361,6 +361,8 @@ pub enum Builtin {
     Terms,
     /// `f` from `"spacepress"`: field builder namespace (`f.text()`, `f.integer()`, `f.ref()`, ...).
     FieldNamespace,
+    /// A reusable map of field builders and projected column values.
+    Fields,
     /// `extend("posts" | "users" | "pages", options)` from `"spacepress"`.
     Extend,
     /// `wp` from `"spacepress/server/wp"`: WordPress hook registration (`wp.action`, `wp.filter`).
@@ -437,6 +439,31 @@ pub struct ColBuilder {
 }
 
 impl ColBuilder {
+    /// Reuse a value definition under a new owner. Nested fields keep their
+    /// value constraints, but storage and access settings stay on the original.
+    pub fn projected(&self) -> Rc<Self> {
+        let mut b = self.clone();
+        b.primary_key = false;
+        b.auto_increment = false;
+        b.unique = false;
+        b.references = None;
+        b.reverse = None;
+        b.default = b.default.or(b.on_update.take());
+        b.access = None;
+        b.show_if = None;
+        b.ui = None;
+        b.localized = false;
+        b.storage_name = None;
+        b.aliases.clear();
+        b.searchable = None;
+        if let Some(fields) = &mut b.fields {
+            for child in fields.values_mut() {
+                *child = child.projected();
+            }
+        }
+        Rc::new(b)
+    }
+
     /// Span of the modifier call, or of the builder when it wasn't called explicitly.
     pub fn span_of(&self, m: &str) -> Span {
         self.mods

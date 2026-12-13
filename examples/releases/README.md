@@ -5,6 +5,7 @@ This example installs [@spacepress/releases](../../packages/releases/README.md) 
 ```sh
 npm ci --prefix examples/releases --ignore-scripts
 target/debug/spacepress build examples/releases
+tsc -p examples/releases
 php -d memory_limit=512M tests/php/releases_test.php examples/releases/sp/dist/wp-content
 node tests/differential/client/drive.mjs examples/releases/sp/dist/wp-content/plugins/spacepress-app-releases/sp/app/client/releasedownload.*.js packages/releases/test/ui.mjs
 ```

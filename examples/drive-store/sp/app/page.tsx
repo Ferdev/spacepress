@@ -1,18 +1,20 @@
 import type { PageProps } from "./$types";
 // The catalog: every published drive, searchable and filtered by media and condition.
-import { f } from "spacepress";
+import { f, fields } from "spacepress";
 import { Link } from "spacepress/app";
 import { CONDITIONS, MEDIA } from "../schema";
 import { catalog } from "../lib/catalog";
 import { mediaName, money, size, stockLabel } from "./_lib/format";
 
 export const metadata = { title: "Catalog" };
-export const search = { q: f.text().max(200).optional(), media: f.select(MEDIA).optional(), condition: f.select(CONDITIONS).optional() };
+export const search = fields({
+  q: f.text().max(200).optional(),
+  media: f.select(MEDIA).optional(),
+  condition: f.select(CONDITIONS).optional(),
+});
 
-type Search = { q: string | null; media: (typeof MEDIA)[number] | null; condition: (typeof CONDITIONS)[number] | null };
-
-export default async function Catalog({ search }: PageProps<Search>) {
-  const rows = await catalog(search.q ?? "", search.media ?? null, search.condition ?? null);
+export default async function Catalog({ search: filters }: PageProps<typeof search>) {
+  const rows = await catalog(filters.q ?? "", filters.media ?? null, filters.condition ?? null);
   return (
     <>
       <section className="hero">
@@ -21,14 +23,14 @@ export default async function Catalog({ search }: PageProps<Search>) {
       </section>
 
       <form className="filters" method="get">
-        <input name="q" type="search" placeholder="Search brand, model, description…" defaultValue={search.q ?? ""} />
+        <input name="q" type="search" placeholder="Search brand, model, description…" defaultValue={filters.q ?? ""} />
         <select name="media">
           <option value="">Any media</option>
-          {MEDIA.map((m) => <option value={m} selected={search.media === m}>{mediaName(m)}</option>)}
+          {MEDIA.map((m) => <option value={m} selected={filters.media === m}>{mediaName(m)}</option>)}
         </select>
         <select name="condition">
           <option value="">Any condition</option>
-          {CONDITIONS.map((c) => <option value={c} selected={search.condition === c}>{c}</option>)}
+          {CONDITIONS.map((c) => <option value={c} selected={filters.condition === c}>{c}</option>)}
         </select>
         <button>Filter</button>
       </form>

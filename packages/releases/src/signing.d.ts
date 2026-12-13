@@ -1,8 +1,8 @@
 import type { KeyObject } from "node:crypto";
-import type { PublishRelease, ReleaseArtifact } from "./domain.spacepress.js";
+import type { PublishRelease, ReleaseArtifact, ReleaseProof } from "./domain.spacepress.js";
 
 export declare function validPublicKey(publicKey: string): boolean;
-export declare function signRelease(input: PublishRelease, keyId: string, privateKey: string | Buffer | KeyObject): PublishRelease & { proof: { keyId: string; signature: string } };
+export declare function signRelease(input: PublishRelease, keyId: string, privateKey: string | Buffer | KeyObject): PublishRelease & { proof: ReleaseProof };
 export declare function verifyRelease(input: PublishRelease, publicKey: string): boolean;
 
 export type ManifestTrust = {

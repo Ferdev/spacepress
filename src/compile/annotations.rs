@@ -181,6 +181,25 @@ impl Compiler<'_, '_> {
                         return Ok(ty);
                     }
                 }
+                if self.sp_type_import(module, name).as_deref() == Some("InferFields") {
+                    let [TyAnn::Query(path, qspan)] = args.as_slice() else {
+                        return err(*span, "use InferFields<typeof fieldsName> with a field map");
+                    };
+                    let value = self.value_from_query(path, *qspan, module)?;
+                    // Validate references against the application's buckets. Do not register
+                    // another default or validator when a helper names this input type.
+                    let mut scratch = Extracted::default();
+                    scratch.schema.files.clone_from(&self.schema.files);
+                    let fields = crate::extract::action_fields(
+                        &value,
+                        *qspan,
+                        &Owner::Action(String::new()),
+                        self.ev,
+                        &mut scratch,
+                    )?;
+                    model_work(&fields, *qspan, &mut self.annotation_steps)?;
+                    return Ok(self.field_input(fields)?.1);
+                }
                 if self.sp_type_import(module, name).as_deref() == Some("KindRow") {
                     let [TyAnn::StrLit(key), rest @ ..] = args.as_slice() else {
                         return err(*span, "`KindRow` needs a literal kind name");

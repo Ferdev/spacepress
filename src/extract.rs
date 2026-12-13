@@ -93,6 +93,7 @@ pub struct Root {
     pub plugin: Option<usize>,
 }
 
+#[derive(Default)]
 pub struct Extracted {
     pub schema: Schema,
     pub roots: Vec<Root>,
@@ -440,20 +441,7 @@ pub fn extract(config: &Value, ev: &mut Evaluator<'_>, config_span: Span, defaul
         }
     }
 
-    let mut out = Extracted {
-        schema: Schema::default(),
-        roots: Vec::new(),
-        collections: Vec::new(),
-        hints: Vec::new(),
-        action_values: HashMap::new(),
-        job_values: HashMap::new(),
-        widget_values: HashMap::new(),
-        refs: Vec::new(),
-        plugins: None,
-        uses: Vec::new(),
-        permalink_spans: IndexMap::new(),
-        meta: None,
-    };
+    let mut out = Extracted::default();
 
     out.schema.name = match cfg_map.get("name") {
         None | Some(Value::Undef) => default_name.to_string(),
@@ -1549,8 +1537,26 @@ fn actions(
     Ok(())
 }
 
-/// `query(options, handler)` / `mutation(options, handler)`. The input is the handler's first
-/// parameter type, which the compiler reads before anything uses it (`Compiler::infer_inputs`).
+/// Top-level optional inputs are omitted when absent, just as in an annotated
+/// handler. Nested groups and repeaters keep their usual storage semantics.
+pub(crate) fn action_fields(
+    value: &Value,
+    span: Span,
+    owner: &Owner,
+    ev: &mut Evaluator<'_>,
+    out: &mut Extracted,
+) -> Result<IndexMap<String, Column>> {
+    let mut fields = IndexMap::new();
+    for (name, builder) in ev.reusable_fields(value, span)? {
+        let mut field = column(&name, &builder, owner, &[], Place::Input, ev, out)?;
+        field.omit = builder.optional && field.default.is_none();
+        field.not_null = true;
+        fields.insert(name, field);
+    }
+    Ok(fields)
+}
+
+/// Without explicit fields the compiler infers input from the second parameter.
 fn typed_action(
     name: &str,
     a: &Rc<ActionVal>,
@@ -1566,7 +1572,7 @@ fn typed_action(
     let cfg = cfg.borrow().clone();
     let at = |k: &str| ev.key_span(&a.config, k).unwrap_or(a.span);
     let allowed: &[&str] = if query {
-        &["access", "agents", "rateLimit"]
+        &["access", "agents", "rateLimit", "input"]
     } else {
         &[
             "access",
@@ -1575,6 +1581,7 @@ fn typed_action(
             "destructive",
             "signature",
             "rateLimit",
+            "input",
         ]
     };
     for k in cfg.keys() {
@@ -1583,11 +1590,13 @@ fn typed_action(
         }
         let d = Diag::new(at(k), format!("{what} has no option `{k}`"));
         return Err(match k.as_str() {
-            "input" => d.help(
-                "the input is the handler's parameter type: `async ({ id }: { id: number }) => ...`; defaults go in the destructuring, `({ limit = 10 }: { limit?: number })`",
-            ),
-            "handler" => d.help(format!("pass the handler after the options: `{}({{ ... }}, async (input) => ...)`", &what[..what.len() - 2])),
-            "readonly" if !query => d.help("a function that only reads is a query(): it is marked read-only for agents and may not write"),
+            "handler" => d.help(format!(
+                "pass the handler after the options: `{}({{ ... }}, async (input) => ...)`",
+                &what[..what.len() - 2]
+            )),
+            "readonly" if !query => {
+                d.help("a function that only reads is a query(): it is marked read-only for agents and may not write")
+            }
             "readonly" => d.help("a query is always read-only; remove the option"),
             "idempotent" | "destructive" | "signature" if query => {
                 d.help("a query only reads, so it is idempotent and not destructive; a signed request is a mutation()")
@@ -1638,6 +1647,11 @@ fn typed_action(
             .help("write `rateLimit: \"10/min\"` (per second, min, hour or day), or `rateLimit: false` for none"));
         }
     };
+    let explicit = cfg.get("input").filter(|v| !matches!(v, Value::Undef));
+    let input = match explicit {
+        Some(value) => action_fields(value, at("input"), &owner, ev, out)?,
+        None => IndexMap::new(),
+    };
     out.action_values.insert(Rc::as_ptr(a) as usize, name.to_string());
     out.roots.push(Root {
         closure: handler.clone(),
@@ -1651,7 +1665,7 @@ fn typed_action(
         name.to_string(),
         Action {
             name: name.to_string(),
-            input: IndexMap::new(),
+            input,
             handler: String::new(),
             access,
             agents,
@@ -1664,7 +1678,7 @@ fn typed_action(
             input_ty: None,
             query,
             rate_limit,
-            typed_input: true,
+            typed_input: explicit.is_none(),
         },
     );
     Ok(())

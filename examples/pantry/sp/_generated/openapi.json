@@ -1547,8 +1547,8 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "itemId": { "type": "number" },
-                  "amount": { "type": "number" }
+                  "itemId": { "type": "integer" },
+                  "amount": { "type": "integer" }
                 },
                 "required": ["itemId"]
               }
@@ -1639,7 +1639,7 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "days": { "type": "number" }
+                  "days": { "type": "integer" }
                 }
               }
             }
@@ -1694,7 +1694,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "days": { "type": "number" }
+                    "days": { "type": "integer" }
                   }
                 }
               }

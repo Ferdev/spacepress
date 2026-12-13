@@ -28,9 +28,9 @@ type Entities = {
     'featured': ColumnBuilder<'boolean', boolean, true, true, false, false>;
     'deskNotes': ColumnBuilder<'text', string, false, false, false, false>;
     'authorId': ColumnBuilder<'integer', Id<'authors'>, false, false, false, false>;
-    'seo': ColumnBuilder<'group', { noindex: boolean; metaTitle: string | null }, false, false, false, false>;
+    'seo': ColumnBuilder<'group', { noindex: boolean; metaTitle: string | null }, false, false, false, false, { noindex?: boolean; metaTitle?: string | null }>;
     'related': ColumnBuilder<'repeater', { label: string; href: string }[], false, false, false, false>;
-    'sections': ColumnBuilder<'blocks', ({ layout: "pullQuote"; text: string; cite: string | null } | { layout: "figure"; image: number; caption: string | null })[], false, false, false, false>;
+    'sections': ColumnBuilder<'blocks', ({ layout: "pullQuote"; text: string; cite: string | null } | { layout: "figure"; image: number; caption: string | null })[], false, false, false, false, ({ layout: "pullQuote"; text: string; cite?: string | null } | { layout: "figure"; image: number; caption?: string | null })[]>;
     'updatedAt': ColumnBuilder<'timestamp', string, true, true, false, false>;
     'status': ColumnBuilder<'text', "draft" | "published" | "scheduled", true, true, false, false>;
     'publishedAt': ColumnBuilder<'timestamp', string, false, false, false, false>;

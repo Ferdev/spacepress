@@ -1,7 +1,7 @@
 // "spacepress/app": pages, layouts and HTTP routes under <dir>/app/ (docs/spec/rendering.md §2–§4).
 // The native compiler lowers these helpers to PHP. Link also renders in React.
 /// <reference path="./assets.d.ts" />
-import type { AccessCtx, Action, KindOrderBy, KindRow, KindWhere, KindWith, LoopableKind, ReadOnlyDb, RouteRequest, RouteResponse, User } from "./index.d.ts";
+import type { AccessCtx, Action, FieldsConfig, InferFields, KindOrderBy, KindRow, KindWhere, KindWith, LoopableKind, ReadOnlyDb, RouteRequest, RouteResponse, User } from "./index.d.ts";
 import type { JSX, NativeProps, ReactChild } from "./jsx-runtime.d.ts";
 
 export type { RouteRequest, RouteResponse };
@@ -29,7 +29,7 @@ type Params<R> = R extends keyof Routes ? (Routes[R] extends { params: infer P }
  */
 export interface PageProps<R extends keyof Routes | string = string, S = Record<string, any>> {
   params: Params<R>;
-  search: S;
+  search: SearchParams<S>;
   user: User | null;
   db: ReadOnlyDb;
 }
@@ -170,8 +170,12 @@ export type Template = "theme" | "blank" | (string & {});
  */
 export type StaticParams<R extends keyof Routes | string = string> = Params<R>[];
 
-/** `export const search = { page: integer().default(1) }`: the typed query string of a page. */
-export type SearchParams<S> = S;
+/** PageProps<typeof search> receives the parsed values. Missing optional search values are null. */
+export type SearchParams<S> = string extends keyof S ? S : S extends FieldsConfig
+  ? { [K in keyof S]-?: K extends keyof InferFields<S>
+      ? undefined extends InferFields<S>[K] ? Exclude<InferFields<S>[K], undefined> | null : InferFields<S>[K]
+      : never }
+  : S;
 
 /** Stops the render and answers with `app/not-found.tsx` and a 404. */
 export declare function notFound(): never;

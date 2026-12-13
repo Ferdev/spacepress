@@ -61,6 +61,41 @@ Fields are required by default. Use `.optional()` for a nullable field or
 
 Use `f.number()` for a finite number, including fractions. Store a calendar date in `f.date()` as `YYYY-MM-DD` and an instant in `f.timestamp()` as a UTC ISO string. In compiled handlers, `Date.now()` gives epoch milliseconds. Use `new Date().toISOString().slice(0, 10)` for today in UTC. For calendar arithmetic, use UTC methods such as `getUTCDate()` and `setUTCDate()`.
 
+## Reuse fields and infer types
+
+Define a record shape once. Pass it to a table, collection, group, repeater or
+[server function](/docs/core/actions-jobs-routes#server-functions).
+
+```ts
+import { f, fields, table, mutation, type InferSelectModel } from "spacepress";
+
+const line = fields({
+  description: f.text().min(1).max(200),
+  quantity: f.integer().min(1).default(1),
+});
+export const orders = table({
+  lines: f.repeater(line).min(1),
+  fulfilled: f.boolean().default(false),
+}, { access: { read: "editor", create: "editor" } });
+
+type Order = InferSelectModel<typeof orders>;
+
+export const placeOrder = mutation(
+  { access: "editor", input: { lines: orders.lines } },
+  async ({ db }, input) => await db.orders.create(input),
+);
+```
+
+The caller controls only the lines. The order's fulfillment state stays under
+server control. A column reference copies value constraints and defaults.
+Indexes, storage names, relationships and permissions belong to the original kind.
+For a new relationship use `f.ref()`.
+
+Use `KindRow<"orders">` to refer to the registered row by name in a reusable
+package. Use `InferInsertModel<typeof orders>` for a create operation and
+`Pick<Order, "id" | "lines">` for selected columns. Use `f.json<T>()` for a
+predefined JSON format such as a signed manifest. SpacePress handles serialization.
+
 ## Modifiers and safe renames
 
 | Goal | Modifiers |

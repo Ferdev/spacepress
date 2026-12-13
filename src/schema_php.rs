@@ -1068,8 +1068,19 @@ pub fn gen_ts(schema: &Schema) -> String {
         } else {
             col.ty.builder_name()
         };
+        // Preserve the nested write type when a group member has a default or can be omitted.
+        let write = if col.ty.is_structured() {
+            let input = crate::client::registry_value(col, true);
+            if input == value {
+                String::new()
+            } else {
+                format!(", {input}")
+            }
+        } else {
+            String::new()
+        };
         format!(
-            "ColumnBuilder<{}, {}, {}, {}, {}, {}>",
+            "ColumnBuilder<{}, {}, {}, {}, {}, {}{write}>",
             php_str(kind),
             value,
             col.authored_not_null(),
@@ -1097,7 +1108,7 @@ pub fn gen_ts(schema: &Schema) -> String {
             let value = if translations {
                 format!(
                     "Partial<Record<GeneratedLocale, {}>>",
-                    crate::client::registry_value(c.primary_key().expect("primary key"))
+                    crate::client::registry_value(c.primary_key().expect("primary key"), false)
                 )
             } else if col.primary_key && col.ty == crate::schema::ColType::Integer {
                 format!("Id<{}>", php_str(&c.key))
@@ -1112,7 +1123,7 @@ pub fn gen_ts(schema: &Schema) -> String {
             {
                 format!("Id<{}>[]", php_str(&target.key))
             } else {
-                crate::client::registry_value(col)
+                crate::client::registry_value(col, false)
             };
             let _ = writeln!(out, "    {}: {};", php_str(&col.name), builder(col, value));
         }
@@ -1128,7 +1139,7 @@ pub fn gen_ts(schema: &Schema) -> String {
         for (name, g) in &schema.globals {
             let _ = writeln!(out, "  {}: Global<{}, {{", php_str(name), php_str(name));
             for col in g.fields.values().filter(|col| !col.hidden) {
-                let value = crate::client::registry_value(col);
+                let value = crate::client::registry_value(col, false);
                 let _ = writeln!(out, "    {}: {};", php_str(&col.name), builder(col, value));
             }
             out.push_str("  }>;\n");

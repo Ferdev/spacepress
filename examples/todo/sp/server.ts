@@ -1,4 +1,4 @@
-import { cron, job, mutation, query } from "spacepress";
+import { cron, f, fields, job, mutation, query } from "spacepress";
 import { adminDashboard, adminScreen, adminWidget, item } from "spacepress/admin";
 import { db, HttpError } from "spacepress/server";
 import {
@@ -181,23 +181,26 @@ async function runCompletionSideEffects(
   return { nextTaskId, unblockedIds };
 }
 
+// HTML forms send strings. The client also sends numeric IDs and counts.
+const taskIdInput = fields({ id: f.json<number | string>() });
+const taskFields = fields({
+  title: f.text(),
+  notes: f.text().optional(),
+  url: f.text().optional(),
+  priority: f.text().optional(),
+  visibility: f.text().optional(),
+  assigneeId: f.json<string | number>().optional(),
+  statusBucket: f.text().optional(),
+  scheduledDate: f.text().optional(),
+  recurringDays: f.json<string | number>().optional(),
+});
+
 export const createTask = mutation(
-  { access: "authenticated" },
-  async (
-    ctx,
-    input: {
-      title: string;
-      notes?: string;
-      url?: string;
-      priority?: string;
-      visibility?: string;
-      assigneeId?: string | number;
-      statusBucket?: string;
-      paraBucketId?: string | number;
-      scheduledDate?: string;
-      recurringDays?: string | number;
-    },
-  ) => {
+  {
+    access: "authenticated",
+    input: fields({ ...taskFields, paraBucketId: f.json<string | number>().optional() }),
+  },
+  async (ctx, input) => {
     const title = normalizeTaskTitle(input.title ?? "");
     if (title === "") {
       throw new HttpError(422, "invalid_input", "Enter a task title.", "/title");
@@ -250,8 +253,8 @@ export const createTask = mutation(
 );
 
 export const toggleTask = mutation(
-  { access: "authenticated" },
-  async (_ctx, { id }: { id: number | string }) => {
+  { access: "authenticated", input: taskIdInput },
+  async (_ctx, { id }) => {
     const taskId = parseOptionalInt(id);
     if (taskId === null) throw new HttpError(422, "invalid_input", "Valid task id required.", "/id");
     const task = await db.tasks.get(taskId);
@@ -273,8 +276,8 @@ export const toggleTask = mutation(
 );
 
 export const completeAndStopRecurring = mutation(
-  { access: "authenticated" },
-  async (_ctx, { id }: { id: number | string }) => {
+  { access: "authenticated", input: taskIdInput },
+  async (_ctx, { id }) => {
     const taskId = parseOptionalInt(id);
     if (taskId === null) throw new HttpError(422, "invalid_input", "Valid task id required.", "/id");
     const effects = await runCompletionSideEffects(taskId, false);
@@ -283,8 +286,8 @@ export const completeAndStopRecurring = mutation(
 );
 
 export const moveTaskBucket = mutation(
-  { access: "authenticated" },
-  async (_ctx, { id, statusBucket }: { id: number | string; statusBucket: string }) => {
+  { access: "authenticated", input: fields({ ...taskIdInput, statusBucket: f.text() }) },
+  async (_ctx, { id, statusBucket }) => {
     const taskId = parseOptionalInt(id);
     if (taskId === null) throw new HttpError(422, "invalid_input", "Valid task id required.", "/id");
     const validStatus = asOptionalStatusSlug(statusBucket);
@@ -307,14 +310,17 @@ export const moveTaskBucket = mutation(
 // Generic Kanban column transition — works for any taxonomy kind (status, project, area, resource),
 // priority, or the optional Completed column.
 export const moveTaskColumn = mutation(
-  { access: "authenticated" },
-  async (_ctx, input: {
-    id: number | string;
-    groupBy: string;
-    targetBucketId?: number | string | null;
-    targetPriority?: string | null;
-    complete?: boolean;
-  }) => {
+  {
+    access: "authenticated",
+    input: fields({
+      ...taskIdInput,
+      groupBy: f.text(),
+      targetBucketId: f.json<number | string | null>().optional(),
+      targetPriority: f.json<string | null>().optional(),
+      complete: f.boolean().optional(),
+    }),
+  },
+  async (_ctx, input) => {
     const taskId = parseOptionalInt(input.id);
     if (taskId === null) throw new HttpError(422, "invalid_input", "Valid task id required.", "/id");
     const task = await db.tasks.get(taskId);
@@ -353,23 +359,20 @@ export const moveTaskColumn = mutation(
   },
 );
 
-function checklistVersion(list: { label: string; done: boolean }[]): string {
+const checklistTarget = fields({
+  ...taskIdInput,
+  index: f.json<number | string>(),
+  expectedLabel: f.text().optional(),
+  expectedVersion: f.text().optional(),
+});
+
+function checklistVersion(list: TodoChecklistItem[]): string {
   return list.map((entry) => `${entry.done ? "1" : "0"}:${entry.label.length}:${entry.label}`).join("|");
 }
 
 export const toggleChecklistItem = mutation(
-  { access: "authenticated" },
-  async (_ctx, {
-    id,
-    index,
-    expectedLabel,
-    expectedVersion,
-  }: {
-    id: number | string;
-    index: number | string;
-    expectedLabel?: string;
-    expectedVersion?: string;
-  }) => {
+  { access: "authenticated", input: checklistTarget },
+  async (_ctx, { id, index, expectedLabel, expectedVersion }) => {
     const taskId = parseOptionalInt(id);
     const itemIndex = typeof index === "number" ? index : Number.parseInt(index, 10);
     if (taskId === null) throw new HttpError(422, "invalid_input", "Valid task id required.", "/id");
@@ -394,8 +397,8 @@ export const toggleChecklistItem = mutation(
 );
 
 export const addChecklistItem = mutation(
-  { access: "authenticated" },
-  async (_ctx, { id, label }: { id: number | string; label: string }) => {
+  { access: "authenticated", input: fields({ ...taskIdInput, label: f.text() }) },
+  async (_ctx, { id, label }) => {
     const taskId = parseOptionalInt(id);
     if (taskId === null) throw new HttpError(422, "invalid_input", "Valid task id required.", "/id");
     const clean = normalizeTaskTitle(label ?? "");
@@ -414,18 +417,8 @@ export const addChecklistItem = mutation(
 );
 
 export const removeChecklistItem = mutation(
-  { access: "authenticated" },
-  async (_ctx, {
-    id,
-    index,
-    expectedLabel,
-    expectedVersion,
-  }: {
-    id: number | string;
-    index: number | string;
-    expectedLabel?: string;
-    expectedVersion?: string;
-  }) => {
+  { access: "authenticated", input: checklistTarget },
+  async (_ctx, { id, index, expectedLabel, expectedVersion }) => {
     const taskId = parseOptionalInt(id);
     const itemIndex = typeof index === "number" ? index : Number.parseInt(index, 10);
     if (taskId === null) throw new HttpError(422, "invalid_input", "Valid task id required.", "/id");
@@ -454,8 +447,8 @@ export const removeChecklistItem = mutation(
 );
 
 export const snoozeTask = mutation(
-  { access: "authenticated" },
-  async (_ctx, { id, days }: { id: number | string; days: number | string }) => {
+  { access: "authenticated", input: fields({ ...taskIdInput, days: f.json<number | string>() }) },
+  async (_ctx, { id, days }) => {
     const taskId = parseOptionalInt(id);
     const delta = parseOptionalInt(days) ?? 1;
     if (taskId === null) throw new HttpError(422, "invalid_input", "Valid task id required.", "/id");
@@ -480,23 +473,18 @@ export const snoozeTask = mutation(
 );
 
 export const updateTask = mutation(
-  { access: "authenticated" },
-  async (_ctx, input: {
-    id: number | string;
-    title: string;
-    notes?: string;
-    details?: string;
-    url?: string;
-    priority?: string;
-    visibility?: string;
-    assigneeId?: string | number;
-    statusBucket?: string;
-    paraBucketIds?: string;
-    scheduledDate?: string;
-    pendingBucket?: string;
-    recurringDays?: string | number;
-    blockedBy?: string | number;
-  }) => {
+  {
+    access: "authenticated",
+    input: fields({
+      ...taskIdInput,
+      ...taskFields,
+      details: f.text().optional(),
+      paraBucketIds: f.text().optional(),
+      pendingBucket: f.text().optional(),
+      blockedBy: f.json<string | number>().optional(),
+    }),
+  },
+  async (_ctx, input) => {
     const taskId = parseOptionalInt(input.id);
     if (taskId === null) throw new HttpError(422, "invalid_input", "Valid task id required.", "/id");
     const existing = await db.tasks.get(taskId);
@@ -566,8 +554,8 @@ export const updateTask = mutation(
 );
 
 export const deleteTask = mutation(
-  { access: "authenticated", destructive: true },
-  async (_ctx, { id }: { id: number | string }) => {
+  { access: "authenticated", destructive: true, input: taskIdInput },
+  async (_ctx, { id }) => {
     const taskId = parseOptionalInt(id);
     if (taskId === null) throw new HttpError(422, "invalid_input", "Valid task id required.", "/id");
     const gone = await db.tasks.delete(taskId);
@@ -576,8 +564,8 @@ export const deleteTask = mutation(
 );
 
 export const createBucket = mutation(
-  { access: "authenticated" },
-  async (_ctx, { name, kind, color }: { name: string; kind: string; color?: string }) => {
+  { access: "authenticated", input: fields({ name: f.text(), kind: f.text(), color: f.text().optional() }) },
+  async (_ctx, { name, kind, color }) => {
     const cleanName = normalizeTaskTitle(name ?? "");
     if (cleanName === "") {
       throw new HttpError(422, "invalid_input", "Enter a bucket name.", "/name");

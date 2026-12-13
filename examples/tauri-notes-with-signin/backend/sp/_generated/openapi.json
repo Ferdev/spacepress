@@ -1012,7 +1012,7 @@
                 "type": "object",
                 "properties": {
                   "session": { "type": "string" },
-                  "body": { "type": "string" }
+                  "body": { "type": "string", "maxLength": 20000 }
                 }
               }
             }
@@ -1087,7 +1087,7 @@
                 "type": "object",
                 "properties": {
                   "session": { "type": "string" },
-                  "id": { "type": "number" },
+                  "id": { "type": "integer" },
                   "body": { "type": "string" }
                 },
                 "required": ["id", "body"]
@@ -1164,7 +1164,7 @@
                 "type": "object",
                 "properties": {
                   "session": { "type": "string" },
-                  "id": { "type": "number" },
+                  "id": { "type": "integer" },
                   "pinned": { "type": "boolean" }
                 },
                 "required": ["id", "pinned"]
@@ -1241,7 +1241,7 @@
                 "type": "object",
                 "properties": {
                   "session": { "type": "string" },
-                  "id": { "type": "number" }
+                  "id": { "type": "integer" }
                 },
                 "required": ["id"]
               }

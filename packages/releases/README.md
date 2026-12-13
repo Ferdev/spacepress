@@ -4,7 +4,7 @@ Publish software from a SpacePress site. Each product has an immutable release h
 
 ## Mount it in an app
 
-Use a compiler with typed `*.spacepress.ts` package support and a matching runtime with verified downloads. Install this package in the site project. In this repository the [example](../../examples/releases) uses a local file dependency.
+Use a compiler that supports typed `*.spacepress.ts` packages and `fields()` action inputs, with a matching runtime for verified downloads. Install this package in the site project. In this repository the [example](../../examples/releases) uses a local file dependency.
 
 Add these exports to `sp/schema.ts`. The server handlers use these exact export names.
 

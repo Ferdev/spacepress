@@ -3472,7 +3472,7 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "id": { "type": "number" }
+                  "id": { "type": "integer" }
                 },
                 "required": ["id"]
               }

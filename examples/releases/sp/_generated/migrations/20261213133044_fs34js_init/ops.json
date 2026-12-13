@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "id": "20261213124243_cm39fr_init",
+  "id": "20261213133044_fs34js_init",
   "ops": [
     {
       "op": "createTable",
@@ -65,6 +65,28 @@
             "default": null,
             "references": null
           },
+          "artifacts": {
+            "type": "json",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "proof": {
+            "type": "json",
+            "notNull": false,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
           "publishedAt": {
             "type": "timestamp",
             "notNull": true,
@@ -76,15 +98,15 @@
             "default": "1970-01-01T00:00:00.000Z",
             "references": null
           },
-          "artifacts": {
-            "type": "text",
+          "withdrawn": {
+            "type": "boolean",
             "notNull": true,
             "primaryKey": false,
             "autoIncrement": false,
             "unique": false,
             "max": null,
             "enum": null,
-            "default": null,
+            "default": false,
             "references": null
           },
           "author": {
@@ -169,7 +191,8 @@
         "queried": [
           "id",
           "product",
-          "releaseKey"
+          "releaseKey",
+          "withdrawn"
         ]
       }
     },
@@ -212,6 +235,39 @@
             "max": 129.0,
             "enum": null,
             "default": null,
+            "references": null
+          },
+          "percent": {
+            "type": "integer",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": 100,
+            "references": null
+          },
+          "fallbackIds": {
+            "type": "json",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": [],
+            "references": null
+          },
+          "minimumVersion": {
+            "type": "text",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": 128.0,
+            "enum": null,
+            "default": "",
             "references": null
           },
           "author": {
@@ -295,6 +351,181 @@
         "softDelete": true,
         "queried": [
           "channelKey"
+        ]
+      }
+    },
+    {
+      "op": "createTable",
+      "table": "release_publishers",
+      "physicalTable": "{prefix}sp_release_publishers",
+      "def": {
+        "editor": false,
+        "drafts": false,
+        "columns": {
+          "id": {
+            "type": "integer",
+            "notNull": true,
+            "primaryKey": true,
+            "autoIncrement": true,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "publisherKey": {
+            "type": "text",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": true,
+            "max": 129.0,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "fingerprint": {
+            "type": "text",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": true,
+            "max": 129.0,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "product": {
+            "type": "text",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": 64.0,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "keyId": {
+            "type": "text",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": 64.0,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "publicKey": {
+            "type": "text",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "status": {
+            "type": "text",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": [
+              "active",
+              "retired",
+              "revoked"
+            ],
+            "default": null,
+            "references": null
+          },
+          "author": {
+            "type": "integer",
+            "notNull": false,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "createdAt": {
+            "type": "timestamp",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": "1970-01-01T00:00:00.000Z",
+            "references": null
+          },
+          "updatedAt": {
+            "type": "timestamp",
+            "notNull": true,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": "1970-01-01T00:00:00.000Z",
+            "references": null
+          },
+          "deletedAt": {
+            "type": "timestamp",
+            "notNull": false,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "deletedBy": {
+            "type": "integer",
+            "notNull": false,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "deletedGroup": {
+            "type": "text",
+            "notNull": false,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": 36.0,
+            "enum": null,
+            "default": null,
+            "references": null
+          },
+          "_live": {
+            "type": "boolean",
+            "notNull": false,
+            "primaryKey": false,
+            "autoIncrement": false,
+            "unique": false,
+            "max": null,
+            "enum": null,
+            "default": true,
+            "references": null
+          }
+        },
+        "softDelete": true,
+        "queried": [
+          "fingerprint",
+          "product",
+          "publisherKey"
         ]
       }
     },

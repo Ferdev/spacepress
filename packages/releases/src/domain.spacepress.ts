@@ -18,28 +18,15 @@ export type ReleaseArtifact = {
   url?: string;
 };
 
+export type ReleaseProof = { keyId: string; signature: string };
+
+// The signing API also runs in Node without an installed SpacePress app.
 export type PublishRelease = {
   product: string;
   releaseId: string;
   version: string;
   artifacts: ReleaseArtifact[];
-  proof?: { keyId: string; signature: string };
-};
-
-export type PromoteRelease = {
-  product: string;
-  channel: string;
-  releaseId: string;
-  percent?: number;
-  fallbackReleaseIds?: string[];
-  minimumVersion?: string;
-};
-
-export type Publisher = {
-  product: string;
-  keyId: string;
-  publicKey?: string;
-  status: "active" | "retired" | "revoked";
+  proof?: ReleaseProof;
 };
 
 export function validCapability(value: string) {

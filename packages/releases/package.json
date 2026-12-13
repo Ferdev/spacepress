@@ -14,8 +14,8 @@
       "default": "./src/index.ts"
     },
     "./schema": {
-      "types": "./src/schema.ts",
-      "default": "./src/schema.ts"
+      "types": "./src/schema.spacepress.ts",
+      "default": "./src/schema.spacepress.ts"
     },
     "./domain": {
       "types": "./src/domain.spacepress.ts",

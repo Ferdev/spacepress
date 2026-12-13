@@ -27,7 +27,7 @@ type Entities = {
     'images': ColumnBuilder<'mediaList', number[], true, true, false, false>;
     'virtual': ColumnBuilder<'boolean', boolean, true, true, false, false>;
     'downloadable': ColumnBuilder<'boolean', boolean, true, true, false, false>;
-    'downloads': ColumnBuilder<'repeater', { id: string; name: string; file?: string }[], true, true, false, false>;
+    'downloads': ColumnBuilder<'repeater', { id: string; name: string; file?: string }[], true, true, false, false, { id: string; name: string; file: string }[]>;
     'type': ColumnBuilder<'text', string, true, true, false, false>;
     'purchasable': ColumnBuilder<'boolean', boolean, true, true, false, false>;
     'availability': ColumnBuilder<'text', string, true, true, false, false>;
@@ -81,9 +81,9 @@ type Entities = {
     'discountTotal': ColumnBuilder<'text', string, true, true, false, false>;
     'shippingTotal': ColumnBuilder<'text', string, true, true, false, false>;
     'taxTotal': ColumnBuilder<'text', string, true, true, false, false>;
-    'billing': ColumnBuilder<'group', { first_name: string; last_name: string; company: string; address_1: string; address_2: string; city: string; state: string; postcode: string; country: string; email: string | null; phone: string | null }, true, true, false, false>;
-    'shipping': ColumnBuilder<'group', { first_name: string; last_name: string; company: string; address_1: string; address_2: string; city: string; state: string; postcode: string; country: string; email: string | null; phone: string | null }, true, true, false, false>;
-    'lines': ColumnBuilder<'repeater', { id: number; name: string; product: number; variation: number | null; quantity: number; subtotal: string; subtotalTax: string; total: string; totalTax: string; taxes: unknown }[], true, true, false, false>;
+    'billing': ColumnBuilder<'group', { first_name: string; last_name: string; company: string; address_1: string; address_2: string; city: string; state: string; postcode: string; country: string; email: string | null; phone: string | null }, true, true, false, false, { first_name: string; last_name: string; company: string; address_1: string; address_2: string; city: string; state: string; postcode: string; country: string; email?: string | null; phone?: string | null }>;
+    'shipping': ColumnBuilder<'group', { first_name: string; last_name: string; company: string; address_1: string; address_2: string; city: string; state: string; postcode: string; country: string; email: string | null; phone: string | null }, true, true, false, false, { first_name: string; last_name: string; company: string; address_1: string; address_2: string; city: string; state: string; postcode: string; country: string; email?: string | null; phone?: string | null }>;
+    'lines': ColumnBuilder<'repeater', { id: number; name: string; product: number; variation: number | null; quantity: number; subtotal: string; subtotalTax: string; total: string; totalTax: string; taxes: unknown }[], true, true, false, false, { id: number; name: string; product: number; variation?: number | null; quantity: number; subtotal: string; subtotalTax: string; total: string; totalTax: string; taxes: unknown }[]>;
     'shippingLines': ColumnBuilder<'repeater', { id: number; name: string; method_id: string; instance_id: string; total: string; total_tax: string; taxes: unknown }[], true, true, false, false>;
     'taxLines': ColumnBuilder<'repeater', { id: number; name: string; rate_id: number; label: string; compound: boolean; tax_total: string; shipping_tax_total: string }[], true, true, false, false>;
     'feeLines': ColumnBuilder<'repeater', { id: number; name: string; total: string; total_tax: string; taxes: unknown }[], true, true, false, false>;

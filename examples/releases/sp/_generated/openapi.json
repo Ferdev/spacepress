@@ -56,9 +56,9 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "product": { "type": "string" },
-                  "releaseId": { "type": "string" },
-                  "version": { "type": "string" },
+                  "product": { "type": "string", "maxLength": 64 },
+                  "releaseId": { "type": "string", "maxLength": 64 },
+                  "version": { "type": "string", "maxLength": 128 },
                   "artifacts": {
                     "type": "array",
                     "items": {
@@ -164,15 +164,15 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "product": { "type": "string" },
-                  "channel": { "type": "string" },
-                  "releaseId": { "type": "string" },
-                  "percent": { "type": "number" },
+                  "product": { "type": "string", "maxLength": 64 },
+                  "channel": { "type": "string", "maxLength": 64 },
+                  "releaseId": { "type": "string", "maxLength": 64 },
+                  "percent": { "type": "integer", "minimum": 0, "maximum": 100 },
                   "fallbackReleaseIds": {
                     "type": "array",
                     "items": { "type": "string" }
                   },
-                  "minimumVersion": { "type": "string" }
+                  "minimumVersion": { "type": "string", "maxLength": 128 }
                 },
                 "required": ["product", "channel", "releaseId"]
               }
@@ -194,7 +194,7 @@
                         "channel": { "type": "string" },
                         "releaseId": { "type": "string" },
                         "percent": { "type": ["number", "null"] },
-                        "minimumVersion": { "type": ["string"] },
+                        "minimumVersion": { "type": "string" },
                         "fallbackReleaseIds": {
                           "type": "array",
                           "items": { "type": "string" }
@@ -240,8 +240,8 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "product": { "type": "string" },
-                  "releaseId": { "type": "string" }
+                  "product": { "type": "string", "maxLength": 64 },
+                  "releaseId": { "type": "string", "maxLength": 64 }
                 },
                 "required": ["product", "releaseId"]
               }
@@ -303,8 +303,8 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "product": { "type": "string" },
-                  "keyId": { "type": "string" },
+                  "product": { "type": "string", "maxLength": 64 },
+                  "keyId": { "type": "string", "maxLength": 64 },
                   "publicKey": { "type": "string" },
                   "status": { "type": "string", "enum": ["active", "retired", "revoked"] }
                 },
@@ -2881,9 +2881,9 @@
           "product": { "type": "string", "maxLength": 64 },
           "releaseId": { "type": "string", "maxLength": 64 },
           "version": { "type": "string", "maxLength": 128 },
+          "artifacts": { "type": ["object", "array", "string", "number", "integer", "boolean", "null"] },
+          "proof": { "type": ["object", "array", "string", "number", "integer", "boolean", "null"] },
           "publishedAt": { "type": "string", "format": "date-time" },
-          "artifacts": { "type": "string" },
-          "proof": { "type": "string" },
           "withdrawn": { "type": "boolean" },
           "author": { "type": ["integer", "null"] },
           "createdAt": { "type": "string", "format": "date-time" },
@@ -2903,9 +2903,9 @@
           "product": { "type": "string", "maxLength": 64 },
           "releaseId": { "type": "string", "maxLength": 64 },
           "version": { "type": "string", "maxLength": 128 },
+          "artifacts": { "type": ["object", "array", "string", "number", "integer", "boolean", "null"] },
+          "proof": { "type": ["object", "array", "string", "number", "integer", "boolean", "null"] },
           "publishedAt": { "type": ["string", "integer"] },
-          "artifacts": { "type": "string" },
-          "proof": { "type": "string" },
           "withdrawn": { "type": "boolean" }
         },
         "required": ["releaseKey", "product", "releaseId", "version", "artifacts"]
@@ -2917,9 +2917,9 @@
           "product": { "type": "string", "maxLength": 64 },
           "releaseId": { "type": "string", "maxLength": 64 },
           "version": { "type": "string", "maxLength": 128 },
+          "artifacts": { "type": ["object", "array", "string", "number", "integer", "boolean", "null"] },
+          "proof": { "type": ["object", "array", "string", "number", "integer", "boolean", "null"] },
           "publishedAt": { "type": ["string", "integer"] },
-          "artifacts": { "type": "string" },
-          "proof": { "type": "string" },
           "withdrawn": { "type": "boolean" },
           "_rev": {
             "type": "string",
@@ -3018,8 +3018,6 @@
           "releaseId": { "$ref": "#/components/schemas/StringFilter" },
           "version": { "$ref": "#/components/schemas/StringFilter" },
           "publishedAt": { "$ref": "#/components/schemas/StringFilter" },
-          "artifacts": { "$ref": "#/components/schemas/StringFilter" },
-          "proof": { "$ref": "#/components/schemas/StringFilter" },
           "withdrawn": { "$ref": "#/components/schemas/BooleanFilter" },
           "author": { "$ref": "#/components/schemas/IntegerFilter" },
           "createdAt": { "$ref": "#/components/schemas/StringFilter" },
@@ -3044,7 +3042,7 @@
           "channelKey": { "type": "string", "maxLength": 129 },
           "releaseKey": { "type": "string", "maxLength": 129 },
           "percent": { "type": "integer", "minimum": 0, "maximum": 100 },
-          "fallbackIds": { "type": "string" },
+          "fallbackIds": { "type": ["object", "array", "string", "number", "integer", "boolean", "null"] },
           "minimumVersion": { "type": "string", "maxLength": 128 },
           "author": { "type": ["integer", "null"] },
           "createdAt": { "type": "string", "format": "date-time" },
@@ -3063,7 +3061,7 @@
           "channelKey": { "type": "string", "maxLength": 129 },
           "releaseKey": { "type": "string", "maxLength": 129 },
           "percent": { "type": "integer", "minimum": 0, "maximum": 100 },
-          "fallbackIds": { "type": "string" },
+          "fallbackIds": { "type": ["object", "array", "string", "number", "integer", "boolean", "null"] },
           "minimumVersion": { "type": "string", "maxLength": 128 }
         },
         "required": ["channelKey", "releaseKey"]
@@ -3074,7 +3072,7 @@
           "channelKey": { "type": "string", "maxLength": 129 },
           "releaseKey": { "type": "string", "maxLength": 129 },
           "percent": { "type": "integer", "minimum": 0, "maximum": 100 },
-          "fallbackIds": { "type": "string" },
+          "fallbackIds": { "type": ["object", "array", "string", "number", "integer", "boolean", "null"] },
           "minimumVersion": { "type": "string", "maxLength": 128 },
           "_rev": {
             "type": "string",
@@ -3089,7 +3087,6 @@
           "channelKey": { "$ref": "#/components/schemas/StringFilter" },
           "releaseKey": { "$ref": "#/components/schemas/StringFilter" },
           "percent": { "$ref": "#/components/schemas/IntegerFilter" },
-          "fallbackIds": { "$ref": "#/components/schemas/StringFilter" },
           "minimumVersion": { "$ref": "#/components/schemas/StringFilter" },
           "author": { "$ref": "#/components/schemas/IntegerFilter" },
           "createdAt": { "$ref": "#/components/schemas/StringFilter" },

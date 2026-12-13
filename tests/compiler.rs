@@ -7054,9 +7054,9 @@ fn server_function_mistakes_are_refused_with_the_new_spelling() {
             ".enqueue(",
         ),
         (
-            "import { mutation } from \"spacepress\";\nexport const a = mutation({ input: {} }, async () => 1);",
-            "mutation() has no option `input`",
-            "the input is the handler's parameter type",
+            "import { mutation } from \"spacepress\";\nexport const a = mutation({ input: { title: true } }, async () => 1);",
+            "not a field builder or column",
+            "use a builder",
         ),
         (
             "import { mutation } from \"spacepress\";\nexport const a = mutation({ readonly: true }, async () => 1);",

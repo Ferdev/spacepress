@@ -202,6 +202,7 @@ export interface FieldUi {
  * - `TData`       — the TS value type (select union, `json<T>()`, sub-field shapes, ...)
  * - `TNotNull`    — required: every field is, unless `.optional()`
  * - `THasDefault` — any default (`.default`, `.defaultNow`, `$default`, `$onUpdate`): omittable on create
+ * - `TWrite`      — nested inputs may omit optional and defaulted sub-fields
  * - `TPrimary`    — only the implicit `id`: row ids (`translationOf`, `translations`) take its type
  */
 export interface ColumnBuilder<
@@ -211,10 +212,12 @@ export interface ColumnBuilder<
   THasDefault extends boolean = boolean,
   TLocalized extends boolean = false,
   TPrimary extends boolean = boolean,
+  TWrite = TData,
 > {
   readonly [columnBrand]: {
     kind: TKind;
     data: TData;
+    write: TWrite;
     notNull: TNotNull;
     hasDefault: THasDefault;
     localized: TLocalized;
@@ -222,59 +225,59 @@ export interface ColumnBuilder<
   };
 
   /** Replace this field's presentation metadata. Does not affect storage or authorization. */
-  ui(options: FieldUi): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>;
+  ui(options: FieldUi): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>;
 
   /** Per-viewer field rules; omitted operations inherit collection access. */
   access(
-    this: ColumnBuilder<Exclude<ColumnKind, "id">, TData, TNotNull, THasDefault, TLocalized, TPrimary>,
+    this: ColumnBuilder<Exclude<ColumnKind, "id">, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>,
     rules: { read?: FieldRule; create?: FieldRule; update?: FieldRule },
-  ): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>;
+  ): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>;
   /** Editor visibility only; the compiler checks scalar siblings and operators. */
   showIf(
-    this: ColumnBuilder<Exclude<ColumnKind, "id">, TData, TNotNull, THasDefault, TLocalized, TPrimary>,
+    this: ColumnBuilder<Exclude<ColumnKind, "id">, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>,
     condition: SiblingFilter,
-  ): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>;
+  ): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>;
   /** Translate this field per locale; other fields sync across the translation group. */
   localized(
-    this: ColumnBuilder<"text" | "richText" | "json" | "select" | "group" | "repeater" | "blocks", TData, TNotNull, THasDefault, TLocalized, TPrimary>,
-  ): ColumnBuilder<TKind, TData, TNotNull, THasDefault, true, TPrimary>;
+    this: ColumnBuilder<"text" | "richText" | "json" | "select" | "group" | "repeater" | "blocks", TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>,
+  ): ColumnBuilder<TKind, TData, TNotNull, THasDefault, true, TPrimary, TWrite>;
 
   /** The value may be null or left out. Fields are required otherwise. */
-  optional(): ColumnBuilder<TKind, TData, false, THasDefault, TLocalized, TPrimary>;
+  optional(): ColumnBuilder<TKind, TData, false, THasDefault, TLocalized, TPrimary, TWrite>;
   /**
    * A list: any number of distinct `select()` options, of `media()` ids, or of `ref()` targets. A
    * many-ref holds the target ids in write order; writes replace the whole list.
    */
   many(
-    this: ColumnBuilder<"text" | "media" | "integer", TData, TNotNull, THasDefault, TLocalized, TPrimary>,
+    this: ColumnBuilder<"text" | "media" | "integer", TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>,
   ): TKind extends "media"
     ? ColumnBuilder<"mediaList", number[], TNotNull, THasDefault, TLocalized, TPrimary>
     : TKind extends "integer"
       ? ColumnBuilder<"refList", number[], TNotNull, THasDefault, TLocalized, TPrimary>
       : ColumnBuilder<"select", TData[], TNotNull, THasDefault, TLocalized, TPrimary>;
   /** Maps this TypeScript field to an existing physical SQL column name with zero DDL. */
-  column(physicalName: string): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>;
+  column(physicalName: string): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>;
   /** Accepts an old API/filter field name as an alias during field renames. */
-  alias(oldName: string): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>;
+  alias(oldName: string): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>;
   /** Constant default or computed PHP callback on insert. */
   default(
-    this: ColumnBuilder<DefaultKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>,
+    this: ColumnBuilder<DefaultKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>,
     value: TData | (() => GeneratedValue<TKind, TData>),
-  ): ColumnBuilder<TKind, TData, TNotNull, true, TLocalized, TPrimary>;
+  ): ColumnBuilder<TKind, TData, TNotNull, true, TLocalized, TPrimary, TWrite>;
   /** Current time (timestamp) or today (date) as the SQL default. */
   defaultNow(
-    this: ColumnBuilder<"timestamp" | "date", TData, TNotNull, THasDefault, TLocalized, TPrimary>,
-  ): ColumnBuilder<TKind, TData, TNotNull, true, TLocalized, TPrimary>;
+    this: ColumnBuilder<"timestamp" | "date", TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>,
+  ): ColumnBuilder<TKind, TData, TNotNull, true, TLocalized, TPrimary, TWrite>;
   /**
    * Computed in PHP on update (`() => new Date()` on a timestamp means "now").
    * Also counts as a default for inserts. Not allowed on sub-fields.
    */
   onUpdate(
-    this: ColumnBuilder<DefaultKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>,
+    this: ColumnBuilder<DefaultKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>,
     fn: () => GeneratedValue<TKind, TData>,
-  ): ColumnBuilder<TKind, TData, TNotNull, true, TLocalized, TPrimary>;
+  ): ColumnBuilder<TKind, TData, TNotNull, true, TLocalized, TPrimary, TWrite>;
   /** Unique text columns also need `.max(n)` with n ≤ 191 (MySQL index limit). Not allowed on sub-fields or globals. */
-  unique(this: ColumnBuilder<UniqueKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>;
+  unique(this: ColumnBuilder<UniqueKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>;
   /**
    * Whether `search` (`list({ search })`, `?search=`, `/wp/v2/search`) matches this field. Without any
    * `.searchable()` in a collection, its title, content and every text or richText field are searched.
@@ -282,7 +285,7 @@ export interface ColumnBuilder<
    * leaves a field out, the title and content included. Each reader still matches only the fields
    * and rows they may read. Collection fields only.
    */
-  searchable(this: ColumnBuilder<SearchableKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>, on?: boolean): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>;
+  searchable(this: ColumnBuilder<SearchableKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>, on?: boolean): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>;
   /**
    * What deleting the referenced row does: `restrict` (the default when required), `setNull` (the
    * default when optional) or `cascade`. On `ref().many()`: `cascade` (the default) removes the link,
@@ -290,16 +293,16 @@ export interface ColumnBuilder<
    */
   onDelete(
     action: TKind extends "refList" ? "cascade" | "restrict" : "cascade" | "restrict" | "setNull",
-  ): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>;
+  ): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>;
   /** The name of the list of referencing rows on the target. Default: the referencing kind's name. `ref()` fields only. */
-  reverse(name: string): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>;
+  reverse(name: string): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>;
 
   /** Numbers: inclusive lower bound. text/email/url/slug/richText: length in code points. repeater/mediaList/select(multiple)/blocks: item count. */
-  min(this: ColumnBuilder<BoundedKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>, n: number): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>;
+  min(this: ColumnBuilder<BoundedKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>, n: number): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>;
   /** Numbers: inclusive upper bound. text/email/url/slug/richText: length in code points. repeater/mediaList/select(multiple)/blocks: item count. */
-  max(this: ColumnBuilder<BoundedKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>, n: number): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>;
+  max(this: ColumnBuilder<BoundedKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>, n: number): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>;
   /** Strings only. A RegExp literal; compiled to PCRE at build time. */
-  pattern(this: ColumnBuilder<PatternKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>, re: RegExp): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>;
+  pattern(this: ColumnBuilder<PatternKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>, re: RegExp): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>;
   /**
    * Custom validation, compiled to PHP, run after type coercion on every write (REST, db, CLI, wp-admin).
    * Return `true`/nothing to accept, or a string to reject with that message (422 invalid_input, pointer /<col>).
@@ -307,7 +310,7 @@ export interface ColumnBuilder<
    */
   validate(
     fn: (value: NonNullable<TData>, ctx: ValidateCtx) => true | string | void,
-  ): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary>;
+  ): ColumnBuilder<TKind, TData, TNotNull, THasDefault, TLocalized, TPrimary, TWrite>;
 }
 
 export type AnyColumnBuilder = ColumnBuilder<ColumnKind, unknown, boolean, boolean, boolean, boolean>;
@@ -324,10 +327,12 @@ export interface Column<
   THasDefault extends boolean = boolean,
   TTable extends string = string,
   TName extends string = string,
+  TWrite = TData,
 > {
   readonly [columnBrand]: {
     kind: TKind;
     data: TData;
+    write: TWrite;
     notNull: TNotNull;
     hasDefault: THasDefault;
   };
@@ -343,6 +348,17 @@ export type AnyColumn = Column<ColumnKind, unknown, boolean, boolean, string, st
  * Sub-fields of `group`/`repeater`/`blocks` layouts and globals.
  */
 export type FieldsConfig = Record<string, AnyColumnBuilder>;
+
+type FieldDefinitions = Record<string, AnyColumnBuilder | AnyColumn>;
+type FieldBuilder<C> = C extends Column<infer K, infer D, infer N, infer H, string, string, infer W>
+  ? K extends "id"
+    ? ColumnBuilder<"integer", number, true, false>
+    : ColumnBuilder<K, D, N, H, false, false, W>
+  : C;
+type FieldBuilders<F extends FieldDefinitions> = { [K in keyof F]: FieldBuilder<F[K]> };
+
+/** Reusable field definitions. A column copies its value constraints. A referenced id is a required integer. */
+export declare function fields<F extends FieldDefinitions>(definitions: F): FieldBuilders<F>;
 
 /** Field builders namespace: `f.text()`, `f.integer()`, `f.ref(...)`, `f.group(...)`, etc. */
 export declare const f: {
@@ -384,18 +400,22 @@ export declare const f: {
     taxonomy: CollectionMeta<string, ColumnsConfig, false, "taxonomy", boolean> | (() => CollectionMeta<string, ColumnsConfig, false, "taxonomy", boolean>),
   ): ColumnBuilder<"refList", number[], true, true, false, false>;
   /** One object with fixed sub-fields (absent optional sub-fields read as null). */
-  group<F extends FieldsConfig>(fields: F): ColumnBuilder<"group", SelectShape<F>, true, false, HasLocalized<F>>;
+  group<F extends FieldsConfig>(fields: F): ColumnBuilder<"group", SelectShape<F>, true, false, HasLocalized<F>, false, InsertShape<F>>;
   /** A list of objects with the same sub-fields. `.min/.max` count items. */
-  repeater<F extends FieldsConfig>(fields: F): ColumnBuilder<"repeater", SelectShape<F>[], true, false, HasLocalized<F>>;
+  repeater<F extends FieldsConfig>(fields: F): ColumnBuilder<"repeater", SelectShape<F>[], true, false, HasLocalized<F>, false, InsertShape<F>[]>;
   /** Flexible content: a list of items, each `{ layout, ...that layout's fields }`. */
   blocks<L extends Record<string, FieldsConfig>>(
     layouts: L,
-  ): ColumnBuilder<"blocks", BlockValue<L>[], true, false, HasLocalized<L[keyof L]>>;
+  ): ColumnBuilder<"blocks", BlockValue<L>[], true, false, HasLocalized<L[keyof L]>, false, BlockInput<L>[]>;
 };
 
 /** One `blocks()` item: discriminated by `layout`. */
 export type BlockValue<L extends Record<string, FieldsConfig>> = {
   [K in keyof L & string]: Simplify<{ layout: K } & SelectShape<L[K]>>;
+}[keyof L & string];
+
+type BlockInput<L extends Record<string, FieldsConfig>> = {
+  [K in keyof L & string]: Simplify<{ layout: K } & InsertShape<L[K]>>;
 }[keyof L & string];
 
 /** Select type of one column: nullable unless NOT NULL. */
@@ -414,25 +434,12 @@ type RequiredInsertKeys<TCols> = {
     : never;
 }[keyof TCols];
 
-/**
- * Write form of a structured value (group/repeater/blocks): sub-fields that read as nullable may be
- * omitted (they are stored as null, or their default). NOT NULL sub-fields with a default stay
- * required here; the runtime would accept them absent.
- */
-type WriteStructured<D> = D extends readonly (infer I)[]
-  ? WriteStructured<I>[]
-  : D extends object
-    ? Simplify<
-        { [K in keyof D as null extends D[K] ? never : K]: WriteStructured<D[K]> } & {
-          [K in keyof D as null extends D[K] ? K : never]?: WriteStructured<D[K]>;
-        }
-      >
-    : D;
-
-/** Insert/patch type of one column. */
-type InsertValue<C> = C extends { readonly [columnBrand]: { kind: "group" | "repeater" | "blocks" } }
-  ? WriteStructured<SelectValue<C>>
-  : SelectValue<C>;
+/** Nested writes can omit defaults, while optional stored fields also accept null. */
+type InsertValue<C> = C extends { readonly [columnBrand]: { write: infer D; notNull: infer N } }
+  ? N extends true
+    ? D
+    : D | null
+  : never;
 
 type InsertShape<TCols> = Simplify<
   { [K in RequiredInsertKeys<TCols>]: InsertValue<TCols[K]> } & {
@@ -613,9 +620,10 @@ type ColumnRefs<TName extends string, TCols extends ColumnsConfig> = {
     infer TNotNull,
     infer THasDefault,
     boolean,
-    boolean
+    boolean,
+    infer TWrite
   >
-    ? Column<TKind, TData, TNotNull, THasDefault, TName, K>
+    ? Column<TKind, TData, TNotNull, THasDefault, TName, K, TWrite>
     : never;
 };
 
@@ -1520,25 +1528,48 @@ interface FunctionOptions<TInput> {
   rateLimit?: `${number}/${"s" | "sec" | "second" | "m" | "min" | "minute" | "h" | "hour" | "d" | "day"}` | false;
 }
 
-/**
- * A server function that reads. Receives `(ctx, input?)` where `ctx.db` is read-only.
- */
+type OptionalFieldKeys<F> = {
+  [K in keyof F]: F[K] extends { readonly [columnBrand]: { notNull: false; hasDefault: false } } ? K : never;
+}[keyof F];
+
+type FieldValues<F extends FieldsConfig, RequiredKeys extends keyof F, Value extends "data" | "write"> = Simplify<
+  { [K in RequiredKeys]: F[K][typeof columnBrand][Value] } &
+  { [K in Exclude<keyof F, RequiredKeys>]?: F[K][typeof columnBrand][Value] }
+>;
+
+/** Validated action input. Defaults have been applied. Omitted optional fields are absent. */
+export type InferFields<F extends FieldDefinitions> =
+  FieldValues<FieldBuilders<F>, Exclude<keyof F, OptionalFieldKeys<FieldBuilders<F>>>, "data">;
+
+/** Action callers can omit defaults. Only nested storage fields accept null for optional values. */
+type ActionInput<F extends FieldDefinitions> =
+  FieldValues<FieldBuilders<F>, RequiredInsertKeys<FieldBuilders<F>>, "write">;
+
+interface MutationOptions<TInput> extends FunctionOptions<TInput> {
+  idempotent?: boolean;
+  /** Deletes or overwrites data: the Ability is annotated `destructive`, so agents confirm first. */
+  destructive?: boolean;
+  /** Signed webhooks: the caller proves the request with an HMAC instead of an access rule. */
+  signature?: { secret: EnvValue; header: string; scheme: "spacepress" | "hmac-sha256" };
+}
+
+/** A read-only server function. Input fields define caller and handler types. Access runs before validation. */
+export declare function query<F extends FieldDefinitions, TResult>(
+  options: FunctionOptions<never> & { input: F },
+  handler: (ctx: QueryCtx, input: InferFields<NoInfer<F>>) => TResult,
+): Action<ActionInput<F>, Awaited<TResult>>;
 export declare function query<F extends (ctx: QueryCtx, input: any) => unknown>(
-  options: FunctionOptions<HandlerInput<F>>,
+  options: FunctionOptions<HandlerInput<F>> & { input?: never },
   handler: F,
 ): Action<HandlerInput<F>, Awaited<ReturnType<F>>>;
 
-/**
- * A server function that writes, in one transaction. Receives `(ctx, input?)`.
- */
+/** A server function that writes in one transaction. Input fields define caller and handler types. Access runs before validation. */
+export declare function mutation<F extends FieldDefinitions, TResult>(
+  options: MutationOptions<never> & { input: F },
+  handler: (ctx: MutationCtx, input: InferFields<NoInfer<F>>) => TResult,
+): Action<ActionInput<F>, Awaited<TResult>>;
 export declare function mutation<F extends (ctx: MutationCtx, input: any) => unknown>(
-  options: FunctionOptions<HandlerInput<F>> & {
-    idempotent?: boolean;
-    /** Deletes or overwrites data: the Ability is annotated `destructive`, so agents confirm first. */
-    destructive?: boolean;
-    /** Signed webhooks: the caller proves the request with an HMAC instead of an access rule. */
-    signature?: { secret: EnvValue; header: string; scheme: "spacepress" | "hmac-sha256" };
-  },
+  options: MutationOptions<HandlerInput<F>> & { input?: never },
   handler: F,
 ): Action<HandlerInput<F>, Awaited<ReturnType<F>>>;
 

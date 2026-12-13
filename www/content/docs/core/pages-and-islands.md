@@ -39,7 +39,9 @@ add an interactive island.
 | `login.tsx` | Customize the WordPress sign-in screen. |
 
 Export `const search = { page: f.integer().default(1) }` to parse a typed
-query parameter. Use `export const access = "authenticated"` to require sign-in.
+query parameter. Use `PageProps<typeof search>` to infer the parsed values.
+A missing optional search value becomes `null`.
+Use `export const access = "authenticated"` to require sign-in.
 Import [per-route types](/docs/getting-started/project-structure#per-route-types-types)
 such as `PageProps` and `LayoutProps` from `"./$types"`.
 

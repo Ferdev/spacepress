@@ -1,8 +1,5 @@
-//! The input of a `query()`, `mutation()`, `job(options, handler)` or `cron()` is its handler's first
-//! parameter type: `async ({ id, limit = 10 }: { id: number; limit?: number }) => ...`. This module
-//! reads that type before anything uses the input, and turns it into the input fields the rest of
-//! SpacePress already knows (the runtime's validation, the client, the Ability and OpenAPI schemas,
-//! admin screens), so a typed input is validated exactly as the old `input: { ... }` columns were.
+//! Both annotated handlers and explicit field maps produce the same action schema before
+//! handlers, admin screens, clients, abilities and OpenAPI consume it.
 
 use super::*;
 use crate::extract::Slot;
@@ -20,8 +17,7 @@ struct Field {
 }
 
 impl Compiler<'_, '_> {
-    /// The input fields and parameter type of every action and job whose input is its handler's
-    /// parameter type, by slot. Runs before roots compile and before admin screens read inputs;
+    /// Resolve explicit fields and annotated parameters before roots compile and admin screens read inputs;
     /// [`apply_inputs`] stores them in the schema.
     pub fn infer_inputs(&mut self, roots: &[Root]) -> (Vec<Inferred>, Vec<Diag>) {
         let mut out = Vec::new();
@@ -35,10 +31,14 @@ impl Compiler<'_, '_> {
                 }
                 _ => continue,
             };
-            if !typed {
+            let resolved = if typed {
+                self.inferred_input(&root.closure.func, what)
+            } else if let Slot::ActionHandler { action } = &root.slot {
+                self.field_input(self.schema.actions[action].input.clone())
+            } else {
                 continue;
-            }
-            let (input, ty) = match self.inferred_input(&root.closure.func, what) {
+            };
+            let (input, ty) = match resolved {
                 Ok(inferred) => inferred,
                 Err(d) => {
                     errors.push(d.phase(crate::diag::Code::Compile));
@@ -60,13 +60,43 @@ impl Compiler<'_, '_> {
         (out, errors)
     }
 
+    pub(super) fn field_input(
+        &mut self,
+        mut columns: IndexMap<String, Column>,
+    ) -> Result<(IndexMap<String, Column>, Ty)> {
+        self.input_shapes(&mut columns)?;
+        let ty = types::action_input(&columns, &types::json_ty);
+        Ok((columns, ty))
+    }
+
+    /// JSON fields on an action are untrusted wire values. Give them the same
+    /// runtime shape check as a handler parameter with the same annotation.
+    fn input_shapes(&mut self, columns: &mut IndexMap<String, Column>) -> Result<()> {
+        for col in columns.values_mut() {
+            if let Some(fields) = &mut col.fields {
+                self.input_shapes(fields)?;
+            }
+            if let Some((ann, module, span)) = &col.ts_type {
+                let ty = types::runtime_type(self.resolve_ann(ann, *module, &HashMap::new())?);
+                if ty.is_nullable() && ty != Ty::Unknown {
+                    col.required = col.not_null && !col.omit && col.default.is_none();
+                    col.not_null = false;
+                }
+                let base = ty.non_null();
+                col.shape = input_shape(&col.name, &base, *span)?;
+                col.inferred = Some(base);
+            }
+        }
+        Ok(())
+    }
+
     /// The input fields of one handler, and the type its second parameter (after `ctx`) has inside the handler.
     fn inferred_input(&mut self, f: &Func, what: &str) -> Result<(IndexMap<String, Column>, Ty)> {
         // Param 0 is `ctx` (after hidden `this` if present); param 1 is the typed input.
         let Some(p) = f.params.get(usize::from(receives_this(f)) + 1) else {
             return Ok((IndexMap::new(), Ty::Obj(IndexMap::new())));
         };
-        let help = "type the second parameter after `ctx`: `async (ctx, { id, limit = 10 }: { id: number; limit?: number }) => ...`";
+        let help = "for a query or mutation use `input: { id: f.integer() }`, or type the second parameter after `ctx`: `async (ctx, { id, limit = 10 }: { id: number; limit?: number }) => ...`";
         if p.rest {
             return err_help(
                 p.span,
@@ -86,7 +116,7 @@ impl Compiler<'_, '_> {
             }
             return err_help(
                 p.span,
-                format!("the input of a {what} is its parameter's type, and this parameter has none"),
+                format!("a {what} without input fields needs a parameter type, and this parameter has none"),
                 help,
             );
         };
@@ -165,35 +195,7 @@ impl Compiler<'_, '_> {
                 );
             }
             _ => {
-                // As for `json<T>()`: what JSON brings back must still be a T.
-                if !assignable(&types::json_wire_type(&base), &base) {
-                    return err_help(
-                        span,
-                        format!(
-                            "input field `{}` is {}, which JSON can't carry exactly",
-                            field.name,
-                            base.describe()
-                        ),
-                        "use string, number, boolean, null, or arrays and objects of those",
-                    );
-                }
-                // `unknown` is any JSON value; every other type is checked against its JSON Schema.
-                let shape = if base == Ty::Unknown {
-                    None
-                } else {
-                    let Some(shape) = crate::wordpress::abilities::input_schema(&base) else {
-                        return err_help(
-                            span,
-                            format!(
-                                "input field `{}` is {}, which has no JSON shape the site can check",
-                                field.name,
-                                base.describe()
-                            ),
-                            "use string, number, boolean, null, arrays, objects, a union of scalars, or `unknown` for any JSON; for a union of objects, take one object type with a `kind` field",
-                        );
-                    };
-                    Some(shape)
-                };
+                let shape = input_shape(&field.name, &base, span)?;
                 let mut c = Column::new(&field.name, ColType::Json);
                 c.inferred = Some(base.clone());
                 c.shape = shape;
@@ -209,6 +211,39 @@ impl Compiler<'_, '_> {
         col.required = nullable && !field.optional;
         Ok(col)
     }
+}
+
+fn input_shape(name: &str, base: &Ty, span: Span) -> Result<Option<serde_json::Value>> {
+    // As for `json<T>()`: what JSON brings back must still be a T.
+    if !assignable(&types::json_wire_type(base), base) {
+        return err_help(
+            span,
+            format!(
+                "input field `{}` is {}, which JSON can't carry exactly",
+                name,
+                base.describe()
+            ),
+            "use string, number, boolean, null, or arrays and objects of those",
+        );
+    }
+    // `unknown` is any JSON value; every other type is checked against its JSON Schema.
+    let shape = if *base == Ty::Unknown {
+        None
+    } else {
+        let Some(shape) = crate::wordpress::abilities::input_schema(base) else {
+            return err_help(
+                span,
+                format!(
+                    "input field `{}` is {}, which has no JSON shape the site can check",
+                    name,
+                    base.describe()
+                ),
+                "use string, number, boolean, null, arrays, objects, a union of scalars, or `unknown` for any JSON; for a union of objects, take one object type with a `kind` field",
+            );
+        };
+        Some(shape)
+    };
+    Ok(shape)
 }
 
 /// `string` literals of a union like `"asc" | "desc"`, or None.

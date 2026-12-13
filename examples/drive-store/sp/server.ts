@@ -1,14 +1,13 @@
-import { mutation, query } from "spacepress";
+import { f, fields, mutation, query } from "spacepress";
 import { adminScreen, item } from "spacepress/admin";
-import { db, HttpError } from "spacepress/server";
+import { db } from "spacepress/server";
 import { abilities, wp } from "spacepress/server/wp";
 
 export const restock = mutation({
   access: "admin",
   idempotent: true,
-}, async ({ db }, { drive, quantity }: { drive: number; quantity: number }) => {
-  if (!Number.isInteger(drive) || drive < 1) throw new HttpError(422, "invalid_input", "drive must be a positive integer", "/drive");
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 500) throw new HttpError(422, "invalid_input", "quantity must be an integer between 1 and 500", "/quantity");
+  input: fields({ drive: f.integer().min(1), quantity: f.integer().min(1).max(500) }),
+}, async ({ db }, { drive, quantity }) => {
   const stock = await abilities.call("drive-store/increase-product-stock", { id: drive, quantity });
   await db.system.stockMovements.create({ drive, change: quantity, reason: "restock" });
   return { stock };
@@ -17,8 +16,8 @@ export const restock = mutation({
 export const markShipped = mutation({
   access: "admin",
   idempotent: true,
-}, async (_ctx, { order }: { order: number }) => {
-  if (!Number.isInteger(order) || order < 1) throw new HttpError(422, "invalid_input", "order must be a positive integer", "/order");
+  input: fields({ order: f.integer().min(1) }),
+}, async (_ctx, { order }) => {
   const id = await abilities.call("drive-store/complete-order", { id: order });
   return { id };
 });

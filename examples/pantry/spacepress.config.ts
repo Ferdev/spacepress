@@ -1,4 +1,4 @@
-import { defineConfig, f, job, mutation, query, table } from "spacepress";
+import { defineConfig, f, fields, job, mutation, query, table } from "spacepress";
 import { db, HttpError } from "spacepress/server";
 import { UNITS, LOW_STOCK, timestamps, slugify } from "./sp/lib/fields";
 
@@ -60,17 +60,16 @@ export const notifyLowStock = job({ retries: 2 }, async ({ db }, { itemId }: { i
   if (entry) await db.shoppingList.update(entry.id, { notifiedAt: new Date().toISOString() });
 });
 
-export const consume = mutation({}, async ({ db }, { itemId, amount = 1 }: { itemId: number; amount?: number }) => {
-  if (!Number.isInteger(itemId)) throw new HttpError(422, "invalid_input", "itemId must be an integer", "/itemId");
-  if (!Number.isInteger(amount)) throw new HttpError(422, "invalid_input", "amount must be an integer", "/amount");
+export const consume = mutation({
+  input: fields({ itemId: items.id, amount: f.integer().default(1) }),
+}, async ({ db }, { itemId, amount }) => {
   const item = await db.system.items.get(itemId);
   if (!item) throw new HttpError(404, "not_found", `No item ${itemId}`);
   const updated = await db.system.items.update(itemId, { quantity: Math.max(0, item.quantity - amount) });
   return { item: updated, message: `${updated.name}: ${updated.quantity} ${updated.unit} left` };
 });
 
-export const expiringSoon = query({}, async ({ db }, { days = 3 }: { days?: number }) => {
-  if (!Number.isInteger(days)) throw new HttpError(422, "invalid_input", "days must be an integer", "/days");
+export const expiringSoon = query({ input: fields({ days: f.integer().default(3) }) }, async ({ db }, { days }) => {
   const cutoff = new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
   const soon = await db.items.list({
     where: { expiresOn: { lte: cutoff }, quantity: { gt: 0 } },

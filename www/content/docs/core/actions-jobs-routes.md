@@ -8,8 +8,8 @@ publishedAt: 2026-11-21T09:06:00.000Z
 ---
 ## Server functions
 
-Use `query()` to read data and `mutation()` to write it. SpacePress checks
-the input against the second parameter's type before calling the handler.
+Use `query()` to read data and `mutation()` to write it. SpacePress validates
+the input before passing it to the handler as the second parameter.
 The first parameter supplies the context, including the visitor's `db`.
 
 Put the exports in `sp/server.ts` or another `.ts` file under `sp/` outside
@@ -20,7 +20,7 @@ to call a function alone doesn't grant access to rows.
 
 ```ts
 // sp/server.ts
-import { f, mutation, query, table } from "spacepress";
+import { f, fields, mutation, query, table } from "spacepress";
 
 export const tasks = table({
 	title: f.text().min(1),
@@ -30,17 +30,38 @@ export const tasks = table({
 	access: { read: "authenticated", create: "authenticated", update: "authenticated" },
 });
 
-export const openTasks = query({ access: "authenticated" }, async ({ db }, { limit }: { limit?: number }) => {
-  return await db.tasks.list({ where: { done: false }, limit: limit ?? 20 });
+const limits = fields({ limit: f.integer().min(1).max(100).default(20) });
+
+export const openTasks = query({ access: "authenticated", input: limits }, async ({ db }, { limit }) => {
+  return await db.tasks.list({ where: { done: false }, limit });
 });
 
-export const completeTask = mutation({ access: "authenticated", idempotent: true }, async ({ db }, { id }: { id: number }) => {
-  return await db.tasks.update(id, { done: true });
-});
+const completion = fields({ id: tasks.id });
+export const completeTask = mutation(
+  { access: "authenticated", idempotent: true, input: completion },
+  async ({ db }, { id }) => await db.tasks.update(id, { done: true }),
+);
 ```
+
+The same fields define validation, the generated client, OpenAPI and WordPress
+Abilities exposed through MCP. For a single use you can write
+`input: { id: tasks.id }` directly. Use `InferFields<typeof limits>` when a helper
+needs the validated values. Here the caller can omit `limit` and the handler
+always receives a number.
+
+A missing top-level `.optional()` field stays absent. Inside groups and repeater
+items, an omitted optional field becomes `null`. For an action with an existing
+TypeScript contract you can omit `input` and annotate the second parameter,
+such as `async (ctx, { id }: { id: number }) => ...`. Jobs use this annotation form.
+
+Pick only values callers should provide. Reusing `tasks.id` requires an integer.
+It does not check whether that row exists or grant permission to modify it.
+Use the caller's `db` and set the action's own access rule. Access runs before
+input validation. Check permissions that depend on the input inside the handler.
 
 | Option | On | What it does |
 |---|---|---|
+| `input` | both | A map of field builders or column references. Omit it to use the handler annotation. |
 | `access` | both | Who may call it. Default `"editor"`. A function rule can run read-only queries; see [access rules](/docs/core/queries-and-access#declarative-access-rules). |
 | `rateLimit` | both | Calls per user (or per address when signed out), such as `"10/min"`. A mutation open to `"anyone"` defaults to `"30/min"`; `false` turns it off. |
 | `agents` | both | Publish it as an Ability agents can discover. Default `true`. |

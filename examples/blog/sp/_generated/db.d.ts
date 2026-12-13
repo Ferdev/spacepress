@@ -26,10 +26,10 @@ type Entities = {
     'cover': ColumnBuilder<'media', number, false, false, false, false>;
     'tags': ColumnBuilder<'select', ("news" | "guide" | "release")[], true, true, false, false>;
     'authorId': ColumnBuilder<'integer', Id<'authors'>, false, false, false, false>;
-    'seo': ColumnBuilder<'group', { metaTitle: string | null; metaDescription: string | null; noindex: boolean }, false, false, false, false>;
+    'seo': ColumnBuilder<'group', { metaTitle: string | null; metaDescription: string | null; noindex: boolean }, false, false, false, false, { metaTitle?: string | null; metaDescription?: string | null; noindex?: boolean }>;
     'deck': ColumnBuilder<'file', number, false, false, false, false>;
-    'gallery': ColumnBuilder<'repeater', { image: number; caption: string | null }[], false, false, false, false>;
-    'sections': ColumnBuilder<'blocks', ({ layout: "hero"; heading: string; image: number | null } | { layout: "quote"; text: string; cite: string | null })[], false, false, false, false>;
+    'gallery': ColumnBuilder<'repeater', { image: number; caption: string | null }[], false, false, false, false, { image: number; caption?: string | null }[]>;
+    'sections': ColumnBuilder<'blocks', ({ layout: "hero"; heading: string; image: number | null } | { layout: "quote"; text: string; cite: string | null })[], false, false, false, false, ({ layout: "hero"; heading: string; image?: number | null } | { layout: "quote"; text: string; cite?: string | null })[]>;
     'createdAt': ColumnBuilder<'timestamp', string, true, true, false, false>;
     'updatedAt': ColumnBuilder<'timestamp', string, true, true, false, false>;
     'status': ColumnBuilder<'text', "draft" | "published" | "scheduled", true, true, false, false>;

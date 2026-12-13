@@ -2495,8 +2495,10 @@ impl<'a, 'p> Compiler<'a, 'p> {
         self.ev.program()
     }
 
-    fn collection_from_query(&mut self, path: &[String], span: Span, module: usize) -> Result<String> {
-        let scope = self.ev.module_scope(module).expect("module evaluated");
+    fn value_from_query(&self, path: &[String], span: Span, module: usize) -> Result<Value> {
+        let Some(scope) = self.ev.module_scope(module) else {
+            return err(span, "import the field or collection value in an evaluated module");
+        };
         let mut v = match scope.lookup(&path[0]) {
             Some(b) => b.value,
             None => return err(span, format!("`{}` isn't defined", path[0])),
@@ -2507,7 +2509,11 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 _ => Value::Undef,
             };
         }
-        match v {
+        Ok(v)
+    }
+
+    fn collection_from_query(&mut self, path: &[String], span: Span, module: usize) -> Result<String> {
+        match self.value_from_query(path, span, module)? {
             Value::Collection(c) => self.table_of(&c, span),
             other => err(
                 span,

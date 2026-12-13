@@ -6,9 +6,9 @@ type Entities = {
     'title': ColumnBuilder<'text', string, true, false, false, false>;
     'body': ColumnBuilder<'richText', string, false, false, false, false>;
     'cover': ColumnBuilder<'media', number, false, false, false, false>;
-    'details': ColumnBuilder<'group', { subtitle: string | null; featured: boolean | null }, false, false, false, false>;
+    'details': ColumnBuilder<'group', { subtitle: string | null; featured: boolean | null }, false, false, false, false, { subtitle?: string | null; featured?: boolean | null }>;
     'links': ColumnBuilder<'repeater', { label: string; href: string }[], false, false, false, false>;
-    'sections': ColumnBuilder<'blocks', ({ layout: "quote"; text: string; cite: string | null } | { layout: "callout"; heading: string; body: string | null })[], false, false, false, false>;
+    'sections': ColumnBuilder<'blocks', ({ layout: "quote"; text: string; cite: string | null } | { layout: "callout"; heading: string; body: string | null })[], false, false, false, false, ({ layout: "quote"; text: string; cite?: string | null } | { layout: "callout"; heading: string; body?: string | null })[]>;
     'metadata': ColumnBuilder<'json', unknown, false, false, false, false>;
     'status': ColumnBuilder<'text', "draft" | "published" | "scheduled", true, true, false, false>;
     'publishedAt': ColumnBuilder<'timestamp', string, false, false, false, false>;

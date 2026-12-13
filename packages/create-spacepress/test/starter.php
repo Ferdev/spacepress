@@ -100,7 +100,7 @@ foreach ( $xpath->query( './/input[@type="hidden"]', $form ) as $input ) {
 }
 foreach ( array(
 	'Ada'                 => 'Hello, Ada!',
-	str_repeat( 'x', 61 ) => 'name must be 1 to 60 characters',
+	str_repeat( 'x', 61 ) => 'name must be at most 60 characters',
 ) as $name => $expected ) {
 	[$status, , $back] = request( $form->getAttribute( 'action' ), $hidden + array( 'name' => $name ) );
 	eq( 'form POST redirects back', $status, 303 );

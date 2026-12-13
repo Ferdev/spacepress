@@ -69,9 +69,33 @@ export interface Release {
 	product: string;
 	releaseId: string;
 	version: string;
+	artifacts: ({
+		name: string;
+		role: string;
+		mediaType: string;
+		platform?: {
+			os: string;
+			architecture: string;
+			libc?: string;
+			variant?: string;
+		};
+		abi?: string;
+		requires?: string[];
+		updater?: "tauri" | "sparkle" | "electron";
+		signature?: string;
+		build?: string;
+		sha512?: string;
+		size: number;
+		sha256: string;
+		mode: "file" | "link" | "proxy";
+		fileId?: number;
+		url?: string;
+	})[];
+	proof: {
+		keyId: string;
+		signature: string;
+	} | null;
 	publishedAt: string;
-	artifacts: string;
-	proof: string;
 	withdrawn: boolean;
 	author: number | null;
 	createdAt: string;
@@ -84,9 +108,33 @@ export interface ReleaseInsert {
 	product: string;
 	releaseId: string;
 	version: string;
+	artifacts: ({
+		name: string;
+		role: string;
+		mediaType: string;
+		platform?: {
+			os: string;
+			architecture: string;
+			libc?: string;
+			variant?: string;
+		};
+		abi?: string;
+		requires?: string[];
+		updater?: "tauri" | "sparkle" | "electron";
+		signature?: string;
+		build?: string;
+		sha512?: string;
+		size: number;
+		sha256: string;
+		mode: "file" | "link" | "proxy";
+		fileId?: number;
+		url?: string;
+	})[];
+	proof?: {
+		keyId: string;
+		signature: string;
+	} | null;
 	publishedAt?: string;
-	artifacts: string;
-	proof?: string;
 	withdrawn?: boolean;
 }
 export interface ReleasePatch {
@@ -94,9 +142,33 @@ export interface ReleasePatch {
 	product?: string;
 	releaseId?: string;
 	version?: string;
+	artifacts?: ({
+		name: string;
+		role: string;
+		mediaType: string;
+		platform?: {
+			os: string;
+			architecture: string;
+			libc?: string;
+			variant?: string;
+		};
+		abi?: string;
+		requires?: string[];
+		updater?: "tauri" | "sparkle" | "electron";
+		signature?: string;
+		build?: string;
+		sha512?: string;
+		size: number;
+		sha256: string;
+		mode: "file" | "link" | "proxy";
+		fileId?: number;
+		url?: string;
+	})[];
+	proof?: {
+		keyId: string;
+		signature: string;
+	} | null;
 	publishedAt?: string;
-	artifacts?: string;
-	proof?: string;
 	withdrawn?: boolean;
 }
 export interface ReleaseWith {}
@@ -177,6 +249,90 @@ export interface ReleaseFilter {
 		isNull?: true;
 		isNotNull?: true;
 	};
+	artifacts?: ({
+		name: string;
+		role: string;
+		mediaType: string;
+		platform?: {
+			os: string;
+			architecture: string;
+			libc?: string;
+			variant?: string;
+		};
+		abi?: string;
+		requires?: string[];
+		updater?: "tauri" | "sparkle" | "electron";
+		signature?: string;
+		build?: string;
+		sha512?: string;
+		size: number;
+		sha256: string;
+		mode: "file" | "link" | "proxy";
+		fileId?: number;
+		url?: string;
+	})[] | null | {
+		eq?: ({
+			name: string;
+			role: string;
+			mediaType: string;
+			platform?: {
+				os: string;
+				architecture: string;
+				libc?: string;
+				variant?: string;
+			};
+			abi?: string;
+			requires?: string[];
+			updater?: "tauri" | "sparkle" | "electron";
+			signature?: string;
+			build?: string;
+			sha512?: string;
+			size: number;
+			sha256: string;
+			mode: "file" | "link" | "proxy";
+			fileId?: number;
+			url?: string;
+		})[] | null;
+		ne?: ({
+			name: string;
+			role: string;
+			mediaType: string;
+			platform?: {
+				os: string;
+				architecture: string;
+				libc?: string;
+				variant?: string;
+			};
+			abi?: string;
+			requires?: string[];
+			updater?: "tauri" | "sparkle" | "electron";
+			signature?: string;
+			build?: string;
+			sha512?: string;
+			size: number;
+			sha256: string;
+			mode: "file" | "link" | "proxy";
+			fileId?: number;
+			url?: string;
+		})[] | null;
+		isNull?: true;
+		isNotNull?: true;
+	};
+	proof?: {
+		keyId: string;
+		signature: string;
+	} | null | {
+		eq?: {
+			keyId: string;
+			signature: string;
+		} | null;
+		ne?: {
+			keyId: string;
+			signature: string;
+		} | null;
+		isNull?: true;
+		isNotNull?: true;
+	};
 	publishedAt?: string | null | {
 		eq?: string | null;
 		ne?: string | null;
@@ -186,38 +342,6 @@ export interface ReleaseFilter {
 		lte?: string;
 		in?: string[];
 		notIn?: string[];
-		isNull?: true;
-		isNotNull?: true;
-	};
-	artifacts?: string | null | {
-		eq?: string | null;
-		ne?: string | null;
-		gt?: string;
-		gte?: string;
-		lt?: string;
-		lte?: string;
-		in?: string[];
-		notIn?: string[];
-		like?: string;
-		ilike?: string;
-		notLike?: string;
-		notIlike?: string;
-		isNull?: true;
-		isNotNull?: true;
-	};
-	proof?: string | null | {
-		eq?: string | null;
-		ne?: string | null;
-		gt?: string;
-		gte?: string;
-		lt?: string;
-		lte?: string;
-		in?: string[];
-		notIn?: string[];
-		like?: string;
-		ilike?: string;
-		notLike?: string;
-		notIlike?: string;
 		isNull?: true;
 		isNotNull?: true;
 	};
@@ -297,13 +421,13 @@ export interface ReleaseFilter {
 	OR?: ReleaseFilter[];
 	NOT?: ReleaseFilter;
 }
-export type ReleaseOrder = Partial<Record<"id" | "releaseKey" | "product" | "releaseId" | "version" | "publishedAt" | "artifacts" | "proof" | "withdrawn" | "author" | "createdAt" | "updatedAt" | "deletedAt" | "deletedBy", "asc" | "desc">> | string;
+export type ReleaseOrder = Partial<Record<"id" | "releaseKey" | "product" | "releaseId" | "version" | "publishedAt" | "withdrawn" | "author" | "createdAt" | "updatedAt" | "deletedAt" | "deletedBy", "asc" | "desc">> | string;
 export interface ReleaseChannel {
 	id: Id<"releaseChannels">;
 	channelKey: string;
 	releaseKey: string;
 	percent: number;
-	fallbackIds: string;
+	fallbackIds: string[];
 	minimumVersion: string;
 	author: number | null;
 	createdAt: string;
@@ -315,14 +439,14 @@ export interface ReleaseChannelInsert {
 	channelKey: string;
 	releaseKey: string;
 	percent?: number;
-	fallbackIds?: string;
+	fallbackIds?: string[];
 	minimumVersion?: string;
 }
 export interface ReleaseChannelPatch {
 	channelKey?: string;
 	releaseKey?: string;
 	percent?: number;
-	fallbackIds?: string;
+	fallbackIds?: string[];
 	minimumVersion?: string;
 }
 export interface ReleaseChannelWith {}
@@ -383,19 +507,9 @@ export interface ReleaseChannelFilter {
 		isNull?: true;
 		isNotNull?: true;
 	};
-	fallbackIds?: string | null | {
-		eq?: string | null;
-		ne?: string | null;
-		gt?: string;
-		gte?: string;
-		lt?: string;
-		lte?: string;
-		in?: string[];
-		notIn?: string[];
-		like?: string;
-		ilike?: string;
-		notLike?: string;
-		notIlike?: string;
+	fallbackIds?: string[] | null | {
+		eq?: string[] | null;
+		ne?: string[] | null;
 		isNull?: true;
 		isNotNull?: true;
 	};
@@ -479,7 +593,7 @@ export interface ReleaseChannelFilter {
 	OR?: ReleaseChannelFilter[];
 	NOT?: ReleaseChannelFilter;
 }
-export type ReleaseChannelOrder = Partial<Record<"id" | "channelKey" | "releaseKey" | "percent" | "fallbackIds" | "minimumVersion" | "author" | "createdAt" | "updatedAt" | "deletedAt" | "deletedBy", "asc" | "desc">> | string;
+export type ReleaseChannelOrder = Partial<Record<"id" | "channelKey" | "releaseKey" | "percent" | "minimumVersion" | "author" | "createdAt" | "updatedAt" | "deletedAt" | "deletedBy", "asc" | "desc">> | string;
 export interface ReleasePublisher {
 	id: Id<"releasePublishers">;
 	publisherKey: string;
@@ -733,8 +847,8 @@ export type PromoteReleaseOutput = {
 	product: string;
 	channel: string;
 	releaseId: string;
-	percent: number | number;
-	minimumVersion: string | "";
+	percent: number;
+	minimumVersion: string;
 	fallbackReleaseIds: string[];
 };
 export interface WithdrawReleaseInput {

@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMount, useMutation } from "spacepress/react";
 import { api } from "../_generated/api";
+import type { KindRow } from "spacepress";
 import icon from "../app/(space)/icon.svg";
 
 /** The signed-in person, as the shell describes them. */
@@ -44,15 +45,11 @@ interface Desk {
 }
 
 /** A note as the list shows it. */
-interface Row {
-  id: number;
-  title: string;
-  body: string;
-  pinned: boolean;
-  updatedAt: string;
+type ListedNote = Pick<KindRow<"notes">, "id" | "title" | "body" | "pinned" | "updatedAt">;
+type Row = ListedNote & {
   /** The line under the title: when it changed, and how it goes on. */
   meta: string;
-}
+};
 
 export function Notes() {
   // "starting" until the shell says who is signed in; "browser" when there is no shell.
@@ -114,7 +111,7 @@ export function Notes() {
     const lines = body.split("\n").filter((line) => line.trim() !== "");
     return lines[1]?.trim() ?? "No additional text";
   };
-  const toRow = (note: { id: number; title: string; body: string; pinned: boolean; updatedAt: string }) => ({
+  const toRow = (note: ListedNote) => ({
     id: note.id,
     title: note.title,
     body: note.body,

@@ -1017,8 +1017,8 @@ pub fn files(
 }
 
 /// The value type used by the backend registry, independently of config exports.
-pub(crate) fn registry_value(c: &Column) -> String {
-    value_ts_with(c, false, &crate::types::json_authored_ty)
+pub(crate) fn registry_value(c: &Column, insert: bool) -> String {
+    value_ts_with(c, insert, &crate::types::json_authored_ty)
 }
 
 /// The runtime half of the typed client (pure MIT under `runtime/client/`), compiled in so the

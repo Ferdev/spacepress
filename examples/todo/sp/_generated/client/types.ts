@@ -28,7 +28,7 @@ export type BucketOrder = Partial<Record<"id" | "name" | "slug" | "description" 
 export interface Settings { workspaceName: string; tagline: string; defaultLayout: "list" | "board"; defaultBoardGroup: "status" | "project" | "area" | "resource" | "priority"; showCompletedInSidebar: boolean }
 export interface SettingsPatch { workspaceName?: string; tagline?: string; defaultLayout?: "list" | "board"; defaultBoardGroup?: "status" | "project" | "area" | "resource" | "priority"; showCompletedInSidebar?: boolean }
 
-export interface CreateTaskInput { title: string; notes?: string; url?: string; priority?: string; visibility?: string; assigneeId?: string | number; statusBucket?: string; paraBucketId?: string | number; scheduledDate?: string; recurringDays?: string | number }
+export interface CreateTaskInput { title: string; notes?: string; url?: string; priority?: string; visibility?: string; assigneeId?: string | number; statusBucket?: string; scheduledDate?: string; recurringDays?: string | number; paraBucketId?: string | number }
 export type CreateTaskOutput = { id: number; slug: string | null; title: string };
 
 export interface ToggleTaskInput { id: number | string }
@@ -55,7 +55,7 @@ export type RemoveChecklistItemOutput = { id: number; checklist: ({ label: strin
 export interface SnoozeTaskInput { id: number | string; days: number | string }
 export type SnoozeTaskOutput = { id: number; scheduledAt: string };
 
-export interface UpdateTaskInput { id: number | string; title: string; notes?: string; details?: string; url?: string; priority?: string; visibility?: string; assigneeId?: string | number; statusBucket?: string; paraBucketIds?: string; scheduledDate?: string; pendingBucket?: string; recurringDays?: string | number; blockedBy?: string | number }
+export interface UpdateTaskInput { id: number | string; title: string; notes?: string; url?: string; priority?: string; visibility?: string; assigneeId?: string | number; statusBucket?: string; scheduledDate?: string; recurringDays?: string | number; details?: string; paraBucketIds?: string; pendingBucket?: string; blockedBy?: string | number }
 export type UpdateTaskOutput = { id: number; title: string };
 
 export interface DeleteTaskInput { id: number | string }

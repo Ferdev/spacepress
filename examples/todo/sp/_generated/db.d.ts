@@ -11,7 +11,7 @@ type Entities = {
     'priority': ColumnBuilder<'text', "none" | "low" | "medium" | "high", true, true, false, false>;
     'visibility': ColumnBuilder<'text', "private" | "team", true, true, false, false>;
     'assigneeId': ColumnBuilder<'integer', number, false, false, false, false>;
-    'checklist': ColumnBuilder<'repeater', { label: string; done: boolean }[], false, false, false, false>;
+    'checklist': ColumnBuilder<'repeater', { label: string; done: boolean }[], false, false, false, false, { label: string; done?: boolean }[]>;
     'bucketIds': ColumnBuilder<'refList', Id<'buckets'>[], true, true, false, false>;
     'ownerId': ColumnBuilder<'integer', number, true, true, false, false>;
     'completedAt': ColumnBuilder<'timestamp', string, false, false, false, false>;
@@ -67,7 +67,7 @@ declare module "spacepress/server/wp" {
     "todo/add-checklist-item": { input: { id: number | string; label: string }; output: unknown };
     "todo/complete-and-stop-recurring": { input: { id: number | string }; output: unknown };
     "todo/create-bucket": { input: { name: string; kind: string; color?: string }; output: unknown };
-    "todo/create-task": { input: { title: string; notes?: string; url?: string; priority?: string; visibility?: string; assigneeId?: string | number; statusBucket?: string; paraBucketId?: string | number; scheduledDate?: string; recurringDays?: string | number }; output: unknown };
+    "todo/create-task": { input: { title: string; notes?: string; url?: string; priority?: string; visibility?: string; assigneeId?: string | number; statusBucket?: string; scheduledDate?: string; recurringDays?: string | number; paraBucketId?: string | number }; output: unknown };
     "todo/delete-task": { input: { id: number | string }; output: unknown };
     "todo/editing-describe": { input: { path?: string }; output: { current: { kind: string; id: number; collection: string | null; postType: string; actions: string[] } | null; destinations: ({ kind: string; id: string; label: string; actions: string[]; singularLabel?: string; icon?: string; postType?: string; commerce?: boolean })[] } };
     "todo/global-settings-get": { input: {}; output: { workspaceName: string; tagline: string; defaultLayout: "list" | "board"; defaultBoardGroup: "status" | "project" | "area" | "resource" | "priority"; showCompletedInSidebar: boolean } };
@@ -98,6 +98,6 @@ declare module "spacepress/server/wp" {
     "todo/todo-metrics": { input: {}; output: unknown };
     "todo/toggle-checklist-item": { input: { id: number | string; index: number | string; expectedLabel?: string; expectedVersion?: string }; output: unknown };
     "todo/toggle-task": { input: { id: number | string }; output: unknown };
-    "todo/update-task": { input: { id: number | string; title: string; notes?: string; details?: string; url?: string; priority?: string; visibility?: string; assigneeId?: string | number; statusBucket?: string; paraBucketIds?: string; scheduledDate?: string; pendingBucket?: string; recurringDays?: string | number; blockedBy?: string | number }; output: unknown };
+    "todo/update-task": { input: { id: number | string; title: string; notes?: string; url?: string; priority?: string; visibility?: string; assigneeId?: string | number; statusBucket?: string; scheduledDate?: string; recurringDays?: string | number; details?: string; paraBucketIds?: string; pendingBucket?: string; blockedBy?: string | number }; output: unknown };
   }
 }

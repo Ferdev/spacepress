@@ -297,6 +297,7 @@ pub const SP_EXPORTS: &[&str] = &[
     "taxonomy",
     "global",
     "files",
+    "fields",
     "extend",
     "f",
     "defineConfig",
@@ -382,6 +383,7 @@ const SERVER_TYPES: &[&str] = &[
 ];
 /// Type-only exports of `"first"`: importable, erased.
 const SP_TYPES: &[&str] = &[
+    "InferFields",
     "InferSelectModel",
     "InferInsertModel",
     "Config",
@@ -3439,6 +3441,7 @@ impl<'p> Evaluator<'p> {
             Builtin::DefineConfig => Some("defineConfig"),
             Builtin::DefineStyle => Some("defineStyle"),
             Builtin::Env => Some("env"),
+            Builtin::Fields => Some("fields"),
             Builtin::Files => Some("files"),
             Builtin::Job => Some("job"),
             Builtin::Query => Some("query"),
@@ -3626,6 +3629,12 @@ impl<'p> Evaluator<'p> {
             ),
             Builtin::DefineConfig => Ok(arg(0)),
             Builtin::DefineStyle => Ok(arg(0)),
+            Builtin::Fields => {
+                let fields = self.reusable_fields(&arg(0), span)?;
+                Ok(Value::object(
+                    fields.into_iter().map(|(k, c)| (k, Value::Column(c))).collect(),
+                ))
+            }
             Builtin::AdminScreen => match arg(0) {
                 config @ Value::Object(_) => {
                     let value = Value::Screen(Rc::new(ActionVal::object(config, span)));
@@ -3908,6 +3917,30 @@ impl<'p> Evaluator<'p> {
                 format!("render `<{name} ... />` inside a page, layout or component"),
             ),
         }
+    }
+
+    /// Reuse a column's value constraints without copying its storage identity,
+    /// indexes, relations, access policy or editor configuration to another owner.
+    pub fn reusable_fields(&self, v: &Value, span: Span) -> Result<IndexMap<String, Rc<ColBuilder>>, Diag> {
+        let Value::Object(o) = v else {
+            return Err(Diag::new(span, "expected an object of fields").help("use fields({ title: f.text() })"));
+        };
+        let mut out = IndexMap::new();
+        for (key, value) in o.borrow().iter() {
+            let field = match value {
+                Value::Column(c) => c.clone(),
+                Value::ColRef(r) => r.collection.columns[&r.column].projected(),
+                _ => {
+                    return Err(Diag::new(
+                        self.key_span(v, key).unwrap_or(span),
+                        format!("field `{key}` is {}, not a field builder or column", value.describe()),
+                    )
+                    .help("use a builder such as f.text() or a column such as posts.title"));
+                }
+            };
+            out.insert(key.clone(), field);
+        }
+        Ok(out)
     }
 
     /// An object of column builders (collection columns, sub-fields, layouts, global fields).
@@ -5274,6 +5307,7 @@ impl Evaluator<'_> {
             "taxonomy" => Builtin::Collection(StorageKind::Taxonomy),
             "extend" => Builtin::Extend,
             "f" => Builtin::FieldNamespace,
+            "fields" => Builtin::Fields,
             "files" => Builtin::Files,
             "job" => Builtin::Job,
             "cron" => Builtin::Cron,

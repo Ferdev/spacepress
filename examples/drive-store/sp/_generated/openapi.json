@@ -2422,8 +2422,8 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "drive": { "type": "number" },
-                  "quantity": { "type": "number" }
+                  "drive": { "type": "integer", "minimum": 1 },
+                  "quantity": { "type": "integer", "minimum": 1, "maximum": 500 }
                 },
                 "required": ["drive", "quantity"]
               }
@@ -2483,7 +2483,7 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "order": { "type": "number" }
+                  "order": { "type": "integer", "minimum": 1 }
                 },
                 "required": ["order"]
               }

@@ -1,4 +1,4 @@
-import { query, mutation, job, cron, table, f } from "spacepress";
+import { query, mutation, job, cron, table, f, fields, files, type InferFields, type InferInsertModel } from "spacepress";
 import { HttpError } from "spacepress/server";
 
 export const notes = table({ title: f.text(), stamped: f.text().optional() }, { access: { read: "anyone" } });
@@ -40,3 +40,45 @@ export const nightly = cron("0 3 * * *", async ({ db }) => {
 export const tag = mutation({ access: "anyone", rateLimit: false },
   async (_ctx, { who, tags, note }: { who: { name: string; age?: number }; tags: string[]; note: string | null }) =>
     `${who.name}:${tags.join(",")}:${note ?? "none"}`);
+
+// A table and an action share validation. Storage identity and indexes are local to the table.
+const labelFields = fields({
+  label: f.text().min(2).max(12).pattern(/^[a-z]+$/).validate((value) => value === "reserved" ? "Reserved label" : true),
+  tone: f.select(["plain", "loud"]).default("plain"),
+});
+export const labels = table({
+  ...labelFields,
+  code: f.text().max(8).unique(),
+  lines: f.repeater({ title: f.text().access({ read: "editor" }), count: f.integer().min(1).default(1) }),
+});
+export const pdfs = files({ accept: ["application/pdf"], maxBytes: 12345 });
+
+const previewFields = fields({
+  id: labels.id,
+  code: labels.code,
+  ...labelFields,
+  prefix: f.text().optional(),
+  lines: labels.lines,
+  attachment: f.file(pdfs).optional(),
+  scale: f.json<"auto" | number>().optional(),
+  meta: f.group({ tags: f.json<string[]>(), comment: f.text().optional() }),
+});
+
+function previewText(input: InferFields<typeof previewFields>) {
+  return (input.prefix ?? "") + input.label + ":" + input.tone;
+}
+
+export const previewLabel = query({ access: "anyone", input: previewFields },
+  async (_ctx, input) => ({
+    name: previewText(input), lines: input.lines, meta: input.meta, missing: input.prefix === undefined,
+  }));
+
+export const submitLabel = mutation({ access: "anyone", input: { label: labels.label, tone: labels.tone } },
+  async (_ctx, { label, tone }) => label + ":" + tone);
+
+function draft(input: InferInsertModel<typeof labels>) {
+  return input.lines;
+}
+
+export const draftLines = query({ access: "anyone" },
+  () => draft({ code: "abc", label: "hello", lines: [{ title: "book" }] }));

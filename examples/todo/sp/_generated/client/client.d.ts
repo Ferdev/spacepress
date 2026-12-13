@@ -744,9 +744,9 @@ export interface CreateTaskInput {
 	visibility?: string;
 	assigneeId?: string | number;
 	statusBucket?: string;
-	paraBucketId?: string | number;
 	scheduledDate?: string;
 	recurringDays?: string | number;
+	paraBucketId?: string | number;
 }
 export type CreateTaskOutput = {
 	id: number;
@@ -862,16 +862,16 @@ export interface UpdateTaskInput {
 	id: number | string;
 	title: string;
 	notes?: string;
-	details?: string;
 	url?: string;
 	priority?: string;
 	visibility?: string;
 	assigneeId?: string | number;
 	statusBucket?: string;
-	paraBucketIds?: string;
 	scheduledDate?: string;
-	pendingBucket?: string;
 	recurringDays?: string | number;
+	details?: string;
+	paraBucketIds?: string;
+	pendingBucket?: string;
 	blockedBy?: string | number;
 }
 export type UpdateTaskOutput = {

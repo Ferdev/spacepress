@@ -7,9 +7,9 @@ type Entities = {
     'product': ColumnBuilder<'text', string, true, false, false, false>;
     'releaseId': ColumnBuilder<'text', string, true, false, false, false>;
     'version': ColumnBuilder<'text', string, true, false, false, false>;
+    'artifacts': ColumnBuilder<'json', ({ name: string; role: string; mediaType: string; platform?: { os: string; architecture: string; libc?: string; variant?: string }; abi?: string; requires?: string[]; updater?: "tauri" | "sparkle" | "electron"; signature?: string; build?: string; sha512?: string; size: number; sha256: string; mode: "file" | "link" | "proxy"; fileId?: number; url?: string })[], true, false, false, false>;
+    'proof': ColumnBuilder<'json', { keyId: string; signature: string }, false, false, false, false>;
     'publishedAt': ColumnBuilder<'timestamp', string, true, true, false, false>;
-    'artifacts': ColumnBuilder<'text', string, true, false, false, false>;
-    'proof': ColumnBuilder<'text', string, true, true, false, false>;
     'withdrawn': ColumnBuilder<'boolean', boolean, true, true, false, false>;
     'author': ColumnBuilder<'integer', number, false, true, false, false>;
     'createdAt': ColumnBuilder<'timestamp', string, true, true, false, false>;
@@ -22,7 +22,7 @@ type Entities = {
     'channelKey': ColumnBuilder<'text', string, true, false, false, false>;
     'releaseKey': ColumnBuilder<'text', string, true, false, false, false>;
     'percent': ColumnBuilder<'integer', number, true, true, false, false>;
-    'fallbackIds': ColumnBuilder<'text', string, true, true, false, false>;
+    'fallbackIds': ColumnBuilder<'json', string[], true, true, false, false>;
     'minimumVersion': ColumnBuilder<'text', string, true, true, false, false>;
     'author': ColumnBuilder<'integer', number, false, true, false, false>;
     'createdAt': ColumnBuilder<'timestamp', string, true, true, false, false>;

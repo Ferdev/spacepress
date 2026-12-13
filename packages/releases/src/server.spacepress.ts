@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { db, HttpError } from "spacepress/server";
 import { home_url } from "spacepress/server/wp";
 import type { RouteRequest } from "spacepress";
-import { downloadUrl, isSlug, validCapability, publicArtifact, type ReleaseArtifact } from "./domain.spacepress";
+import { downloadUrl, isSlug, validCapability, publicArtifact } from "./domain.spacepress";
 
 import { nativeFeed } from "./feeds.spacepress";
 import { compareVersions, inRollout, selectArtifact, validVersion, type Target } from "./policy.spacepress";
-import { available, publication, type Release } from "./manage.spacepress";
+import { available, type Release } from "./manage.spacepress";
 export { createPublishRelease, createPromoteRelease, createSetReleasePublisher, createWithdrawRelease } from "./manage.spacepress";
 
 function root(product: string) {
@@ -18,7 +18,7 @@ async function candidate(row: Release | null, product: string, target: Target | 
   if (row.product !== product || !await available(row)) return null;
   if (!target) return { row, asset: null, minimumVersion };
   if (!row.proof || !validVersion(row.version)) return null;
-  const asset = selectArtifact(publication(row).artifacts, target);
+  const asset = selectArtifact(row.artifacts, target);
   if (!asset) return null;
   return { row, asset, minimumVersion };
 }
@@ -26,8 +26,7 @@ async function candidate(row: Release | null, product: string, target: Target | 
 async function selected(product: string, channel: string, cohort: string, target: Target | null) {
   const pointer = await db.system.releaseChannels.get({ channelKey: product + "/" + channel });
   if (!pointer) return null;
-  const fallbacks = JSON.parse(pointer.fallbackIds) as string[];
-  const keys = fallbacks.map((id) => product + "/" + id);
+  const keys = pointer.fallbackIds.map((id) => product + "/" + id);
   if (inRollout(product, channel, cohort, pointer.percent)) keys.unshift(pointer.releaseKey);
   for (const releaseKey of keys) {
     const row = await db.system.releases.get({ releaseKey });
@@ -111,8 +110,7 @@ export async function channelDownloads(product: string, channel: string) {
   if (!result) return [];
   const row = result.row;
   const base = root(product) + "/versions/" + row.releaseId;
-  const assets = JSON.parse(row.artifacts) as ReleaseArtifact[];
-  return assets.map((asset) => ({
+  return row.artifacts.map((asset) => ({
     name: asset.name, sha256: asset.sha256, size: asset.size, url: downloadUrl(base, asset),
     platform: asset.platform ? asset.platform.os + " " + asset.platform.architecture : "All platforms",
   }));
@@ -121,9 +119,8 @@ export async function channelDownloads(product: string, channel: string) {
 function manifest(row: Release) {
   const { product, releaseId, version, publishedAt } = row;
   const base = root(product) + "/versions/" + releaseId;
-  const { artifacts: assets, proof } = publication(row);
-  return { format: "releases.v1", product, releaseId, version, publishedAt, proof,
-    artifacts: assets.map((asset) => publicArtifact(base, asset)) };
+  return { format: "releases.v1", product, releaseId, version, publishedAt, proof: row.proof ?? undefined,
+    artifacts: row.artifacts.map((asset) => publicArtifact(base, asset)) };
 }
 
 async function history(product: string, feed: boolean, before: number) {
@@ -191,13 +188,12 @@ export async function serveRelease(request: RouteRequest) {
   if (parts.length === 3 && parts[2] === "release.json") {
     return { headers: { "Content-Type": "application/json" }, body: JSON.stringify(manifest(row)) };
   }
-  const assets = JSON.parse(row.artifacts) as ReleaseArtifact[];
   if (parts.length === 3 && parts[2] === "SHA256SUMS") {
     return { headers: { "Content-Type": "text/plain; charset=utf-8" },
-      body: assets.map((asset) => asset.sha256 + "  " + asset.name + "\n").join("") };
+      body: row.artifacts.map((asset) => asset.sha256 + "  " + asset.name + "\n").join("") };
   }
   if (parts.length === 5 && parts[2] === "downloads") {
-    for (const asset of assets) {
+    for (const asset of row.artifacts) {
       if (asset.name === parts[4] && asset.sha256 === parts[3]) {
         const { name, size, sha256 } = asset;
         if (asset.mode === "file") {

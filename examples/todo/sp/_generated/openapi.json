@@ -2148,9 +2148,9 @@
                   "visibility": { "type": "string" },
                   "assigneeId": { "type": ["string", "number"] },
                   "statusBucket": { "type": "string" },
-                  "paraBucketId": { "type": ["string", "number"] },
                   "scheduledDate": { "type": "string" },
-                  "recurringDays": { "type": ["string", "number"] }
+                  "recurringDays": { "type": ["string", "number"] },
+                  "paraBucketId": { "type": ["string", "number"] }
                 },
                 "required": ["title"]
               }
@@ -2618,16 +2618,16 @@
                   "id": { "type": ["number", "string"] },
                   "title": { "type": "string" },
                   "notes": { "type": "string" },
-                  "details": { "type": "string" },
                   "url": { "type": "string" },
                   "priority": { "type": "string" },
                   "visibility": { "type": "string" },
                   "assigneeId": { "type": ["string", "number"] },
                   "statusBucket": { "type": "string" },
-                  "paraBucketIds": { "type": "string" },
                   "scheduledDate": { "type": "string" },
-                  "pendingBucket": { "type": "string" },
                   "recurringDays": { "type": ["string", "number"] },
+                  "details": { "type": "string" },
+                  "paraBucketIds": { "type": "string" },
+                  "pendingBucket": { "type": "string" },
                   "blockedBy": { "type": ["string", "number"] }
                 },
                 "required": ["id", "title"]
