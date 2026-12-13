@@ -47,6 +47,36 @@ add_filter(
 );
 
 /**
+ * The author field can get a permission error instead of a profile for a
+ * draft-only writer. Supply a label after WordPress has embedded the links,
+ * without adding an ID. Gutenberg can still prefer an assignable author.
+ *
+ * @param mixed           $data    Response with embedded links.
+ * @param WP_REST_Server  $server  REST server.
+ * @param WP_REST_Request $request REST request.
+ * @return mixed
+ */
+function sp_admin_edit_author_label( $data, $server, $request ) {
+	if ( 'GET' !== $request->get_method() || 'edit' !== $request['context'] || ! isset( $request['_embed'] ) || ! is_array( $data ) ) {
+		return $data;
+	}
+
+	// Both the post list and the direct editor can populate the same record.
+	$label = static function ( $post ) {
+		if ( ! is_array( $post ) || empty( $post['author'] ) || ! isset( $post['_links']['wp:action-assign-author'] ) ) {
+			return $post;
+		}
+		$author = $post['_embedded']['author'][0] ?? null;
+		if ( is_array( $author ) && 'rest_user_cannot_view' === ( $author['code'] ?? null ) && ! isset( $author['id'] ) && ! isset( $author['name'] ) ) {
+			$post['_embedded']['author'][0]['name'] = __( 'Author unavailable', 'spacepress-admin' );
+		}
+		return $post;
+	};
+	return array_is_list( $data ) ? array_map( $label, $data ) : $label( $data );
+}
+add_filter( 'rest_pre_echo_response', 'sp_admin_edit_author_label', 10, 3 );
+
+/**
  * Allow auto-draft status in WordPress REST API for all post types
  */
 function sp_admin_allow_auto_draft_in_rest_api() {
