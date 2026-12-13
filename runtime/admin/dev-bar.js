@@ -38,9 +38,9 @@
 			back.hidden = false;
 			const doc = frame.contentDocument;
 			if ( ! doc ) return;
-			const update = () => { back.hidden = Boolean( doc.querySelector( '.spacepress-page-navigation' ) ); };
+			const update = () => { back.hidden = Boolean( doc.querySelector( '[data-sp-page-exit]' ) ); };
 			observer = new MutationObserver( update );
-			observer.observe( doc, { childList: true, subtree: true } );
+			observer.observe( doc, { childList: true, subtree: true, attributeFilter: [ 'data-sp-page-exit' ] } );
 			update();
 		};
 		url.searchParams.set( 'embed', '1' );

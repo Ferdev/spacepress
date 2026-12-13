@@ -934,15 +934,19 @@ fn sync_page(
     let marker = project.join(".sp/page-bases").join(format!("{key}.sha256"));
     let previous = read_page_file(project, &marker)?;
     let source_hash = bytes_digest(source.replace("\r\n", "\n").as_bytes());
+    // A later publish invalidates this pull. Restoring an old file is then a local edit.
+    let base = record["base"].as_str().unwrap_or_default();
+    let receipt = |hash: &str| bytes_digest(format!("{base}\n{hash}").as_bytes());
+    let pulled = receipt(&source_hash);
     let local_hash = local
         .as_ref()
         .map(|text| bytes_digest(text.replace("\r\n", "\n").as_bytes()));
     let remember = || {
-        if !check && previous.as_ref() != Some(&source_hash) {
+        if !check && previous.as_ref() != Some(&pulled) {
             if read_page_file(project, &marker)? != previous {
                 return Err("another sync updated the page base; run spacepress sync again".into());
             }
-            write_atomic(&marker, source_hash.as_bytes())?;
+            write_atomic(&marker, pulled.as_bytes())?;
         }
         Ok(())
     };
@@ -951,7 +955,7 @@ fn sync_page(
     }
     if local_hash
         .as_ref()
-        .is_none_or(|hash| record["base"] != hash.as_str() && previous.as_ref() != Some(hash))
+        .is_none_or(|hash| base != hash && previous.as_ref() != Some(&receipt(hash)))
     {
         let copy = project
             .join(".sp/conflicts")

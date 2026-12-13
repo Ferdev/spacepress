@@ -4314,6 +4314,9 @@ fn editor_changes_to_app_pages_are_checked_before_push_and_pulled_without_overwr
     let site_id = schema["data"]["site"]["id"].as_str().unwrap();
     let key = sha256_hex(format!("{site_id}\napp/guide/page.md").as_bytes());
     let marker = project.join(".sp/page-bases").join(format!("{key}.sha256"));
+    let receipt = |base: &str, content: &str| {
+        sha256_hex(format!("{}\n{}", sha256_hex(base.as_bytes()), sha256_hex(content.as_bytes())).as_bytes())
+    };
     let id = site
         .rows("pages")
         .into_iter()
@@ -4353,20 +4356,26 @@ fn editor_changes_to_app_pages_are_checked_before_push_and_pulled_without_overwr
     assert_eq!(doc.front["robots"]["index"], false);
     assert_eq!(doc.body.trim(), "Edited in Gutenberg.");
     check().unwrap();
-    assert_eq!(std::fs::read_to_string(&marker).unwrap(), sha256_hex(text.as_bytes()));
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), receipt(source, &text));
     edit("Second change before publishing");
     std::fs::write(project.join(path), text.replace('\n', "\r\n")).unwrap();
     let out = sync(&project, &site, &["--check"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
-    assert_eq!(std::fs::read_to_string(&marker).unwrap(), sha256_hex(text.as_bytes()));
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), receipt(source, &text));
     let out = sync(&project, &site, &["--no-commit"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let second = read(&project, path);
     let doc = spacepress::sync::front_matter::parse_document(&second).unwrap();
     assert_eq!(doc.front["title"], "Second change before publishing");
-    assert_eq!(std::fs::read_to_string(&marker).unwrap(), sha256_hex(second.as_bytes()));
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), receipt(source, &second));
     check().unwrap();
     edit("Newer");
+    // A matching pull from an earlier published base cannot authorize another write.
+    std::fs::write(&marker, receipt("Older build", &second)).unwrap();
+    let out = sync(&project, &site, &["--no-commit"]);
+    assert_eq!(out.status.code(), Some(5), "{out:?}");
+    assert_eq!(read(&project, path), second);
+    std::fs::write(&marker, receipt(source, &second)).unwrap();
     std::fs::write(project.join(path), "# Edited locally\n").unwrap();
     let out = sync(&project, &site, &["--no-commit"]);
     assert_eq!(out.status.code(), Some(5), "{out:?}");
@@ -4380,6 +4389,6 @@ fn editor_changes_to_app_pages_are_checked_before_push_and_pulled_without_overwr
         .path();
     let draft = spacepress::sync::front_matter::parse_document(&std::fs::read_to_string(copy).unwrap()).unwrap();
     assert_eq!(draft.front["title"], "Newer");
-    assert_eq!(std::fs::read_to_string(&marker).unwrap(), sha256_hex(second.as_bytes()));
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), receipt(source, &second));
     let _ = std::fs::remove_dir_all(&project);
 }

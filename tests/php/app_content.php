@@ -229,6 +229,56 @@ $out['upgrade source'] = $initial_hash && $initial_hash === ( get_option( 'sp_ap
 
 // ---- an editor changes the Page in wp-admin: the route shows it, and its cached copies are purged.
 $guide = (int) $out['guide stored']['id'];
+// The first autosave is a private working copy. It cannot replace the original in revision history.
+require_once ABSPATH . 'wp-admin/includes/post.php';
+$site->actAs( 'chief' );
+$autosave = wp_create_post_autosave(
+	array(
+		'post_ID'      => $guide,
+		'post_type'    => 'page',
+		'post_title'   => 'Field guide',
+		'post_content' => '<!-- wp:paragraph --><p>First autosave.</p><!-- /wp:paragraph -->',
+	)
+);
+if ( ! is_int( $autosave ) || wp_is_post_autosave( $autosave ) !== $guide ) {
+	throw new RuntimeException( 'The first edit did not autosave.' );
+}
+// Literal Markdown inside a serialized group would become a paragraph on the next build.
+$literal = "<!-- wp:group -->\n<div class=\"wp-block-group\">\n\n**Literal**\n\n</div>\n<!-- /wp:group -->";
+$edit( 'chief', array( 'ID' => $guide, 'post_content' => $literal ) );
+$originals = array_filter(
+	wp_get_post_revisions( $guide ),
+	static fn ( WP_Post $revision ): bool => ! wp_is_post_autosave( $revision ) && $revision->post_content === $source['content']
+);
+if ( 1 !== count( $originals ) ) {
+	throw new RuntimeException( 'The first save after an autosave must preserve the original document once.' );
+}
+$site->actAs( 'chief' );
+try {
+	\SpacePress\Wp\ContentPages::changes( array() );
+	throw new RuntimeException( 'Export accepted a group that would change on rebuild.' );
+} catch ( \SpacePress\HttpError $e ) {
+	if ( 422 !== $e->status || 'not_representable' !== $e->errorCode ) {
+		throw $e;
+	}
+}
+// A leading editor H1 equal to the Page title must survive title extraction, along with grid settings.
+$blocks = <<<'HTML'
+<!-- wp:heading {"level":1} --><h1 class="wp-block-heading">Field guide</h1><!-- /wp:heading -->
+
+<!-- wp:group {"layout":{"type":"grid","columnCount":3,"isManualPlacement":true}} -->
+<div class="wp-block-group"><!-- wp:paragraph --><p>Grid child</p><!-- /wp:paragraph --></div>
+<!-- /wp:group -->
+HTML;
+$edit( 'chief', array( 'ID' => $guide, 'post_content' => $blocks ) );
+$site->actAs( 'chief' );
+$exported = \SpacePress\Wp\ContentPages::changes( array() )['records'][0]['source'];
+$body     = explode( "\n---\n\n", $exported, 2 )[1];
+if ( str_starts_with( $body, '# ' ) || \SpacePress\Sync\Markdown::key( \SpacePress\Sync\Markdown::toBlocks( $body ) ) !== \SpacePress\Sync\Markdown::key( $blocks ) ) {
+	throw new RuntimeException( 'Export changed the leading heading or grid settings.' );
+}
+$site->actAs( null );
+\SpacePress\Wp\Purges::flush();
 delete_option( 'test_purges' );
 $edit(
 	'chief',
@@ -245,7 +295,6 @@ $out['purged']            = array_merge( ...get_option( 'test_purges', array() )
 $out['guide edited']      = page( fetch( "$url/guide/" ) );
 $out['guide edited twin'] = fetch( "$url/guide.md" )['body'];
 // Their unsaved changes show to them from the editor's Preview link, and to nobody else.
-require_once ABSPATH . 'wp-admin/includes/post.php'; // wp_create_post_autosave, as the editor's autosave calls it
 $site->actAs( 'chief' );
 wp_create_post_autosave(
 	array(

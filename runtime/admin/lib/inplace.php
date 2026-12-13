@@ -39,7 +39,7 @@ function sp_admin_inplace_request(): ?array {
 		return null;
 	}
 	$record = Editing::describe( $path )['current'];
-	if ( empty( $record['inplace'] ) || sp_admin_record_route( $record ) !== $route['path'] ) {
+	if ( empty( $record['inplace'] ) || sp_admin_record_route( $record ) !== $route['path'] || ! method_exists( AppRouter::class, 'editing_styles' ) ) {
 		return null;
 	}
 	$index = $query['block'] ?? null;
@@ -57,8 +57,8 @@ function sp_admin_page_canvas( WP_REST_Request $request ): WP_REST_Response {
 	$id     = (int) $request['id'];
 	$type   = get_post_type( $id );
 	$router = AppRouter::instance();
-	$path   = 'page' === $type ? $router?->page_layout_path( $id ) : null;
-	if ( null === $path ) {
+	$path   = 'page' === $type && method_exists( AppRouter::class, 'page_layout_path' ) ? $router?->page_layout_path( $id ) : null;
+	if ( null === $path && is_callable( array( Editing::class, 'describe' ) ) ) {
 		$permalink = get_permalink( $id );
 		$path      = $permalink ? sp_admin_app_path( $permalink ) : null;
 		$record    = null === $path ? null : Editing::describe( $path )['current'];

@@ -136,7 +136,7 @@ export function PageNavigation( { page, site, styled, setStyled, children }: {
 		}
 	}
 	return (
-		<nav className="spacepress-page-navigation" aria-label={ __( 'Page editing', 'spacepress-admin' ) }>
+		<nav className="spacepress-page-navigation" data-sp-page-exit={ page ? '' : undefined } aria-label={ __( 'Page editing', 'spacepress-admin' ) }>
 			{ page ? (
 				<IconButton variant="minimal" tone="neutral" icon={ arrowLeft }
 					label={ __( 'Back to page', 'spacepress-admin' ) } onClick={ leave } />

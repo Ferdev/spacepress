@@ -175,4 +175,17 @@ title: Grid example
   assert.doesNotMatch(deck, /Site navigation|Site footer/);
   assert.match(await readFile(join(app, 'sp/app/grid/page.md'), 'utf8'), /isManualPlacement/);
   sync('--check');
+
+  // A stale launch opens the ordinary document editor. Keep the dialog's own exit available.
+  const exit = page.getByRole('button', { name: 'Back to page', exact: true });
+  await expect(exit).toBeHidden();
+  await page.locator('iframe[title="Edit page"]').evaluate((frame) => {
+    const url = new URL(frame.src);
+    url.searchParams.set('return', '/about/');
+    frame.src = url.href;
+  });
+  await expect(host.getByRole('navigation', { name: 'Page editing' })).toBeVisible();
+  await expect(exit).toBeVisible();
+  await exit.click();
+  await expect(page.getByRole('link', { name: 'Edit', exact: true })).toBeVisible();
 });

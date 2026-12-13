@@ -61,13 +61,12 @@ final class ContentPages {
 		if ( Runtime::installs() ) {
 			add_action( 'init', array( $self, 'store' ), 2 );
 		}
-		// WordPress only creates revisions on update. Keep the original file-backed
-		// Page so the first edit also has a version to compare against and restore.
+		// Preserve the original before the first edit. Core ignores autosaves when
+		// comparing with the latest revision and skips an unchanged document.
 		add_action(
 			'pre_post_update',
 			static function ( int $id, array $data ) use ( $self ): void {
-				if ( 'page' === $data['post_type'] && null !== $self->routeOf( $id )
-					&& ! wp_get_post_revisions( $id, array( 'numberposts' => 1 ) ) ) {
+				if ( 'page' === $data['post_type'] && null !== $self->routeOf( $id ) ) {
 					wp_save_post_revision( $id );
 				}
 			},
@@ -362,20 +361,32 @@ final class ContentPages {
 		foreach ( $fields + $page['fixed'] as $name => $value ) {
 			$text .= $name . ': ' . wp_json_encode( $value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) . "\n";
 		}
+		return $text . "---\n\n" . self::source_body( $post->post_content );
+	}
+
+	/** Serialized blocks can contain Markdown too. Only use them if a rebuild preserves the document. */
+	private static function source_body( string $blocks ): string {
 		try {
-			$body = Markdown::fromBlocks( $post->post_content );
+			$body = Markdown::fromBlocks( $blocks );
+			// The page compiler consumes an opening H1 equal to the title.
+			if ( ! preg_match( '/^\s*# /', $body ) ) {
+				return $body;
+			}
+			$failure = new HttpError( 422, 'not_representable', 'The opening heading cannot be preserved in page.md.' );
 		} catch ( HttpError $error ) {
-			if ( ! has_blocks( $post->post_content ) ) {
+			if ( 422 !== $error->status ) {
 				throw $error;
 			}
-			$body = $post->post_content;
+			$failure = $error;
 		}
-		// The page compiler consumes an opening H1 equal to the title. Keep this editor block.
-		if ( preg_match( '/^\s*# /', $body ) ) {
-			$body = $post->post_content;
+		try {
+			if ( has_blocks( $blocks ) && ! preg_match( '/^\s*# /', $blocks ) && Markdown::key( Markdown::toBlocks( $blocks ) ) === Markdown::key( $blocks ) ) {
+				return $blocks;
+			}
+		} catch ( HttpError ) {
+			// Report the original conversion failure.
 		}
-
-		return $text . "---\n\n" . $body;
+		throw $failure;
 	}
 
 	/** Each page of this read examines a bounded slice of the build, including unchanged routes. */
