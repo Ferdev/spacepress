@@ -1,16 +1,18 @@
 import { Link, type LayoutProps } from "spacepress/app";
-import { home_url, is_user_logged_in, wp_login_url } from "spacepress/server/wp";
+import { get_option, home_url, is_user_logged_in, wp_login_url } from "spacepress/server/wp";
 import "./site.css";
 
 // Draws its own header and footer: the blank block template, so the theme's parts don't double them
 // (docs/pages.md "Block templates").
 export const template = "blank";
 
-export const metadata = {
-  title: { default: "Drive Store", template: "%s · Drive Store" },
-  description: "Used hard drives and SSDs, tested and graded.",
-  scripts: ["/drive-cart.js"],
-  links: [{ rel: "alternate", type: "application/rss+xml", href: "/?feed=rss2&post_type=product" }],
+export const metadata = () => {
+  const title = String(get_option("blogname"));
+  return {
+    title: { default: title, template: `%s · ${title}` },
+    scripts: ["/drive-cart.js"],
+    links: [{ rel: "alternate", type: "application/rss+xml", href: "/?feed=rss2&post_type=product" }],
+  };
 };
 
 export default async function RootLayout({ children, db }: LayoutProps) {
@@ -19,7 +21,7 @@ export default async function RootLayout({ children, db }: LayoutProps) {
   return (
     <div className="shell">
       <header className="top">
-        <Link href="/" className="brand" prefetch><span className="platter" aria-hidden="true"></span>Drive Store</Link>
+        <Link href="/" className="brand" prefetch><span className="platter" aria-hidden="true"></span>{String(get_option("blogname"))}</Link>
         <nav className="nav">
           <Link href="/" prefetch>Catalog</Link>
           <a href="/cart">Cart</a>

@@ -1,16 +1,15 @@
-import { get_current_user_id, get_userdata, home_url, is_user_logged_in, wp_login_url } from "spacepress/server/wp";
+import { get_current_user_id, get_option, get_userdata, home_url, is_user_logged_in, wp_login_url } from "spacepress/server/wp";
 import { Link, type LayoutProps } from "spacepress/app";
 import "./todo.css";
 
 export const template = "blank";
 
-export const metadata = {
-  title: { default: "Todo", template: "%s · Todo" },
-  description: "Tasks, checklists, and taxonomy-driven Kanban boards powered by @spacepress/todo and SpacePress.",
+export const metadata = () => {
+  const title = String(get_option("blogname"));
+  return { title: { default: title, template: `%s · ${title}` } };
 };
 
-export default async function RootLayout({ children, db }: LayoutProps) {
-  const settings = await db.settings.get();
+export default function RootLayout({ children }: LayoutProps) {
   const signedIn = is_user_logged_in();
   const account = signedIn ? get_userdata(get_current_user_id()) : false;
 
@@ -20,9 +19,9 @@ export default async function RootLayout({ children, db }: LayoutProps) {
         <div className="sp-topbar__brand">
           <Link href="/" className="sp-topbar__brand">
             <span className="sp-topbar__mark" aria-hidden="true">✓</span>
-            <span>{settings.workspaceName}</span>
+            <span>{String(get_option("blogname"))}</span>
           </Link>
-          <span className="sp-topbar__tagline">{settings.tagline}</span>
+          <span className="sp-topbar__tagline">{String(get_option("blogdescription"))}</span>
         </div>
         <nav className="sp-topbar__actions" aria-label="Workspace utilities">
           <Link href="/?view=now&layout=list" className="sp-topbar__link sp-topbar__link--desktop">List</Link>

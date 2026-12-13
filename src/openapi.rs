@@ -1093,7 +1093,7 @@ impl Builder<'_> {
     }
 
     fn global(&mut self, g: &Global) {
-        self.tag("Globals", "Single records, such as site-wide settings.");
+        self.tag("Globals", "Deprecated. Scheduled for removal.");
         let name = self.names.globals[&g.name].clone();
         let patch = format!("{name}Patch");
         self.components.insert(name.clone(), js::fields(&g.fields, true));
@@ -1859,7 +1859,7 @@ pub fn document(schema: &Schema) -> Value {
     b.live();
     b.search();
     b.tag("Schema", "The app described to its clients.");
-    b.paths.add("/", "get", Op::new("Schema", "schema", "Describe the app", "The app's kinds with the WordPress route behind each, their fields and access rules, its globals and its actions. `spacepress sync` and `spacepress doctor` read it.")
+    b.paths.add("/", "get", Op::new("Schema", "schema", "Describe the app", "The app's kinds with the WordPress route behind each, their fields and access rules, and its actions. `spacepress sync` and `spacepress doctor` read it.")
         .rule(&Access::anyone())
         .ok(200, envelope("The app's schema.", json!({ "type": "object", "properties": {
             "name": { "type": "string" },

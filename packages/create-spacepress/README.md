@@ -24,7 +24,7 @@ Existing destination directories are never overwritten.
 
 ## What Gets Created
 
-- `spacepress.config.ts` — defines a synced `notes` WordPress collection (`/notes/:slug`) and a `site` global
+- `spacepress.config.ts` — defines a synced `notes` WordPress collection (`/notes/:slug`) and the public site title in `meta.title`
 - `sp/server.ts` — a sample mutation (`greet`) compiled to PHP
 - `sp/app/` — root `layout.tsx`, `page.tsx` with `<form action={greet}>` and `useFormState()`, dynamic `notes/[slug]/page.tsx`, `account/`, `not-found.tsx`, and `site.css`
 - `content/notes/` — sample Markdown notes synced into WordPress

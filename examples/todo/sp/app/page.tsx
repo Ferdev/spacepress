@@ -117,16 +117,12 @@ export default async function TodoWorkspacePage({
     showDone?: string;
   }
 >) {
-  const settings = await db.settings.get();
   const activeView: TodoView = asTodoView(search.view);
   const activeBucketSlug = search.bucket && search.bucket.trim() !== "" ? search.bucket.trim() : null;
   const queryText = search.q && search.q.trim() !== "" ? search.q.trim() : null;
   const selectedTaskId = search.task ?? null;
-  const activeLayout: TodoLayout = asLayout(search.layout, asLayout(settings.defaultLayout, "list"));
-  const boardGroup: TodoBoardGroup = asBoardGroup(
-    search.groupBy,
-    asBoardGroup(settings.defaultBoardGroup, "status"),
-  );
+  const activeLayout: TodoLayout = asLayout(search.layout, "list");
+  const boardGroup: TodoBoardGroup = asBoardGroup(search.groupBy, "status");
   const priorityFilter: TodoPriority | null = asOptionalPriority(search.priority);
   const flagFilter: TodoFlagFilter | null = asOptionalFlagFilter(search.flag);
   const showDoneColumn = search.showDone === "1";
