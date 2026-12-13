@@ -330,9 +330,9 @@ fn capture_after_build(
     let mut public_files = Vec::new();
     capture_assets(&scoped, &project.join("public"), project, &mut public_files)?;
     public_files.sort();
-    crate::assets::require_frontend_styles(program, |file| {
-        public_files.binary_search(&format!("public/{file}")).is_ok()
-    })?;
+    let present = |file: &str| public_files.binary_search(&format!("public/{file}")).is_ok();
+    crate::assets::require_frontend_styles(program, present)?;
+    crate::assets::require_react_islands(&built.schema, present)?;
     Ok(Capture {
         app,
         vendor,
