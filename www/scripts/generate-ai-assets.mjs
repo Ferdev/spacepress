@@ -289,7 +289,7 @@ export async function generateAiAssets() {
     "",
     "## Schema changes",
     "",
-    "- Run `npx spacepress check` and `npx spacepress build`. Review the SQL before applying it. Commit `sp/_generated/` with the source change. Keep `sp/dist/` and `.sp/` local.",
+    "- Run `npx spacepress check` and `npx spacepress build`. Review the SQL before applying it. Under `sp/_generated/`, commit only migrations, plugin locks and pulled schema or ability files. Use `npx spacepress generate` after cloning. Keep `sp/dist/` and `.sp/` local.",
     "- Preserve existing migrations. To rename a field, keep the old SQL name with `.column()` and accept the old API name with `.alias()`.",
     "",
     `[Migration examples](${SITE_URL}/md/docs/reference/storage-migrations-revisions.md) | [Access rules](${SITE_URL}/md/docs/core/queries-and-access.md)`,

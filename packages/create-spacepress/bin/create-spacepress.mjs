@@ -129,7 +129,7 @@ async function main() {
       imports: { '#sp/*': `./${appDir}/_generated/*` },
       scripts: {
         dev: 'spacepress dev', build: 'spacepress build', check: 'spacepress check',
-        typecheck: 'spacepress build --quiet && tsc --noEmit',
+        generate: 'spacepress generate', typecheck: 'spacepress generate --quiet && tsc --noEmit',
         stop: 'spacepress dev stop', status: 'spacepress dev status', wp: 'spacepress wp',
       },
       devDependencies: { 'spacepress': process.env.SP_CLI_PACKAGE || metadata.version, '@types/node': '22.19.17', typescript: '5.9.3' },
