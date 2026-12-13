@@ -196,6 +196,123 @@ $opts         = array(
 eq( 'comments with their post: same rows', $rows, $expected( 'comments', $opts ) );
 check( 'comments with their post: the relation key is read', str_contains( $sql, 'AS `postId`' ), $sql );
 
+// ---- Seam::kindList, kindPaginate, kindGet with columns ------------------------------------------
+$seam_sql = static function ( callable $fn, string $table = 'wp_posts' ) use ( &$statements ): array {
+	$statements = array();
+	$res        = $fn();
+	$sqls       = array_values( array_filter( $statements, static fn ( string $s ): bool => str_contains( $s, "FROM `$table` t0" ) ) );
+	return array( $sqls, $res );
+};
+
+[$sqls, $list_proj] = $seam_sql( static fn () => \SpacePress\Seam::kindList( 'posts', array( 'columns' => array( 'title' => true ), 'orderBy' => array( 'id' => 'asc' ) ), true ) );
+[$_, $list_full]    = $seam_sql( static fn () => \SpacePress\Seam::kindList( 'posts', array( 'orderBy' => array( 'id' => 'asc' ) ), true ) );
+eq(
+	'Seam::kindList with columns returns identical projected titles',
+	array_map( static fn ( $r ) => $r->p['title'], $list_proj->a ),
+	array_map( static fn ( $r ) => $r->p['title'], $list_full->a )
+);
+check(
+	'Seam::kindList with columns omits meta joins and body',
+	count( $sqls ) === 1 && ! str_contains( $sqls[0], 'wp_postmeta' ) && ! str_contains( $sqls[0], 'AS `body`' ),
+	$sqls
+);
+
+[$sqls, $page_proj] = $seam_sql(
+	static fn () => \SpacePress\Seam::kindPaginate(
+		'posts',
+		array(
+			'columns' => array( 'title' => true ),
+			'orderBy' => array( 'id' => 'asc' ),
+			'limit'   => 2,
+		),
+		true
+	)
+);
+[$_, $page_full]    = $seam_sql(
+	static fn () => \SpacePress\Seam::kindPaginate(
+		'posts',
+		array(
+			'orderBy' => array( 'id' => 'asc' ),
+			'limit'   => 2,
+		),
+		true
+	)
+);
+eq(
+	'Seam::kindPaginate with columns matches rows and cursor',
+	array(
+		array_map( static fn ( $r ) => $r->p['title'], $page_proj->p['rows']->a ),
+		$page_proj->p['cursor'],
+	),
+	array(
+		array_map( static fn ( $r ) => $r->p['title'], $page_full->p['rows']->a ),
+		$page_full->p['cursor'],
+	)
+);
+check(
+	'Seam::kindPaginate with columns omits meta joins and body',
+	count( $sqls ) === 1 && ! str_contains( $sqls[0], 'wp_postmeta' ) && ! str_contains( $sqls[0], 'AS `body`' ),
+	$sqls
+);
+
+[$sqls, $page_with]      = $seam_sql(
+	static fn () => \SpacePress\Seam::kindPaginate(
+		'posts',
+		array(
+			'columns' => array( 'title' => true ),
+			'orderBy' => array( 'id' => 'asc' ),
+			'limit'   => 2,
+			'with'    => array( 'authorId' => true ),
+		),
+		true
+	)
+);
+[$_, $page_with_full]    = $seam_sql(
+	static fn () => \SpacePress\Seam::kindPaginate(
+		'posts',
+		array(
+			'orderBy' => array( 'id' => 'asc' ),
+			'limit'   => 2,
+			'with'    => array( 'authorId' => true ),
+		),
+		true
+	)
+);
+eq(
+	'Seam::kindPaginate with columns + with keeps related author and cursor',
+	array(
+		array_map( static fn ( $r ) => array( $r->p['title'], $r->p['authorId']->p['name'] ), $page_with->p['rows']->a ),
+		$page_with->p['cursor'],
+	),
+	array(
+		array_map( static fn ( $r ) => array( $r->p['title'], $r->p['authorId']->p['name'] ), $page_with_full->p['rows']->a ),
+		$page_with_full->p['cursor'],
+	)
+);
+check(
+	'Seam::kindPaginate with columns + with omits body while keeping relation key',
+	count( $sqls ) === 2 && ! str_contains( $sqls[0], 'AS `body`' ) && str_contains( $sqls[0], 'AS `authorId`' ),
+	$sqls
+);
+
+$first_id = $list_full->a[0]->p['id'];
+[$sqls, $get_proj] = $seam_sql(
+	static fn () => \SpacePress\Seam::kindGet( 'posts', array( 'id' => $first_id ), array( 'columns' => array( 'id' => true, 'title' => true ) ), true )
+);
+[$_, $get_full]    = $seam_sql(
+	static fn () => \SpacePress\Seam::kindGet( 'posts', array( 'id' => $first_id ), array(), true )
+);
+eq(
+	'Seam::kindGet with columns matches id and title',
+	array( $get_proj->p['id'], $get_proj->p['title'] ),
+	array( $get_full->p['id'], $get_full->p['title'] )
+);
+check(
+	'Seam::kindGet with columns omits meta joins and body',
+	count( $sqls ) === 1 && ! str_contains( $sqls[0], 'wp_postmeta' ) && ! str_contains( $sqls[0], 'AS `body`' ),
+	$sqls
+);
+
 // ---- what turns pruning off -------------------------------------------------------------------------
 // No `columns`, or columns that keep everything: every column, as before.
 [$sql] = $read( 'posts', array( 'orderBy' => array( 'id' => 'asc' ) ) );
