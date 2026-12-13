@@ -9420,4 +9420,118 @@ export default defineConfig({ name: "mixed-async" });
             }
         })
     );
+
+    // 3. Review-driven soundness regressions:
+    //    (a) User string literals and JSX text containing internal placeholder spellings
+    //        (`/*__SP_ASYNC_FN_0__*/`, `/*__SP_AWAIT_0__*/`, `/*__SP_JSX_COMP_0__*/`) must be
+    //        preserved verbatim with no corruption or recursive expansion.
+    //    (b) A suspending caller that ONLY `await`s a throwing no-`await` async helper must still
+    //        preserve ES2019 microtask order (`["fail", "micro", "caught"]`).
+    //    (c) A synchronous root calling an unawaited throwing `async` class method must still be
+    //        wrapped in `JsJobs::run` so the unhandled rejection is thrown rather than swallowed.
+    let edge_tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(edge_tmp.path().join("sp/components")).unwrap();
+    std::fs::write(
+        edge_tmp.path().join("sp/components/TokenEcho.tsx"),
+        r#"export async function TokenEcho({ note }: { note: string }) {
+  return <p>{"/*__SP_ASYNC_FN_0__*/ /*__SP_AWAIT_0__*/ /*__SP_JSX_COMP_0__*/"}|{note}</p>;
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        edge_tmp.path().join("spacepress.config.ts"),
+        r#"import { defineConfig, mutation, query } from "spacepress";
+
+async function echoToken(s: string): Promise<string> {
+  return `${s}|/*__SP_ASYNC_FN_0__*/ /*__SP_AWAIT_0__*/ /*__SP_JSX_COMP_0__*/\nline2`;
+}
+
+export const tokenLiteral = query({ access: "anyone" }, async () => {
+  const single = await echoToken("/*__SP_ASYNC_FN_0__*/ /*__SP_AWAIT_0__*/ /*__SP_JSX_COMP_0__*/");
+  return single;
+});
+
+async function failAwaitedOnly(log: string[]): Promise<string> {
+  log.push("fail");
+  throw new Error("sync-async-fail");
+}
+
+export const suspendingAwaitsThrowingHelper = mutation({}, async () => {
+  const log: string[] = [];
+  const p = Promise.resolve().then(() => {
+    log.push("micro");
+  });
+  try {
+    await failAwaitedOnly(log);
+  } catch {
+    log.push("caught");
+  }
+  await p;
+  return log;
+});
+
+class Box {
+  async fail(): Promise<void> {
+    throw new Error("class-unhandled");
+  }
+}
+
+export const unhandledClassMethod = mutation({}, () => {
+  const _p = new Box().fail();
+  return "swallowed";
+});
+
+export default defineConfig({ name: "async-edge-cases" });
+"#,
+    )
+    .unwrap();
+
+    let edge_content = build_wp(edge_tmp.path());
+    let edge_app = edge_content.join("plugins/spacepress-app-async-edge-cases/sp/app");
+    let edge_actual = php(
+        r#"
+        require $argv[1];
+        $schema = require $argv[2] . '/schema.php';
+        require $argv[2] . '/functions.php';
+        $ctx = \SpacePress\Seam::ctx(['user' => null]);
+
+        $tokenFn = '\\SpacePressApp\\' . $schema['actions']['tokenLiteral']['handler'];
+        $tokenOut = $tokenFn(new \SpacePress\JsObject(), $ctx);
+
+        $compFn = '\\SpacePressApp\\' . $schema['components']['components/TokenEcho.tsx#TokenEcho'];
+        $compHtml = \SpacePress\Html::child($compFn(new \SpacePress\JsObject(['note' => '/*__SP_AWAIT_0__*/'])));
+
+        $orderFn = '\\SpacePressApp\\' . $schema['actions']['suspendingAwaitsThrowingHelper']['handler'];
+        $orderOut = $orderFn(new \SpacePress\JsObject(), $ctx);
+
+        $classFn = '\\SpacePressApp\\' . $schema['actions']['unhandledClassMethod']['handler'];
+        $classErr = 'none';
+        try {
+            $classFn(new \SpacePress\JsObject(), $ctx);
+        } catch (\SpacePress\JsError $e) {
+            $classErr = $e->getMessage();
+        }
+
+        echo \SpacePress\Js::jsonStringify(new \SpacePress\JsObject([
+            'tokenOut' => $tokenOut,
+            'compHtml' => $compHtml,
+            'orderOut' => $orderOut,
+            'classErr' => $classErr,
+        ]));
+        "#,
+        &[
+            &edge_content.join("plugins/spacepress-runtime/sp/bootstrap.php"),
+            &edge_app,
+        ],
+    );
+    assert_eq!(
+        edge_actual,
+        json!({
+            "tokenOut": "/*__SP_ASYNC_FN_0__*/ /*__SP_AWAIT_0__*/ /*__SP_JSX_COMP_0__*/|/*__SP_ASYNC_FN_0__*/ /*__SP_AWAIT_0__*/ /*__SP_JSX_COMP_0__*/\nline2",
+            "compHtml": "<p>/*__SP_ASYNC_FN_0__*/ /*__SP_AWAIT_0__*/ /*__SP_JSX_COMP_0__*/|/*__SP_AWAIT_0__*/</p>",
+            "orderOut": ["fail", "micro", "caught"],
+            "classErr": "class-unhandled",
+        })
+    );
 }

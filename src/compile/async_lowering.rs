@@ -17,16 +17,14 @@ pub(super) enum AsyncDirect {
     /// that never returns a `JsPromise` and never suspends.
     SyncExpr(String),
     /// A direct call to a compiled TypeScript `async` helper (not a generator / `.js` module).
-    AsyncHelper {
-        callee: String,
-        args_php: String,
-    },
+    AsyncHelper { callee: String, args_php: String },
 }
 
 #[derive(Clone)]
 pub(super) struct AsyncFunctionInfo {
     pub name: String,
     pub is_root: bool,
+    pub receives_this: bool,
     pub params_php: String,
     pub body: String,
     pub docs: String,
@@ -60,9 +58,6 @@ pub(super) struct AsyncLowering {
     /// Compiled TypeScript `async` (non-generator) functions whose emission is deferred until
     /// the full call graph is known.
     pub async_functions: IndexMap<String, AsyncFunctionInfo>,
-    /// PHP names of compiled TypeScript `async` functions (registered before body compilation
-    /// so recursive calls recognize them).
-    pub known_async: HashSet<String>,
     /// Compiled functions whose own body contains at least one `await` expression.
     pub has_await: HashSet<String>,
     /// Compiled `async` helpers observed as Promise-returning values (called without immediate
@@ -81,7 +76,6 @@ pub(super) struct AsyncLoweringCheckpoint {
     direct_suspends: HashSet<String>,
     has_await: HashSet<String>,
     needs_promise_wrapper: HashSet<String>,
-    known_async: HashSet<String>,
     async_functions_len: usize,
     deferred_sites_len: usize,
     immediate_await: Option<Span>,
@@ -101,7 +95,6 @@ impl AsyncLowering {
             direct_suspends: std::mem::take(&mut self.direct_suspends),
             has_await: std::mem::take(&mut self.has_await),
             needs_promise_wrapper: std::mem::take(&mut self.needs_promise_wrapper),
-            known_async: self.known_async.clone(),
             async_functions_len: self.async_functions.len(),
             deferred_sites_len: self.deferred_sites.len(),
             immediate_await: self.immediate_await,
@@ -121,7 +114,6 @@ impl AsyncLowering {
             self.has_await.extend(added_awaits);
             self.needs_promise_wrapper.extend(added_wrappers);
         } else {
-            self.known_async = cp.known_async;
             self.async_functions.truncate(cp.async_functions_len);
             self.deferred_sites.truncate(cp.deferred_sites_len);
             self.next_id = cp.next_id;
@@ -205,30 +197,49 @@ impl Compiler<'_, '_> {
             }
         }
 
+        // Any non-suspending `async` helper directly awaited by a suspending caller still runs
+        // through `JsJobs::await(...)` at that suspending call site, so it needs the zero-Fiber
+        // `JsPromise` wrapper (preserving ES2019 microtask order on fulfillment and rejection).
+        for site in &self.async_lowering.deferred_sites {
+            if let DeferredSite::Await {
+                owner,
+                kind: AsyncDirect::AsyncHelper { callee, .. },
+                ..
+            } = site
+                && suspending.contains(owner)
+                && !suspending.contains(callee)
+            {
+                self.async_lowering.needs_promise_wrapper.insert(callee.clone());
+            }
+        }
+
         // Build the token -> PHP map for deferred `async` functions and sites, then expand
-        // `self.output` in a single O(|output|) pass.
+        // `self.output` in a single O(|output|) PHP-lexer-aware pass.
         let async_fns = std::mem::take(&mut self.async_lowering.async_functions);
-        let mut sync_targets: HashMap<String, String> = HashMap::new();
-        let mut replacements: HashMap<String, String> = HashMap::with_capacity(
-            async_fns.len() + self.async_lowering.deferred_sites.len(),
-        );
+        let mut sync_targets: HashMap<String, (String, bool)> = HashMap::new();
+        let mut replacements: HashMap<String, String> =
+            HashMap::with_capacity(async_fns.len() + self.async_lowering.deferred_sites.len());
 
         for (_, info) in async_fns {
             let emitted = if suspending.contains(&info.name) {
                 self.uses_jobs = true;
                 self.job_functions.insert(info.name.clone());
                 let body_name = self.unique_name(&format!("{}__body", info.name));
-                let callee = format!("\\Closure::fromCallable({})", php_str(&format!("\\SpacePressApp\\{body_name}")));
+                let callee = format!(
+                    "\\Closure::fromCallable({})",
+                    php_str(&format!("\\SpacePressApp\\{body_name}"))
+                );
                 format!(
                     "{}function {body_name}({}) {{\n{}}}\n\n{}function {}(mixed ...$args) {{\n\treturn \\SpacePress\\JsJobs::async({callee}, $args);\n}}\n",
                     info.body_docs, info.params_php, info.body, info.wrapper_docs, info.name
                 )
             } else if !info.is_root && self.async_lowering.needs_promise_wrapper.contains(&info.name) {
                 // Non-suspending `async` helper with no `await` (guaranteed by fixed-point rule 1)
-                // that is still called without `await` or escaped as a callable value: emit a
-                // direct sync body plus a zero-Fiber Promise wrapper.
+                // that is still called without `await`, awaited from a suspending caller, or
+                // escaped as a callable value: emit a direct sync body plus a zero-Fiber Promise
+                // wrapper.
                 let sync_name = self.unique_name(&format!("{}__sync", info.name));
-                sync_targets.insert(info.name.clone(), sync_name.clone());
+                sync_targets.insert(info.name.clone(), (sync_name.clone(), info.receives_this));
                 format!(
                     "{}function {sync_name}({}) {{\n{}}}\n\n{}function {}(mixed ...$args) {{\n\ttry {{\n\t\treturn \\SpacePress\\JsPromise::from(\\SpacePressApp\\{sync_name}(...$args));\n\t}} catch (\\SpacePress\\JsError $e) {{\n\t\treturn \\SpacePress\\JsPromise::rejected(\\SpacePress\\Js::thrownValue($e));\n\t}}\n}}\n",
                     info.docs, info.params_php, info.body, info.wrapper_docs, info.name
@@ -236,8 +247,11 @@ impl Compiler<'_, '_> {
             } else {
                 // Non-suspending root or direct-only async helper: emit a plain synchronous PHP
                 // function with zero Fiber, JsPromise, or JsJobs overhead.
-                sync_targets.insert(info.name.clone(), info.name.clone());
-                format!("{}function {}({}) {{\n{}}}\n", info.docs, info.name, info.params_php, info.body)
+                sync_targets.insert(info.name.clone(), (info.name.clone(), info.receives_this));
+                format!(
+                    "{}function {}({}) {{\n{}}}\n",
+                    info.docs, info.name, info.params_php, info.body
+                )
             };
             replacements.insert(info.placeholder, emitted);
         }
@@ -255,7 +269,7 @@ impl Compiler<'_, '_> {
                         match kind {
                             AsyncDirect::SyncExpr(inner_php) => inner_php,
                             AsyncDirect::AsyncHelper { callee, args_php } => {
-                                if let Some(target) = sync_targets.get(&callee) {
+                                if let Some((target, _)) = sync_targets.get(&callee) {
                                     format!("\\SpacePressApp\\{target}({args_php})")
                                 } else {
                                     self.uses_jobs = true;
@@ -280,8 +294,14 @@ impl Compiler<'_, '_> {
                 } => {
                     let replacement = if !suspending.contains(&callee) {
                         match sync_targets.get(&callee) {
-                            Some(sync_name) if sync_name != &callee => {
-                                format!("\\SpacePress\\Html::syncComponent(\\SpacePressApp\\{sync_name}(...), {props_php})")
+                            Some((sync_name, receives_this)) if sync_name != &callee => {
+                                let callable = format!("\\SpacePressApp\\{sync_name}(...)");
+                                let callable = if *receives_this {
+                                    format!("\\SpacePress\\Js::receiverFunction({callable})")
+                                } else {
+                                    callable
+                                };
+                                format!("\\SpacePress\\Html::syncComponent({callable}, {props_php})")
                             }
                             _ => {
                                 format!("\\SpacePress\\Html::syncComponent({value_fn_php}, {props_php})")
@@ -296,27 +316,90 @@ impl Compiler<'_, '_> {
         }
 
         let mut expanded = String::with_capacity(self.output.len());
-        expand_tokens(&self.output, &replacements, &mut expanded);
+        let mut expanding: HashSet<&str> = HashSet::new();
+        expand_tokens(&self.output, &replacements, &mut expanding, &mut expanded);
         self.output = expanded;
     }
 }
 
-fn expand_tokens(src: &str, map: &HashMap<String, String>, out: &mut String) {
-    let mut cursor = 0;
-    while let Some(rel) = src[cursor..].find("/*__SP_") {
-        let start = cursor + rel;
-        out.push_str(&src[cursor..start]);
-        if let Some(end_rel) = src[start..].find("__*/") {
-            let end = start + end_rel + 4;
-            let token = &src[start..end];
-            if let Some(val) = map.get(token) {
-                expand_tokens(val, map, out);
-                cursor = end;
-                continue;
+/// Expands internal placeholder block-comment tokens (`/*__SP_*__*/`) in PHP code positions only.
+/// Skips PHP single-quoted strings, double-quoted strings, and `//` line comments so user string
+/// literals or JSX text containing token-like text are preserved verbatim. Tracks active tokens
+/// in `expanding` to prevent cycles.
+fn expand_tokens<'a>(
+    src: &'a str,
+    map: &'a HashMap<String, String>,
+    expanding: &mut HashSet<&'a str>,
+    out: &mut String,
+) {
+    let bytes = src.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    let mut chunk_start = 0;
+
+    while i < len {
+        match bytes[i] {
+            b'\'' => {
+                // Single-quoted PHP string: only `\\` and `\'` are escapes.
+                i += 1;
+                while i < len {
+                    if bytes[i] == b'\\' && i + 1 < len && matches!(bytes[i + 1], b'\\' | b'\'') {
+                        i += 2;
+                    } else if bytes[i] == b'\'' {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'"' => {
+                // Double-quoted PHP string: `\` escapes the following byte.
+                i += 1;
+                while i < len {
+                    if bytes[i] == b'\\' && i + 1 < len {
+                        i += 2;
+                    } else if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'/' if i + 1 < len && bytes[i + 1] == b'/' => {
+                // Line comment: skip to end of line.
+                i += 2;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                // Block comment: check if it is one of our active placeholder tokens.
+                if let Some(rel_end) = src[i + 2..].find("*/") {
+                    let end = i + 2 + rel_end + 2;
+                    let token = &src[i..end];
+                    if token.starts_with("/*__SP_")
+                        && token.ends_with("__*/")
+                        && let Some((key, val)) = map.get_key_value(token)
+                        && expanding.insert(key.as_str())
+                    {
+                        out.push_str(&src[chunk_start..i]);
+                        expand_tokens(val.as_str(), map, expanding, out);
+                        expanding.remove(key.as_str());
+                        i = end;
+                        chunk_start = end;
+                        continue;
+                    }
+                    i = end;
+                } else {
+                    i = len;
+                }
+            }
+            _ => {
+                i += 1;
             }
         }
-        out.push_str("/*__SP_");
-        cursor = start + "/*__SP_".len();
     }
-    out.push_str(&src[cursor..]);
+    out.push_str(&src[chunk_start..]);
 }

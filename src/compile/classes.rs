@@ -567,6 +567,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
             let closure = Rc::new(Closure::new(f.clone(), env.clone()));
             if f.is_async && !f.is_generator && !javascript {
                 self.async_lowering.needs_promise_wrapper.insert(helper.clone());
+                self.mark_uses_jobs();
             }
             self.compile_function(
                 &closure,

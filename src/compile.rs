@@ -2016,9 +2016,6 @@ impl<'a, 'p> Compiler<'a, 'p> {
         let saved_immediate_await = self.async_lowering.immediate_await.take();
         let saved_in_jsx = std::mem::replace(&mut self.async_lowering.in_jsx_component_callee, false);
         let direct_async_candidate = f.is_async && !f.is_generator && !self.javascript_module(f.module);
-        if direct_async_candidate {
-            self.async_lowering.known_async.insert(name.to_string());
-        }
         // A function compiled while compiling a class (a method, the constructor, an initializer)
         // runs when the class is used: the class reaches it in the call graph.
         if self.current.starts_with("%class") {
@@ -2100,6 +2097,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 async_lowering::AsyncFunctionInfo {
                     name: name.to_string(),
                     is_root: slot.is_some(),
+                    receives_this: receives_this(&f),
                     params_php,
                     body,
                     docs,
@@ -10142,6 +10140,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
             } => {
                 let recv = self.expr(obj)?;
                 if recv.ty == Ty::Dynamic || self.javascript_module(self.fx.as_ref().expect("fn").module) {
+                    self.mark_job_suspends();
                     let recv = self.finish_value(recv, obj.span)?;
                     let key = self.expr(index)?;
                     let argv = self.javascript_args(args)?;
@@ -12316,6 +12315,11 @@ impl<'a, 'p> Compiler<'a, 'p> {
         // reads `this` is a receiver function at run time, so the checked dispatcher binds it.
         let function_receiver = matches!(recv.ty.non_null(), Ty::Fn(..)) && matches!(m, "call" | "apply");
         if recv.ty == Ty::Dynamic || javascript_instance || function_receiver {
+            if recv.ty == Ty::Dynamic || javascript_instance {
+                self.mark_job_suspends();
+            } else {
+                self.mark_suspends();
+            }
             let argv = self.javascript_args(args)?;
             let receiver = if optional { self.tmp_var() } else { recv.php.clone() };
             let call = format!(

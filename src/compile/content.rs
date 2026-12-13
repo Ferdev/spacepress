@@ -66,7 +66,10 @@ impl Compiler<'_, '_> {
             _ => "null".into(),
         };
         Ok(self.sync_promise(
-            format!("\\SpacePress\\Content\\Nav::tree({}, {current}, {NAV_DEPTH})", php_str(table)),
+            format!(
+                "\\SpacePress\\Content\\Nav::tree({}, {current}, {NAV_DEPTH})",
+                php_str(table)
+            ),
             Ty::Array(Box::new(nav_item(NAV_DEPTH))),
             span,
         ))

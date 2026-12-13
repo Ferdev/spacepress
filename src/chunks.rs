@@ -190,7 +190,11 @@ pub(crate) fn split(schema: &Schema, functions_php: &str, force: bool) -> Option
             let item_owner = item
                 .name
                 .as_deref()
-                .map(|n| n.strip_suffix("__body").or_else(|| n.strip_suffix("__sync")).unwrap_or(n))
+                .map(|n| {
+                    n.strip_suffix("__body")
+                        .or_else(|| n.strip_suffix("__sync"))
+                        .unwrap_or(n)
+                })
                 .and_then(|base| exclusive_owner.get(base))
                 .cloned();
             for cand in &candidates {
