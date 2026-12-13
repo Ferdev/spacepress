@@ -227,6 +227,13 @@ update_option( 'sp_approuter_content', $legacy );
 \SpacePress\Wp\ContentPages::install();
 $out['upgrade source'] = $initial_hash && $initial_hash === ( get_option( 'sp_approuter_content' )['pages']['/guide']['sourceHash'] ?? null );
 
+$history = static function ( ?string $user = 'chief', int $after = 0 ) use ( $url, $session, $cookie ): array|int {
+	$headers  = null === $user ? array() : array( $cookie( $user ), 'X-WP-Nonce: ' . $session( $user, 'wp_rest' ) );
+	$response = fetch( "$url/wp-json/spacepress/v1/sync/pages/history?after=$after", $headers );
+	return json_decode( $response['body'], true )['data'] ?? $response['status'];
+};
+$out['history unchanged'] = $history();
+
 // ---- an editor changes the Page in wp-admin: the route shows it, and its cached copies are purged.
 $guide = (int) $out['guide stored']['id'];
 // The first autosave is a private working copy. It cannot replace the original in revision history.
@@ -262,6 +269,13 @@ try {
 		throw $e;
 	}
 }
+// A page that cannot be exported still has revision history. The first autosave is private.
+$out['history unsupported'] = $history();
+$out['history original']    = reset( $originals )->ID;
+$out['history autosave']    = $autosave;
+$out['history denied']      = array( $history( null ), $history( 'reader' ) );
+$out['history offset']      = array( $history( 'chief', -1 ), $history( 'chief', 50 ) );
+
 // A leading editor H1 equal to the Page title must survive title extraction, along with grid settings.
 $blocks = <<<'HTML'
 <!-- wp:heading {"level":1} --><h1 class="wp-block-heading">Field guide</h1><!-- /wp:heading -->
@@ -278,6 +292,10 @@ if ( str_starts_with( $body, '# ' ) || \SpacePress\Sync\Markdown::key( \SpacePre
 	throw new RuntimeException( 'Export changed the leading heading or grid settings.' );
 }
 $site->actAs( null );
+// More changes than the history preview can hold, including ties in the same second.
+foreach ( array( 'First edit', 'Second edit', 'Third edit' ) as $title ) {
+	$edit( 'chief', array( 'ID' => $guide, 'post_title' => $title ) );
+}
 \SpacePress\Wp\Purges::flush();
 delete_option( 'test_purges' );
 $edit(
@@ -313,6 +331,18 @@ $out['preview anonymous']     = fetch( $preview . $session( 'chief', 'post_previ
 foreach ( array( 'preview without nonce', 'preview anonymous' ) as $key ) {
 	$out[ $key ] = array( $out[ $key ]['status'], str_contains( $out[ $key ]['body'], 'Not saved yet.' ) );
 }
+$saved = array_filter( wp_get_post_revisions( $guide ), static fn ( WP_Post $post ): bool => ! wp_is_post_autosave( $post ) );
+$out['history dates'] = array_values(
+	array_map(
+		static fn ( WP_Post $post ): array => array(
+			'id'   => $post->ID,
+			'date' => get_post_time( 'Y-m-d\TH:i:s.000\Z', true, $post ),
+		),
+		array_slice( $saved, 0, 5 )
+	)
+);
+$out['history saved'] = $history();
+$out['history modified'] = get_post_modified_time( 'Y-m-d\TH:i:s.000\Z', true, $guide );
 // A password locks the body for every visitor; unpublishing takes the page away.
 $edit(
 	'chief',
@@ -321,6 +351,7 @@ $edit(
 		'post_password' => 'open sesame',
 	)
 );
+$out['history locked'] = $history();
 $out['locked']      = page( fetch( "$url/guide/" ) );
 $out['locked twin'] = fetch( "$url/guide.md" )['body'];
 require_once ABSPATH . WPINC . '/class-phpass.php';
@@ -333,6 +364,7 @@ $edit(
 		'post_status'   => 'draft',
 	)
 );
+$out['history draft'] = $history();
 $out['unpublished'] = array( page( fetch( "$url/guide/" ) )['status'], fetch( "$url/guide.md" )['status'] );
 $edit(
 	'chief',

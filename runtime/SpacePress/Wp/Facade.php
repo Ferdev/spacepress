@@ -256,9 +256,10 @@ final class Facade {
 
 			return self::json( 200, array( 'data' => Kinds::describe( $plugin ) ) );
 		}
-		if ( array( 'sync', 'pages', 'export' ) === $segments ) {
+		$history = array( 'sync', 'pages', 'history' ) === $segments;
+		if ( $history || array( 'sync', 'pages', 'export' ) === $segments ) {
 			\SpacePress\App::allow( $method, array( 'GET' ) );
-			return self::json( 200, array( 'data' => ContentPages::changes( $query ) ) );
+			return self::json( 200, array( 'data' => ContentPages::changes( $query, $history ) ) );
 		}
 		if ( 'me' === $name && count( $segments ) === 1 ) {
 			\SpacePress\App::allow( $method, array( 'GET', 'HEAD' ) );
