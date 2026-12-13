@@ -76,8 +76,10 @@ export default function IdentityStage() {
 	const [ loaded, setLoaded ] = useState< { tab: TabKey; value: unknown } | null >(
 		null
 	);
-	const [ loading, setLoading ] = useState( true );
-	const [ busy, setBusy ] = useState( false );
+	const [ phase, setPhase ] = useState< 'loading' | 'ready' | 'saving' | 'failed' >( 'loading' );
+	const loading = phase === 'loading';
+	const saving = phase === 'saving';
+	const busy = phase !== 'ready';
 	const [ error, setError ] = useState( '' );
 	const [ notice, setNotice ] = useState( '' );
 	const [ revision, setRevision ] = useState( 0 );
@@ -87,25 +89,27 @@ export default function IdentityStage() {
 	const [ appRedirect, setAppRedirect ] = useState( '' );
 	const [ appOrigin, setAppOrigin ] = useState( '' );
 
-	const reload = useCallback( () => setRevision( ( r ) => r + 1 ), [] );
+	const reload = useCallback( () => {
+		// Keep actions locked until the refreshed rows replace the previous ones.
+		setPhase( 'loading' );
+		setRevision( ( r ) => r + 1 );
+	}, [] );
 
 	useEffect( () => {
 		let active = true;
-		setLoading( true );
 		setError( '' );
 		setLoaded( ( prev ) => ( prev?.tab === tab ? prev : null ) );
 		identityRequest( tab )
 			.then( ( res ) => {
 				if ( active ) {
 					setLoaded( { tab, value: res } );
-					setLoading( false );
+					setPhase( 'ready' );
 				}
 			} )
 			.catch( ( err: unknown ) => {
 				if ( active ) {
-					setLoaded( null );
 					setError( errorMessage( err ) );
-					setLoading( false );
+					setPhase( 'failed' );
 				}
 			} );
 		return () => {
@@ -117,7 +121,10 @@ export default function IdentityStage() {
 		fn: () => Promise< unknown >,
 		successMessage: string
 	) => {
-		setBusy( true );
+		if ( busy ) {
+			return;
+		}
+		setPhase( 'saving' );
 		setError( '' );
 		setNotice( '' );
 		try {
@@ -126,8 +133,7 @@ export default function IdentityStage() {
 			reload();
 		} catch ( err: unknown ) {
 			setError( errorMessage( err ) );
-		} finally {
-			setBusy( false );
+			setPhase( 'ready' );
 		}
 	};
 
@@ -334,6 +340,8 @@ export default function IdentityStage() {
 						<Button
 							{ ...buttonProps( 'secondary' ) }
 							disabled={ busy }
+							loading={ saving }
+							loadingAnnouncement={ __( 'Rotating keys…', 'spacepress-admin' ) }
 							onClick={ () =>
 								void runMutation(
 									() => identityRequest( 'keys/rotate', 'POST' ),
@@ -363,7 +371,12 @@ export default function IdentityStage() {
 			aria-label={ __( 'Identity & Auth', 'spacepress-admin' ) }
 		>
 			{ TABS.map( ( item ) => (
-				<Tabs.Tab key={ item.key } value={ item.key } className="sp-ui-tab">
+				<Tabs.Tab
+					key={ item.key }
+					value={ item.key }
+					className="sp-ui-tab"
+					disabled={ saving && item.key !== tab }
+				>
 					{ item.label }
 				</Tabs.Tab>
 			) ) }
@@ -376,8 +389,9 @@ export default function IdentityStage() {
 			value={ tab }
 			onValueChange={ ( value ) => {
 				const next = TABS.find( ( item ) => item.key === value );
-				if ( next ) {
+				if ( next && next.key !== tab && ! saving ) {
 					setNotice( '' );
+					setPhase( 'loading' );
 					setTab( next.key );
 				}
 			} }
@@ -390,7 +404,13 @@ export default function IdentityStage() {
 				) }
 				tabs={ tabBar }
 				actions={
-					<Button { ...buttonProps( 'secondary', 'compact' ) } onClick={ reload }>
+					<Button
+						{ ...buttonProps( 'secondary', 'compact' ) }
+						disabled={ loading || saving }
+						loading={ loading && loaded?.tab === tab }
+						loadingAnnouncement={ __( 'Refreshing…', 'spacepress-admin' ) }
+						onClick={ reload }
+					>
 						{ __( 'Refresh', 'spacepress-admin' ) }
 					</Button>
 				}
@@ -400,8 +420,11 @@ export default function IdentityStage() {
 						{ tab === item.key && (
 							<div className="sp-identity-body">
 								{ error && (
-									<Notice status="error" isDismissible onRemove={ () => setError( '' ) }>
+									<Notice status="error" isDismissible={ phase !== 'failed' } onRemove={ () => setError( '' ) }>
 										{ error }
+										{ phase === 'failed' && loaded?.tab === tab && (
+											<p>{ __( 'Showing previous data. Select Refresh to try again.', 'spacepress-admin' ) }</p>
+										) }
 									</Notice>
 								) }
 								{ notice && (

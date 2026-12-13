@@ -1302,7 +1302,7 @@ final class Plugin {
 			'" data-dashboard="' .
 			esc_url( defined( 'SP_ADMIN_PLUGIN_DIR' ) && function_exists( 'sp_admin_url' ) ? sp_admin_url() : admin_url() ) .
 			'" data-portal="' .
-			esc_url( home_url( '/identity' ) ) .
+			esc_url( home_url( self::basePath() ) ) .
 			'" data-site="' .
 			esc_attr( get_bloginfo( 'name' ) ) .
 			'"></div>';

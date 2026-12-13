@@ -12,6 +12,28 @@ const harness = JSON.parse(
 );
 const site: string = harness.url;
 
+test( 'standalone Identity searches the displayed date and sorts chronologically', async ( { page } ) => {
+	// Nine- and ten-digit seconds sort backwards as strings.
+	await page.route( '**/admin/organizations', ( route ) => route.fulfill( {
+		json: { data: [
+			{ id: 'a', name: 'Later', created_at: String( Date.UTC( 2027, 3, 3 ) / 1000 ) },
+			{ id: 'b', name: 'Earlier', created_at: String( Date.UTC( 2000, 9, 20 ) / 1000 ) },
+		] },
+	} ) );
+	await page.goto( `${ site }/wp-admin/admin.php?page=spacepress-identity` );
+	await submitSignIn( page, 'admin', 'spacepress-test-admin' );
+	await page.getByRole( 'link', { name: 'Organizations', exact: true } ).click();
+	const table = page.getByRole( 'table' );
+	const names = table.getByRole( 'cell' ).filter( { hasText: /^(Earlier|Later)$/ } );
+	await expect( names ).toHaveText( [ 'Later', 'Earlier' ] );
+	await page.getByRole( 'button', { name: 'Created at', exact: true } ).click();
+	await page.getByRole( 'menuitemradio', { name: 'Sort ascending' } ).click();
+	await expect( names ).toHaveText( [ 'Earlier', 'Later' ] );
+	const date = await table.getByRole( 'cell' ).filter( { hasText: /2027/ } ).innerText();
+	await page.getByPlaceholder( 'Search', { exact: true } ).fill( date );
+	await expect( names ).toHaveText( [ 'Later' ] );
+} );
+
 test( 'standalone Identity keeps application rows out of People and returns to the dashboard', async ( { page } ) => {
 	const errors: string[] = [];
 	page.on( 'pageerror', ( error ) => errors.push( error.message ) );
@@ -43,7 +65,28 @@ test( 'standalone Identity keeps application rows out of People and returns to t
 	await page.setViewportSize( { width: 390, height: 844 } );
 	await expect( page.getByRole( 'grid' ).getByRole( 'row' ).first() ).toBeVisible();
 	await nav.getByRole( 'link', { name: 'Applications' } ).click();
-	const mobileApp = page.getByRole( 'row' ).filter( { hasText: harness.identity.clientId } );
+	const mobileApp = page.getByRole( 'grid' ).getByRole( 'row' ).filter( { hasText: harness.identity.clientId } );
+	const appName = 'SpacePress development';
+	const toggleName = async () => {
+		await page.getByRole( 'button', { name: 'View options', exact: true } ).click();
+		await page.locator( '.dataviews-view-config' ).getByRole( 'button', { name: 'Name', exact: true } ).click();
+		await page.keyboard.press( 'Escape' );
+	};
+	// Hiding the mobile title keeps ID as a labelled property and Name as a desktop column.
+	await expect( mobileApp ).toContainText( appName );
+	await toggleName();
+	await expect( mobileApp ).not.toContainText( appName );
+	await page.reload();
+	await expect( mobileApp.locator( '.zi-field-label' ).filter( { hasText: /^ID$/ } ) ).toBeVisible();
+	await expect( mobileApp ).not.toContainText( appName );
+	await page.setViewportSize( { width: 1280, height: 800 } );
+	await expect( table.getByRole( 'columnheader', { name: /name/i } ) ).toBeVisible();
+	await expect( app.getByText( appName, { exact: true } ) ).toBeVisible();
+	await page.setViewportSize( { width: 390, height: 844 } );
+	await expect( mobileApp ).toBeVisible();
+	await expect( mobileApp ).not.toContainText( appName );
+	await toggleName();
+	await expect( mobileApp ).toContainText( appName );
 	await mobileApp.getByRole( 'button', { name: 'Actions' } ).click();
 	await expect( page.getByRole( 'menuitem', { name: 'Disable application' } ) ).toBeVisible();
 	await page.keyboard.press( 'Escape' );

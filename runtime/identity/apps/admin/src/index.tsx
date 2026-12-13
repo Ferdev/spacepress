@@ -77,6 +77,7 @@ const viewSchema = z.object({
   page: z.number(),
   perPage: z.number(),
   fields: z.array(z.string()),
+  showTitle: z.boolean().optional(),
   search: z.string().optional(),
   layout: z
     .object({
@@ -164,9 +165,16 @@ function fieldText(key: string, value: unknown, primaryOnly = false) {
   return String(value ?? "");
 }
 
+const dateFormatter = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
 function cellText(key: string, value: unknown, primaryOnly = false) {
-  if (key.endsWith("_at") && value)
-    return new Date(Number(value) * 1000).toLocaleString();
+  if (key.endsWith("_at") && value) {
+    const date = new Date(Number(value) * 1000);
+    if (!Number.isNaN(date.getTime())) return dateFormatter.format(date);
+  }
   return fieldText(key, value, primaryOnly) || "—";
 }
 
@@ -228,12 +236,14 @@ function AdminSection({ section }: { section: (typeof sections)[number] }) {
               : ["providers", "keys", "email"];
   const visible = view.fields?.length ? view.fields : keys;
   const titleField = visible.includes("name") ? "name" : visible[0];
+  const dates = keys.filter((key) => key.endsWith("_at"));
   const fields: Field<Row>[] = keys.map((key) => ({
     id: key,
     label: fieldLabel(key),
     enableSorting: true,
-    enableGlobalSearch: true,
-    getValue: ({ item }) => fieldText(key, item[key]),
+    enableGlobalSearch: !dates.includes(key),
+    getValue: ({ item }) =>
+      dates.includes(key) ? Number(item[key]) : fieldText(key, item[key]),
     render: ({ item }) => (
       <span className="zi-cell">
         {narrow && key !== titleField && (
@@ -251,6 +261,7 @@ function AdminSection({ section }: { section: (typeof sections)[number] }) {
         ...view,
         type: "list",
         titleField,
+        showTitle: visible.length === 1 || view.showTitle !== false,
         fields: visible.filter((key) => key !== titleField),
         layout: { density: view.layout?.density },
       }
@@ -267,7 +278,17 @@ function AdminSection({ section }: { section: (typeof sections)[number] }) {
           },
         },
       };
-  const filtered = filterSortAndPaginate(rows, current, fields);
+  // DataViews searches and sorts getValue. Sort timestamps as numbers and
+  // search the same localized labels people see, without a new column.
+  const queryFields = [...fields];
+  if (current.search && dates.length) {
+    queryFields.push({
+      id: "localized-dates",
+      enableGlobalSearch: true,
+      getValue: ({ item }) => dates.map((key) => cellText(key, item[key])),
+    });
+  }
+  const filtered = filterSortAndPaginate(rows, current, queryFields);
   async function action(path: string, body: unknown, message: string) {
     try {
       await request(path, body);
@@ -390,10 +411,10 @@ function AdminSection({ section }: { section: (typeof sections)[number] }) {
                       search: next.search,
                       sort: next.sort,
                       layout: next.layout,
-                      fields:
-                        next.showTitle === false
-                          ? next.fields
-                          : [titleField, ...(next.fields ?? [])],
+                      // The list separates its title from the regular fields.
+                      // Hiding it must not remove the corresponding table column.
+                      showTitle: next.showTitle,
+                      fields: [titleField, ...(next.fields ?? [])],
                     }
                   : next;
               setView(saved);

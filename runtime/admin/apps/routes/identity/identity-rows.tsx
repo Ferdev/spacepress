@@ -15,6 +15,11 @@ export function isRow( value: unknown ): value is Row {
 	return !! value && typeof value === 'object' && ! Array.isArray( value );
 }
 
+const dateFormatter = new Intl.DateTimeFormat( undefined, {
+	dateStyle: 'medium',
+	timeStyle: 'short',
+} );
+
 function formatTs( value: unknown ): string {
 	if ( value === null || value === undefined || value === '' ) {
 		return '—';
@@ -27,10 +32,7 @@ function formatTs( value: unknown ): string {
 	if ( Number.isNaN( date.getTime() ) ) {
 		return String( value );
 	}
-	return new Intl.DateTimeFormat( undefined, {
-		dateStyle: 'medium',
-		timeStyle: 'short',
-	} ).format( date );
+	return dateFormatter.format( date );
 }
 
 function addresses( value: unknown ): string {
@@ -148,13 +150,15 @@ export function IdentityRows( {
 		}
 	}
 
+	const dates: Column[] = columns[ section ].filter( ( id ) => id.endsWith( '_at' ) );
 	const fields: Field< Row >[] = columns[ section ].map( ( id ) => {
 		const label = id === 'id' && section === 'applications'
 			? __( 'Client ID', 'spacepress-admin' )
 			: labels[ id ];
+		const isDate = dates.includes( id );
 		return {
-			id, label, enableGlobalSearch: true,
-			getValue: ( { item } ) => id.endsWith( '_at' ) ? Number( item[ id ] ) : display( item, id ),
+			id, label, enableGlobalSearch: ! isDate,
+			getValue: ( { item } ) => isDate ? Number( item[ id ] ) : display( item, id ),
 			render: ( { item } ) => (
 				<span className="sp-identity-value">
 					{ narrow && id !== titleField && <span className="sp-identity-muted">{ label }{ ' ' }</span> }
@@ -163,7 +167,17 @@ export function IdentityRows( {
 			),
 		};
 	} );
-	const { data, paginationInfo } = filterSortAndPaginate( rows, view, fields );
+	// DataViews sorts and searches getValue. Keep the date columns numeric,
+	// and search their visible labels without adding a column to the view.
+	const queryFields = [ ...fields ];
+	if ( view.search && dates.length ) {
+		queryFields.push( {
+			id: 'localized-dates',
+			enableGlobalSearch: true,
+			getValue: ( { item } ) => dates.map( ( id ) => display( item, id ) ),
+		} );
+	}
+	const { data, paginationInfo } = filterSortAndPaginate( rows, view, queryFields );
 	return (
 		<div ref={ ref } className="sp-identity-rows">
 			<DataViews
