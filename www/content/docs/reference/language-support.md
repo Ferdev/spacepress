@@ -107,7 +107,7 @@ Array and object patterns on the left of `=` assign existing variables, object f
 
 ### erased-package-typescript
 
-By default SpacePress erases types in installed TypeScript modules and checks the resulting JavaScript. Refine values from these modules before using them in typed app code. Enums, namespaces, parameter properties and decorators still need runtime support. Package authors can name a module `*.spacepress.ts` to preserve types and use the same checked TypeScript subset as an app. This lets a package export factories for typed actions and database handlers. Apply the suffix to each module that needs typed checking.
+TypeScript sources installed under node_modules compile like JavaScript: annotations, type declarations, type-only imports and re-exports, generics, overload and abstract signatures, `this` parameters, assertion signatures and type assertions are erased, not modelled. Runtime constructs keep the checked-JavaScript subset and its refusals; enums, namespaces, parameter properties and decorators are not erased. Values crossing into authored code are JavaScript values that need refinement, and authored code can't name a package type until declaration hydration lands.
 
 [Test `installed_package_typescript_is_type_erased_like_javascript_and_matches_node`](https://github.com/spacefast/spacepress/blob/main/tests/compiler_contracts.rs)
 

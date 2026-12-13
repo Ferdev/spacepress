@@ -40,7 +40,7 @@ function download(info: PrivateFileInfo): RouteResponse {
   if (info.sha256 === null) return { status: 404 };
   const shared = { filename: info.filename, sha256: info.sha256, size: info.size };
   const remote: RouteResponse = { download: { ...shared, url: "https://example.test/asset.zip" } };
-  // @ts-expect-error a release download has one byte source
+  // @ts-expect-error a download has one byte source
   const ambiguous: RouteResponse = { download: { ...shared, url: info.url, bucket: info.bucket, fileId: info.id } };
   // @ts-expect-error only the runtime sets download headers
   const custom: RouteResponse = { download: { ...shared, url: info.url }, headers: { "Set-Cookie": "x=y" } };

@@ -482,6 +482,12 @@ fn app_router_serves_pages_on_wordpress() {
     );
     // The system's read sees the draft too: 2 notes, where an anonymous visitor's sees 1.
     assert_eq!(seen["webhook"], serde_json::json!([202, "ping:2"]));
+
+    // An unreachable attachment must neither expose its upstream URL nor become cacheable.
+    assert_eq!(
+        seen["download failure"],
+        serde_json::json!([502, "download_unavailable", "private, no-store", false])
+    );
     assert_eq!(seen["HEAD"], serde_json::json!([200, ""]));
     // Markdown twins of app pages: the page's own output as Markdown (no layout navigation),
     // the same for every visitor, a 404 for an unpublished item and none for a guarded page.

@@ -15,5 +15,5 @@ nulls as stored groups. `InferFields` describes what the handler receives.
 
 An action's access rule runs before input validation. Check permissions that
 depend on validated values in the handler. Keep explicit types for contracts
-that must work outside a SpacePress project, such as a Node publisher's signed
-manifest. Check those types against the generated client in the consuming app.
+shared with external clients. Check those types against the generated client
+in the consuming app.

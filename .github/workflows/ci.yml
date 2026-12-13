@@ -51,18 +51,12 @@ jobs:
       - name: Install generated PHP layout tooling
         run: |
           sudo apt-get update
-          sudo apt-get install -y php-cli php-xml php-mbstring php-sqlite3 php-curl php-gd php-zip php-intl composer
+          sudo apt-get install -y php-cli php-xml php-mbstring composer
           composer install --working-dir=tools/php-standards --no-interaction --prefer-dist
-      - name: Build a standalone copy of the Downloads Space and test WordPress and the client island
-        run: |
-          cp -R examples/releases "$RUNNER_TEMP/downloads"
-          target/debug/spacepress build "$RUNNER_TEMP/downloads" --out "$RUNNER_TEMP/releases" --frozen
-          php -d memory_limit=512M tests/php/releases_test.php "$RUNNER_TEMP/releases"
-          node tests/differential/client/drive.mjs "$RUNNER_TEMP/releases"/plugins/spacepress-app-releases/sp/app/client/releasedownload.*.js examples/releases/test/ui.mjs
-      - name: Compare Node built-ins with generated PHP
+      - name: Check route responses and compare Node built-ins with generated PHP
         run: |
           cargo test --locked --test compiler_contracts -- --exact \
-            installed_spacepress_module_preserves_typed_action_inputs \
+            route_response_keeps_inferred_downloads_exclusive \
             binary_data_matches_node_through_generated_php \
             node_crypto_and_web_crypto_match_node_through_generated_php \
             node_keys_match_node_through_generated_php \
@@ -434,8 +428,6 @@ jobs:
           path: tests/wp/cache/catalog
           key: wordpress-catalog-${{ hashFiles('scripts/wordpress-catalog.py') }}
       - run: python3 scripts/wordpress-catalog.py --check
-      - run: tsc -p tests/releases-tsconfig.json
-      - run: npm test --prefix examples/releases
       - run: tsc -p examples/pantry
       - run: tsc -p examples/kitchen-sink
       - run: tsc -p examples/blog
