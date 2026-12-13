@@ -4,6 +4,7 @@ import {
   createClient, SpacePressError,
   type Author, type Comment, type Media, type Post, type RevisionSummary, type Settings, type User,
 } from "../sp/_generated/client/index.ts";
+import { createClient as createBrowserClient } from "../sp/_generated/client/client.js";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 declare function expectType<T extends true>(): void;
@@ -24,9 +25,19 @@ async function reads() {
   const post = await first.posts.get(1, { with: { cover: true, comments: true } });
   expectType<Equal<Flat<typeof post>, Flat<Omit<Post, "cover"> & { cover: Media | null; comments: Comment[] }>>>();
 
-  // optional: false → never null; nested with recurses.
+  // Keep the API 1 result for an unfiltered required relation, including nested selections.
   const comments = await first.comments.list({ with: { postId: { with: { authorId: true }, limit: 1 } } });
   expectType<Equal<(typeof comments)[number]["postId"]["authorId"], Author | null>>();
+
+  // A required post id does not imply the attached post matches its own filter.
+  const filtered = await createBrowserClient().comments.get(1, { with: { postId: { where: { status: "published" } } } });
+  expectType<Equal<typeof filtered.postId, Post | null>>();
+  // @ts-expect-error a filtered-out post is null
+  filtered.postId.title;
+  const nested = await first.posts.list({ with: { comments: { with: { postId: { offset: 1 } } } } });
+  expectType<Equal<(typeof nested)[number]["comments"][number]["postId"], Post | null>>();
+  const empty = await first.comments.list({ with: { postId: { limit: 0 } } });
+  expectType<Equal<(typeof empty)[number]["postId"], Post | null>>();
 
   // Filters: operators per column kind, `has` on list columns, relation filters; orderBy object or wire string.
   await first.posts.list({
