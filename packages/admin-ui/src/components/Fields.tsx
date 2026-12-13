@@ -4,6 +4,7 @@ import {
   Combobox,
   Field,
   Fieldset,
+  Input,
   InputControl,
   Link,
   Notice,
@@ -14,6 +15,7 @@ import {
 } from "@wordpress/ui";
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 
+import { buttonProps } from "./buttonProps.js";
 import { formatErrorMessage } from "../client.js";
 import {
   EditingObjects,
@@ -24,6 +26,7 @@ import {
   safeHref,
   text,
   visible,
+  type Collection,
   type Column,
   type Columns,
   type Row,
@@ -84,7 +87,7 @@ function rowPath(path: string, row: Row, column: Column, objects: EditingObjects
   return `${path}/${objects.key(row)}/${layoutPart}`;
 }
 
-function jsonPaths(
+function draftPaths(
   tree: FieldTree,
   paths = new Set<string>(),
   operation: FieldState["operation"] = tree.editing === false ? "create" : "update",
@@ -93,12 +96,12 @@ function jsonPaths(
   for (const [key, c] of shownFields(fields, values, editing, operation, role, omit)) {
     const field = `${path}${key}`;
     const value = values[key];
-    if (c.type === "json") {
+    if (c.type === "json" || c.type === "slug") {
       paths.add(field);
     } else if (c.type === "group") {
       const row =
         value != null && typeof value === "object" && !Array.isArray(value) ? object(value) : {};
-      jsonPaths(
+      draftPaths(
         {
           fields: c.fields,
           values: row,
@@ -114,7 +117,7 @@ function jsonPaths(
       for (const item of value) {
         const row = object(item);
         const layout = text(row.layout) ?? Object.keys(c.layouts)[0] ?? "";
-        jsonPaths(
+        draftPaths(
           {
             fields: c.type === "blocks" ? (c.layouts[layout] ?? {}) : c.fields,
             values: row,
@@ -132,10 +135,10 @@ function jsonPaths(
   return paths;
 }
 
-/** The document owns JSON drafts, including while a nested field panel is collapsed. */
+/** Retain invalid input only while its field is part of the active document. */
 export function useFieldDrafts(tree?: FieldTree): FieldDrafts {
   const [drafts, setDrafts] = useState(() => new Map<string, string>());
-  const paths = tree ? jsonPaths(tree) : undefined;
+  const paths = tree ? draftPaths(tree) : undefined;
   const current = paths ? new Map([...drafts].filter(([p]) => paths.has(p))) : drafts;
   if (current.size !== drafts.size) setDrafts(current);
   const change = useCallback((path: string, source?: string) => {
@@ -374,10 +377,9 @@ function FileField({
       ) : null}
       <div className="sp-ui-form-actions">
         <Button
-          tone="neutral"
           focusableWhenDisabled={false}
           type="button"
-          className="sp-ui-btn sp-ui-btn-secondary"
+          {...buttonProps("secondary")}
           disabled={disabled || busy}
           onClick={() => inputRef.current?.click()}
         >
@@ -426,11 +428,9 @@ function FileField({
         />
         {value != null ? (
           <Button
-            tone="neutral"
-            variant="minimal"
             focusableWhenDisabled={false}
             type="button"
-            className="sp-ui-btn sp-ui-btn-ghost"
+            {...buttonProps("ghost")}
             disabled={disabled || busy}
             onClick={() => onChange(null)}
           >
@@ -554,6 +554,74 @@ function SelectField({
   );
 }
 
+function SlugField({
+  column,
+  path,
+  value,
+  source,
+  disabled,
+  onChange,
+}: {
+  column: Column;
+  path: string;
+  value: string;
+  source?: { label: string; value: string };
+  disabled: boolean;
+  onChange: (value: string | null) => void;
+}) {
+  const validation = useContext(EditingState)?.validation;
+  const draft = validation?.drafts.get(path);
+  const strict = column.type === "slug";
+  // A suggestion is an explicit edit. Never rewrite a saved slug when the
+  // title changes, or predict the final permalink and its uniqueness suffix.
+  const suggestion = source?.value.normalize("NFKD").replace(/\p{Mark}/gu, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-/, "")
+    .slice(0, 190).replace(/-$/, "");
+  const change = (next: string) => {
+    if (strict && (next ? !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(next) : column.required)) {
+      validation?.change(path, next);
+      return;
+    }
+    if (draft !== undefined) validation?.change(path);
+    onChange(next === "" && strict && !column.source ? null : next);
+  };
+  return (
+    <Field.Root className="sp-ui-field sp-ui-slug" disabled={disabled}>
+      <Field.Label className="sp-ui-label">{column.label}</Field.Label>
+      <Input
+        className="sp-ui-input"
+        value={draft ?? value}
+        spellCheck={false}
+        autoCapitalize="none"
+        autoCorrect="off"
+        autoComplete="off"
+        required={column.required}
+        maxLength={strict ? 200 : undefined}
+        aria-invalid={draft !== undefined}
+        placeholder={source ? `Generated from ${source.label} on save` : undefined}
+        onValueChange={change}
+        suffix={
+          !disabled && suggestion && source && suggestion !== (draft ?? value) ? (
+            <Button
+              type="button"
+              {...buttonProps("ghost", "compact")}
+              onClick={() => change(suggestion)}
+            >
+              Use {source.label}
+            </Button>
+          ) : undefined
+        }
+      />
+      {draft !== undefined && (
+        <span role="alert" className="sp-ui-field-error">
+          {draft === "" ? "Enter a slug." : "Use lowercase letters, numbers and single hyphens."}
+        </span>
+      )}
+      {column.help && <Field.Description className="sp-ui-help">{column.help}</Field.Description>}
+    </Field.Root>
+  );
+}
+
 function FieldInput({
   column: c,
   value,
@@ -564,7 +632,13 @@ function FieldInput({
   operation,
   role,
   path,
+  title,
+  slug,
+  source,
 }: {
+  title: boolean;
+  slug: boolean;
+  source?: { label: string; value: string };
   column: Column;
   value: unknown;
   onChange: (v: unknown) => void;
@@ -718,12 +792,9 @@ function FieldInput({
               )}
               <div>
                 <Button
-                  tone="neutral"
-                  variant="minimal"
-                  size="compact"
                   focusableWhenDisabled={false}
                   type="button"
-                  className="sp-ui-btn sp-ui-btn-danger sp-ui-btn-sm"
+                  {...buttonProps("danger", "compact")}
                   disabled={disabled}
                   onClick={() => {
                     const latestRows: unknown[] = Array.isArray(valueRef.current)
@@ -744,10 +815,9 @@ function FieldInput({
         })}
         <div>
           <Button
-            tone="neutral"
             focusableWhenDisabled={false}
             type="button"
-            className="sp-ui-btn sp-ui-btn-secondary"
+            {...buttonProps("secondary")}
             disabled={disabled}
             onClick={() => {
               const latestRows: unknown[] = Array.isArray(valueRef.current) ? valueRef.current : [];
@@ -830,6 +900,18 @@ function FieldInput({
       <JsonField path={path} column={c} value={value} onChange={onChange} disabled={disabled} />
     );
   }
+  if (c.type === "slug" || (slug && c.type === "text")) {
+    return (
+      <SlugField
+        column={c}
+        path={path}
+        value={scalar(value)}
+        source={source}
+        disabled={disabled}
+        onChange={onChange}
+      />
+    );
+  }
   if (c.multiline || c.type === "richText") {
     return (
       <TextareaControl
@@ -843,12 +925,7 @@ function FieldInput({
       />
     );
   }
-  if (
-    c.system &&
-    path === "publishedAt" &&
-    (c.type === "timestamp" || c.type === "datetime") &&
-    !c.required
-  ) {
+  if ((c.type === "timestamp" || c.type === "datetime") && !c.required) {
     return (
       <DateTimeField column={c} value={scalar(value)} disabled={disabled} onChange={onChange} />
     );
@@ -872,7 +949,9 @@ function FieldInput({
       label={c.label}
       description={c.help}
       type={inputType}
-      className="sp-ui-field"
+      className={title && inputType === "text" ? "sp-ui-field sp-ui-title-field" : "sp-ui-field"}
+      autoCapitalize={inputType === "email" || inputType === "url" ? "none" : undefined}
+      spellCheck={inputType === "email" || inputType === "url" ? false : undefined}
       value={displayed}
       step={c.type === "real" ? "any" : c.type === "integer" ? "1" : undefined}
       required={c.required}
@@ -892,6 +971,7 @@ function FieldInput({
 
 export function Fields({
   fields,
+  collection,
   values,
   onChange,
   editing = true,
@@ -905,6 +985,7 @@ export function Fields({
   group,
 }: {
   fields: Columns;
+  collection?: Pick<Collection, "title" | "slug">;
   group?: { legend: string; keys: readonly string[] };
   values: Row;
   onChange: (key: string, value: unknown) => void;
@@ -938,12 +1019,19 @@ export function Fields({
     onUploadPendingChange,
   };
   const entries = shownFields(fields, values, editing, state.operation, state.role, omit);
+  const sourceFor = (c: Column) => {
+    if (!c.source || !entries.some(([key]) => key === c.source)) return;
+    return { label: fields[c.source].label, value: scalar(values[c.source]) };
+  };
   const controls = (items: typeof entries) => (
     <div className="sp-ui-fields">
       {items.map(([key, c]) => (
         <FieldInput
           key={key}
           path={`${path}${key}`}
+          title={key === collection?.title}
+          slug={key === collection?.slug}
+          source={sourceFor(c)}
           column={c}
           value={values[key]}
           onChange={(v) => onChangeRef.current(key, v)}

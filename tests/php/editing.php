@@ -33,6 +33,29 @@ eq( 'A native Page retains its editor beside app routes', $describe( '/independe
 update_post_meta( $native, \SpacePress\Wp\ContentPages::META, '/staff/contact' );
 eq( 'A backing Page cannot be edited by an alternate permalink', $describe( '/independent/' )['current'], null );
 $site->actAs( 'editor' );
+$record = static function ( string $method, array $fields = array() ) use ( $site, $note ): array {
+	[ $status, , $body ] = \SpacePress\Wp\Facade::route( $site->plugin(), $method, '/notes/' . $note->ID, array( 'viewPath' => '1' ), wp_json_encode( $fields ) );
+	eq( 'Record request succeeds', $status, 200 );
+	return json_decode( $body, true );
+};
+[ , , $body ] = \SpacePress\Wp\Facade::route( $site->plugin(), 'GET', '/notes/' . $note->ID, array(), '' );
+eq( 'Ordinary reads skip page discovery', isset( json_decode( $body, true )['viewPath'] ), false );
+$published = $record( 'GET' );
+eq( 'The editor gets the canonical URL path outside the fields', $published['viewPath'] ?? null, '/notes/first/' );
+eq( 'The path is never a user field', isset( $published['data']['viewPath'] ), false );
+eq( 'Saving a slug returns the new destination', $record( 'PATCH', array( 'slug' => 'river' ) )['viewPath'] ?? null, '/notes/river/' );
+$unavailable = static function ( $url ) {
+	if ( '/notes/river/' === $url ) {
+		throw new RuntimeException( 'Cannot resolve the local page' );
+	}
+	return $url;
+};
+add_filter( 'user_trailingslashit', $unavailable );
+$saved = $record( 'PATCH', array( 'title' => 'A new title' ) );
+remove_filter( 'user_trailingslashit', $unavailable );
+eq( 'An unavailable destination does not fail a committed write', array( $saved['data']['title'], isset( $saved['viewPath'] ) ), array( 'A new title', false ) );
+eq( 'Unpublishing removes the destination', isset( $record( 'PATCH', array( 'status' => 'draft' ) )['viewPath'] ), false );
+$record( 'PATCH', array( 'slug' => 'first', 'status' => 'published' ) );
 $result = $describe( '/notes/first/' );
 eq(
 	'Canonical article opens its editor by ID',
@@ -70,6 +93,7 @@ $run->set_query_params( array( 'input' => '{"path":"/notes/first"}' ) );
 $answer = apply_filters( 'rest_post_dispatch', rest_do_request( $run ), rest_get_server(), $run );
 eq( 'WordPress REST resolves the same record privately', array( $answer->get_status(), $answer->get_headers()['Cache-Control'] ?? null, json_decode( wp_json_encode( $answer->get_data() ), true )['current'] ?? null ), array( 200, 'private, no-store', $result['current'] ) );
 $site->actAs( 'subscriber' );
+eq( 'No editor metadata for a reader', isset( $record( 'GET' )['viewPath'] ), false );
 $result = $describe( '/notes/first' );
 eq( 'A reader cannot edit the article', $result['current'], null );
 eq( 'A reader cannot create notes', $result['destinations'][0]['actions'], array( 'read' ) );

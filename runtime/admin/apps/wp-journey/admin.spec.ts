@@ -459,7 +459,12 @@ if (!subdir) {
 		await expect(page).toHaveURL(adminAt(site, `/collections/events`));
 		const table = page.getByRole('table');
 		await expect(table.getByRole('columnheader', { name: 'Actions' })).toBeInViewport({ ratio: 1 });
-		await expect(table.getByRole('button', { name: 'Delete', exact: true }).first()).toBeInViewport({ ratio: 1 });
+		const actions = table.getByRole('button', { name: 'Actions for Plain saved on leave' });
+		await expect(actions).toBeInViewport({ ratio: 1 });
+		await actions.click();
+		await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(actions).toBeFocused();
 		expect(await table.evaluate((el) => el.parentElement?.scrollWidth === el.parentElement?.clientWidth)).toBe(true);
 		const plainRead = await request.get(`${site}/wp-json/spacepress/v1/events/${plainId}`, { headers: adminHeaders });
 		expect((await plainRead.json()).data).toMatchObject({ title: 'Plain saved on leave', extra: { saved: true } });

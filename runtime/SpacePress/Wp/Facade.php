@@ -338,7 +338,7 @@ final class Facade {
 			if ( 'POST' === $method ) {
 				$row = self::dispatch( 'POST', $base, self::context( $kind ), Kinds::input( $kind, self::body( $body ), create: true ), 201 );
 
-				return self::json( 201, array( 'data' => self::rev( $kind, Kinds::row( $kind, $row ) ) ) );
+				return self::record( 201, $kind, $row, $query );
 			}
 
 			return self::list( $kind, $query );
@@ -405,7 +405,7 @@ final class Facade {
 				$patch
 			);
 
-			return self::json( 200, array( 'data' => self::rev( $kind, Kinds::row( $kind, $row ) ) ) );
+			return self::record( 200, $kind, $row, $query );
 		}
 		if ( 'DELETE' === $method ) {
 			// Soft-deletable First kinds go through SpacePress's soft-delete pipeline (Trash for posts,
@@ -495,7 +495,26 @@ final class Facade {
 			);
 		}
 
-		return self::json( 200, array( 'data' => self::rev( $kind, Kinds::row( $kind, $row ) ) ) );
+		return self::record( 200, $kind, $row, $query );
+	}
+
+	/** Keep the editor destination outside the app's fields and revision data. */
+	private static function record( int $status, array $kind, mixed $item, array $query ): array {
+		$row  = self::rev( $kind, Kinds::row( $kind, $item ) );
+		$body = array( 'data' => $row );
+		if ( '1' === ( $query['viewPath'] ?? null ) && 'post' === $kind['type'] && is_array( $row ) && 'published' === ( $row['status'] ?? null ) && is_user_logged_in() ) {
+			try {
+				$path = Editing::view_path( $kind['name'], $row );
+			} catch ( \Throwable ) {
+				// A page guard can fail after core committed a write. Never ask the editor to repeat it.
+				$path = null;
+			}
+			if ( null !== $path ) {
+				$body['viewPath'] = $path;
+			}
+		}
+
+		return self::json( $status, $body );
 	}
 
 	/** Public markup supplied by plugins for an external frontend. The context comes from the caller. */

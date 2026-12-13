@@ -1,6 +1,7 @@
 import {
   EditingObjects,
   allowed,
+  collectionListColumns,
   columns,
   decodeHtmlEntities,
   defaultListColumns,
@@ -98,7 +99,7 @@ describe("@spacepress/admin-ui model", () => {
     expect(direct.collections.notes.columns.brand.commerceMeta).toBe(true);
   });
 
-  test("native lists use the available modification date unless the app chooses its columns", () => {
+  test("publishing lists prioritize status and a single date unless the app chooses its columns", () => {
     const notes = parseSchema({
       collections: {
         notes: {
@@ -109,7 +110,7 @@ describe("@spacepress/admin-ui model", () => {
             title: { type: "text" },
             status: { type: "text" },
             slug: { type: "slug" },
-            publishedAt: { type: "timestamp" },
+            publishedAt: { type: "timestamp", system: true },
             createdAt: { type: "timestamp", readOnly: true },
           },
           access: {},
@@ -117,10 +118,16 @@ describe("@spacepress/admin-ui model", () => {
       },
       globals: [],
     }).collections.notes;
-    expect(defaultListColumns(notes, "title", true)).toEqual(["status", "slug", "publishedAt", "_modified"]);
-    expect(defaultListColumns(notes, "title")).toEqual(["status", "slug", "publishedAt", "createdAt"]);
-    notes.ui = { defaultColumns: ["slug"] };
-    expect(defaultListColumns(notes, "title", true)).toEqual(["slug"]);
+    expect(defaultListColumns(notes, "title", true)).toEqual(["status", "_modified"]);
+    expect(defaultListColumns(notes, "title")).toEqual(["status", "publishedAt"]);
+    Object.assign(notes.columns, columns({ updatedAt: { type: "timestamp", readOnly: true } }));
+    expect(defaultListColumns(notes, "title")).toEqual(["status", "updatedAt"]);
+    notes.ui = { defaultColumns: ["slug", "publishedAt", "_modified"] };
+    expect(defaultListColumns(notes, "title", true)).toEqual(["slug", "publishedAt", "_modified"]);
+    expect(defaultListColumns(notes, "title")).toEqual(["slug", "publishedAt"]);
+    notes.columns.slug.read = "admin";
+    expect(collectionListColumns(notes, "editor", true).defaults).toEqual(["publishedAt", "_modified"]);
+    expect(collectionListColumns(notes, "admin", true).defaults).toEqual(["slug", "publishedAt", "_modified"]);
   });
 
   test("label, singularLabel, defaultListColumns, stripHtml, and decodeHtmlEntities", () => {

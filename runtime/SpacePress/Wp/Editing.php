@@ -66,6 +66,35 @@ final class Editing {
 			&& ! preg_match( '~(?:^|/)\.{1,2}(?:/|$)|[\\\\\x00-\x1f\x7f]~', rawurldecode( $path ) );
 	}
 
+	/** A saved item can link back only through its own viewer-readable, local page. */
+	public static function view_path( string $name, array $row ): ?string {
+		$plugin = Runtime::plugin();
+		$viewer = CoreAccess::viewer();
+		$urls   = KindUrls::instance();
+		if ( null === $plugin || null === $viewer?->user || null === $urls || null !== $plugin->schema->frontend() ) {
+			return null;
+		}
+		$spec = $plugin->schema->collection( $name );
+		$id   = (int) ( $row[ $spec['primaryKey'] ] ?? 0 );
+		if ( $id <= 0 || ! isset( $spec['url'] ) || ! KindUrls::patternReadable( $spec, $viewer ) || ! current_user_can( 'edit_post', $id ) ) {
+			return null;
+		}
+		$post = get_post( $id );
+		if ( ! ( $post instanceof \WP_Post ) || $post->post_type !== $spec['wp']['postType'] || 'publish' !== $post->post_status || ! KindUrls::published( $post ) ) {
+			return null;
+		}
+		$path = $urls->path( $name, $post );
+		if ( null === $path || ! self::valid_path( $path ) || Feeds::owns_path( $path ) ) {
+			return null;
+		}
+		$router = AppRouter::instance();
+		if ( null !== $router && $router->editing_record( $path, $viewer ) !== array( $id, $name ) ) {
+			return null;
+		}
+
+		return user_trailingslashit( $path );
+	}
+
 	/** @return array{current: ?array, destinations: list<array>} */
 	public static function describe( ?string $path = null ): array {
 		$plugin = Runtime::plugin();

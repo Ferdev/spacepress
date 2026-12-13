@@ -42,8 +42,9 @@
 .sp-home .sp-home-new {
   background: var(--sp-primary);
   color: var(--sp-primary-fg);
-  border-radius: 999px;
-  padding: 10px 18px 10px 14px;
+  border-radius: var(--sp-button-radius, 999px);
+  min-height: var(--sp-button-height, 36px);
+  padding: 0 16px;
   font-weight: 600;
 }
 .sp-home .sp-home-new:hover { filter: brightness(.9); }

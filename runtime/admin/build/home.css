@@ -33,6 +33,10 @@
   --sp-warning-soft: var(--warning-soft, color-mix(in oklch, #fbb605 16%, #ffffff));
   --sp-info-text: var(--info, #0065db);
   --sp-info-soft: var(--info-soft, color-mix(in oklch, #0065db 12%, #ffffff));
+  --sp-control-height: var(--sp-admin-control-height, 40px);
+  --sp-button-height: var(--sp-admin-button-height, 36px);
+  --sp-button-compact-height: var(--sp-admin-button-compact-height, 32px);
+  --sp-button-radius: var(--sp-admin-button-radius, 999px);
   --sp-radius: var(--sp-admin-radius, var(--radius, 0.625rem));
   --sp-radius-sm: calc(var(--sp-radius) - 4px);
   --sp-radius-md: calc(var(--sp-radius) - 2px);
@@ -141,11 +145,19 @@
   --wpds-color-background-surface-neutral: var(--sp-bg);
   --wpds-color-background-surface-neutral-weak: var(--sp-muted);
   --wpds-color-background-surface-neutral-strong: var(--sp-popover);
+  --wpds-color-background-interactive-neutral-strong: var(--sp-muted);
+  --wpds-color-background-interactive-neutral-strong-active: var(--sp-muted-hover);
+  --wpds-color-background-interactive-neutral-strong-disabled: var(--sp-muted);
+  --wpds-color-foreground-interactive-neutral-strong: var(--sp-fg);
+  --wpds-color-foreground-interactive-neutral-strong-active: var(--sp-fg);
+  --wpds-color-foreground-interactive-neutral-strong-disabled: var(--sp-muted-fg);
   --wpds-color-background-interactive-neutral-weak: var(--sp-field);
   --wpds-color-background-interactive-neutral-weak-active: var(--sp-muted-hover);
   --wpds-color-background-interactive-neutral-weak-disabled: var(--sp-muted);
   --wpds-color-background-interactive-brand-weak-active: var(--sp-muted-hover);
   --wpds-color-background-interactive-brand-weak-disabled: var(--sp-muted);
+  --wpds-color-background-interactive-brand-strong-disabled: var(--sp-muted);
+  --wpds-color-foreground-interactive-brand-strong-disabled: var(--sp-muted-fg);
   --wpds-color-background-interactive-brand-strong: var(--sp-primary);
   --wpds-color-background-interactive-brand-strong-active: color-mix(
     in srgb,
@@ -243,79 +255,49 @@
 }
 
 /* ── Buttons ────────────────────────────────────────────────────────────── */
-.sp-ui-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 0 16px;
-  border-radius: 9999px;
-  border: 1px solid transparent;
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
+/* Keep WPDS in charge of loading, focus, disabled and forced-color states.
+   This scope also reaches the buttons WPDS renders inside confirmations. */
+.sp-ui-btn,
+.sp-ui-dialog button {
+  --wpds-border-radius-sm: var(--sp-button-radius);
+  --wpds-dimension-size-lg: var(--sp-button-height);
+  --wpds-typography-font-size-md: 13px;
+  --wpds-dimension-padding-md: 16px;
   white-space: nowrap;
-  transition:
-    background-color 120ms ease,
-    border-color 120ms ease,
-    opacity 120ms ease;
-}
-
-.sp-ui-btn:focus-visible,
-.sp-ui-view-config-pill:has(:focus-visible) {
-  outline: 2px solid var(--sp-ring);
-  outline-offset: 2px;
-}
-
-.sp-ui-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.sp-ui-btn-primary {
-  background: var(--sp-primary);
-  color: var(--sp-primary-fg);
-}
-
-.sp-ui-btn-primary:hover:not(:disabled) {
-  filter: brightness(0.95);
-}
-
-.sp-ui-btn-secondary {
-  background: var(--sp-muted);
-  color: var(--sp-fg);
-}
-
-.sp-ui-btn-secondary:hover:not(:disabled) {
-  background: var(--sp-muted-hover);
-}
-
-.sp-ui-btn-ghost {
-  background: transparent;
-  color: var(--sp-fg);
-  padding: 0 10px;
-}
-
-.sp-ui-btn-ghost:hover:not(:disabled) {
-  background: var(--sp-muted);
-}
-
-.sp-ui-btn-danger {
-  background: var(--sp-destructive-soft);
-  color: var(--sp-destructive-text);
-}
-
-.sp-ui-btn-danger:hover:not(:disabled) {
-  filter: brightness(0.96);
 }
 
 .sp-ui-btn-sm {
-  min-height: 30px;
-  padding: 0 10px;
-  font-size: 12px;
+  --wpds-dimension-size-md: var(--sp-button-compact-height);
+  --wpds-typography-font-size-md: 12px;
+  --wpds-dimension-padding-md: 10px;
+}
+
+.sp-ui-btn-ghost {
+  --wpds-color-background-interactive-neutral-weak: transparent;
+}
+
+.sp-ui-btn-danger,
+.sp-ui-menu .sp-ui-delete {
+  --wpds-color-foreground-interactive-neutral: var(--sp-destructive-text);
+  --wpds-color-foreground-interactive-neutral-active: var(--sp-destructive-text);
+  --wpds-color-background-interactive-neutral-weak: var(--sp-destructive-soft);
+  --wpds-color-background-interactive-neutral-weak-active: var(--sp-destructive-soft);
+}
+
+/* Standalone navigation recovery uses a plain anchor inside a notice. */
+.sp-ui-notice a.sp-ui-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--sp-button-compact-height);
+  padding-inline: 10px;
+  background: var(--sp-muted);
+  color: var(--sp-fg);
+  border-radius: var(--sp-button-radius);
+}
+
+.sp-ui-view-config-pill:has(:focus-visible) {
+  outline: 2px solid var(--sp-ring);
+  outline-offset: 2px;
 }
 
 /* ── Notices & status ───────────────────────────────────────────────────── */
@@ -413,9 +395,13 @@
   border-radius: var(--sp-radius-md);
 }
 
+.sp-ui-header .sp-ui-header-actions > .sp-ui-btn-primary {
+  min-width: 96px;
+}
+
 .sp-ui-placeholder-action {
   width: 96px;
-  height: 36px;
+  height: var(--sp-button-height);
 }
 
 .sp-ui-placeholder-row {
@@ -433,7 +419,9 @@
 
 .sp-ui-table {
   --sp-title-width: 180px;
-  --sp-column-width: clamp(112px, 12.5cqi, 140px);
+  --sp-column-width: clamp(124px, 16cqi, 180px);
+  --sp-selection-width: 52px;
+  --sp-action-width: 72px;
   table-layout: fixed;
   width: 100%;
   border-collapse: collapse;
@@ -459,7 +447,20 @@
 }
 
 .sp-ui-table .sp-ui-selection {
+  width: var(--sp-selection-width);
   padding-right: 4px;
+}
+
+.sp-ui-table .sp-ui-secondary {
+  width: var(--sp-column-width);
+}
+
+.sp-ui-table .sp-ui-actions-column {
+  width: var(--sp-action-width);
+}
+
+.sp-ui-table :is(th, td):last-child {
+  text-align: end;
 }
 
 .sp-ui-table th:last-child,
@@ -520,10 +521,9 @@
 }
 
 .sp-ui-row-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
+  min-width: var(--sp-button-compact-height);
+  padding-inline: 0;
+  color: var(--sp-muted-fg);
 }
 
 .sp-ui-cell-muted {
@@ -684,6 +684,8 @@
 }
 
 .sp-ui-document-header .sp-ui-saved {
+  /* Let this inline WPDS notice reserve its text width next to View and Save. */
+  container-type: normal;
   padding: 0;
   margin: 0;
   color: var(--sp-muted-fg);
@@ -738,18 +740,12 @@
   font: 500 13px/1.5 var(--sp-font-sans);
 }
 
-.sp-ui-document .sp-ui-header-actions .sp-ui-btn-primary:disabled {
-  opacity: 1;
-  background: var(--sp-muted);
-  color: var(--sp-muted-fg);
-}
-
 .sp-ui-document .sp-ui-field .sp-ui-input [role="combobox"] {
   padding-inline: 12px;
 }
 
 .sp-ui-field .sp-ui-datetime-trigger {
-  min-height: 40px;
+  min-height: var(--sp-control-height);
   width: 100%;
   min-width: 0;
   justify-content: flex-start;
@@ -815,11 +811,31 @@
 }
 
 .sp-ui-field {
+  --wpds-dimension-size-lg: var(--sp-control-height);
   --wpds-color-stroke-interactive-neutral: var(--sp-border);
   --wpds-border-radius-sm: var(--sp-radius-md);
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.sp-ui-title-field {
+  --wpds-dimension-size-lg: calc(var(--sp-control-height) + 10px);
+}
+
+.sp-ui-title-field input {
+  font: 500 18px/1.3 var(--sp-font-sans);
+  letter-spacing: -0.02em;
+}
+
+.sp-ui-slug input {
+  direction: ltr;
+  min-width: 0;
+  font-family: var(--sp-font-mono);
+}
+
+.sp-ui-slug .sp-ui-input:has([aria-invalid="true"]) {
+  border-color: var(--sp-destructive-text);
 }
 
 .sp-ui-label {
@@ -906,10 +922,6 @@
   max-width: min(420px, calc(100vw - 32px));
   border-radius: var(--sp-radius-lg);
   background: var(--sp-popover);
-}
-
-.sp-ui-dialog button {
-  border-radius: 9999px;
 }
 
 /* Combobox */
@@ -1047,7 +1059,30 @@
   }
 }
 
+@container (max-width: 560px) {
+  .sp-ui-auto-date {
+    --sp-hidden-width: var(--sp-column-width);
+  }
+
+  .sp-ui-auto-date :is(th, td):nth-last-child(2) {
+    display: none;
+  }
+}
+
 @container (max-width: 480px) {
+  .sp-ui-document-header:has(.sp-ui-header-actions > :not(.sp-ui-saved) + *) {
+    flex-wrap: wrap;
+  }
+
+  .sp-ui-document-header .sp-ui-header-actions:has(> :not(.sp-ui-saved) + *) {
+    width: 100%;
+  }
+
+  .sp-ui-document-header .sp-ui-header-actions > :first-child:not(:only-child, .sp-ui-saved),
+  .sp-ui-document-header .sp-ui-saved + :not(:last-child) {
+    margin-inline-end: auto;
+  }
+
   .sp-ui-document-header .sp-ui-saved {
     position: absolute;
     top: 100%;
@@ -1070,12 +1105,14 @@
   }
 
   .sp-ui-table {
-    --sp-title-width: max(150px, 42cqi);
-    --sp-column-width: max(108px, 29cqi);
+    --sp-title-width: 110px;
+    --sp-column-width: 108px;
+    --sp-selection-width: 40px;
+    --sp-action-width: 56px;
   }
 
-  .sp-ui-table .sp-ui-title-column {
-    width: var(--sp-title-width);
+  .sp-ui-table :is(th, td):last-child {
+    padding-inline: 8px 16px;
   }
 
   .sp-ui-table :is(th, td):first-child {
@@ -1147,8 +1184,9 @@
 .sp-home .sp-home-new {
   background: var(--sp-primary);
   color: var(--sp-primary-fg);
-  border-radius: 999px;
-  padding: 10px 18px 10px 14px;
+  border-radius: var(--sp-button-radius, 999px);
+  min-height: var(--sp-button-height, 36px);
+  padding: 0 16px;
   font-weight: 600;
 }
 .sp-home .sp-home-new:hover { filter: brightness(.9); }

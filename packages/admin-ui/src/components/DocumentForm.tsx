@@ -1,6 +1,7 @@
 import { Button, Notice, Stack, Text } from "@wordpress/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
+import { buttonProps } from "./buttonProps.js";
 import { formatErrorMessage } from "../client.js";
 import { EditingObjects, type Collection, type Columns, type Row } from "../model.js";
 import { instant } from "./DateTimeField.js";
@@ -55,6 +56,7 @@ export function DocumentHeader({ title, back, actions }: DocumentHeaderProps) {
 
 export type DocumentFormProps = {
   fields: Columns;
+  collection?: Pick<Collection, "title" | "slug">;
   kindType?: Collection["kindType"];
   header?: DocumentHeaderProps;
   group?: { legend: string; keys: readonly string[] };
@@ -72,6 +74,7 @@ export type DocumentFormProps = {
 
 export function DocumentForm({
   fields,
+  collection,
   kindType,
   header,
   group,
@@ -124,6 +127,7 @@ export function DocumentForm({
   );
   const scheduleMessage = scheduleError(values, changes);
   const valid = drafts.valid && !scheduleMessage;
+  const showSaved = saved && valid;
   const hasPendingUploads = pendingUploads > 0;
   const saving = useRef(false);
   const pendingUploadsRef = useRef(0);
@@ -231,7 +235,7 @@ export function DocumentForm({
     <Button
       focusableWhenDisabled={false}
       type="submit"
-      className="sp-ui-btn sp-ui-btn-primary"
+      {...buttonProps("primary")}
       loading={busy}
       loadingAnnouncement="Saving…"
       disabled={disabled || busy || hasPendingUploads || !valid || (editing && !dirty)}
@@ -257,7 +261,7 @@ export function DocumentForm({
           {...header}
           actions={
             <>
-              {saved && (
+              {showSaved && (
                 <Notice.Root
                   intent="success"
                   icon={null}
@@ -287,7 +291,7 @@ export function DocumentForm({
             <span>{scheduleMessage || error}</span>
           </Notice.Root>
         ) : null}
-        {saved && !header ? (
+        {showSaved && !header ? (
           <Notice.Root
             intent="success"
             spokenMessage={null}
@@ -300,6 +304,7 @@ export function DocumentForm({
         ) : null}
         <Fields
           fields={fields}
+          collection={collection}
           group={group}
           values={values}
           objects={objects}

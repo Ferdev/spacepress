@@ -10,6 +10,7 @@ import {
 	GlobalsOverview as SharedGlobalsOverview,
 	LoadingState,
 	NewDocumentView as SharedNewDocumentView,
+	collectionListColumns,
 	formatErrorMessage,
 	type CollectionListQuery,
 	type DocumentChangeHandle,
@@ -22,7 +23,6 @@ import {
 import type { View } from '@spacepress-admin/dataviews';
 import { useView } from '@spacepress-admin/views';
 import {
-	defaultListColumns,
 	object,
 	text,
 	type Collection,
@@ -201,16 +201,15 @@ function CollectionTable({ c }: { c: Collection }) {
 	const searchText = text(search.search) ?? '';
 
 	const defaultView = useMemo<View>(() => {
-		const titleField = c.title && c.title in c.columns ? c.title : c.primaryKey;
-		const secondary = defaultListColumns(c, titleField, Boolean(native(c.name)));
+		const { titleField, defaults } = collectionListColumns(c, client.role, Boolean(native(c.name)));
 		return {
 			type: 'table',
 			titleField,
-			fields: secondary,
+			fields: defaults,
 			perPage: 20,
 			sort: { field: c.primaryKey, direction: 'desc' },
 		};
-	}, [c]);
+	}, [c, client.role]);
 
 	const { view: savedView, updateView, isModified, resetToDefault } = useView({
 		kind: 'spCollection',

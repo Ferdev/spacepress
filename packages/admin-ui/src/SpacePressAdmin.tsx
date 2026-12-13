@@ -1,3 +1,4 @@
+import { buttonProps } from "./components/buttonProps.js";
 import { brush, chevronRight, grid, pencil, plus, postList, settings } from "@wordpress/icons";
 import { Button, Icon, Link, LinkButton, Popover, Stack } from "@wordpress/ui";
 import type { MouseEvent, ReactNode } from "react";
@@ -78,7 +79,7 @@ export function AdminActions({ actions, label, ...navigation }: Navigation & { a
   if (!first) return null;
   if (actions.length === 1) {
     return (
-      <LinkButton variant="unstyled" className="sp-home-new" {...linkProps(first.path, navigation)}>
+      <LinkButton {...buttonProps("primary", "default", "sp-home-new")} {...linkProps(first.path, navigation)}>
         <Icon icon={plus} size={20} aria-hidden />
         {first.label}
       </LinkButton>
@@ -86,7 +87,7 @@ export function AdminActions({ actions, label, ...navigation }: Navigation & { a
   }
   return (
     <Popover.Root>
-      <Popover.Trigger render={<Button className="sp-home-new" variant="unstyled" />}>
+      <Popover.Trigger render={<Button {...buttonProps("primary", "default", "sp-home-new")} />}>
         <Icon icon={plus} size={20} aria-hidden />
         {label}
       </Popover.Trigger>

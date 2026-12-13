@@ -2,6 +2,7 @@ import { calendar } from "@wordpress/icons";
 import { Button, Calendar, Field, Icon, InputControl, Popover } from "@wordpress/ui";
 import { useId, useState } from "react";
 
+import { buttonProps } from "./buttonProps.js";
 import type { Column } from "../model.js";
 
 const display = new Intl.DateTimeFormat(undefined, {
@@ -75,8 +76,7 @@ export function DateTimeField({
           render={
             <Button
               type="button"
-              tone="neutral"
-              className="sp-ui-btn sp-ui-btn-secondary sp-ui-datetime-trigger"
+              {...buttonProps("secondary", "default", "sp-ui-datetime-trigger")}
             />
           }
         >
@@ -118,8 +118,7 @@ export function DateTimeField({
             {value && !column.required && (
               <Button
                 type="button"
-                tone="neutral"
-                className="sp-ui-btn sp-ui-btn-secondary"
+                {...buttonProps("secondary")}
                 onClick={() => {
                   onChange(null);
                   setOpen(false);
@@ -130,7 +129,7 @@ export function DateTimeField({
             )}
             <Button
               type="button"
-              className="sp-ui-btn sp-ui-btn-primary"
+              {...buttonProps("primary")}
               disabled={!next || Boolean(invalid)}
               onClick={() => {
                 if (!next || invalid) return;
