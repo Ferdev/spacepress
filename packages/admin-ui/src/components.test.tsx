@@ -75,6 +75,8 @@ const NOTES: Collection = {
 
 describe("@spacepress/admin-ui components", () => {
   test("Fields renders searchable ARIA combobox for references and clears selection", async () => {
+    const reset = Promise.withResolvers<AdminResponse>();
+    let waitForReset = false;
     const client = makeClient((req) => {
       if (req.path === "/spacepress/v1") {
         return {
@@ -98,12 +100,10 @@ describe("@spacepress/admin-ui components", () => {
         };
       }
       if (req.path.startsWith("/spacepress/v1/authors?")) {
-        const rows = req.path.includes("Ada")
-          ? [{ id: 42, name: "Ada Lovelace" }]
-          : [
-              { id: 42, name: "Ada Lovelace" },
-              { id: 7, name: "Grace Hopper" },
-            ];
+        if (waitForReset && !req.path.includes("where=")) return reset.promise;
+        const rows = req.path.includes("Grace")
+          ? [{ id: 7, name: "Grace Hopper" }]
+          : [{ id: 42, name: "Ada Lovelace" }];
         return { status: 200, headers: {}, body: { data: rows } };
       }
       return { status: 404, headers: {}, body: {} };
@@ -144,12 +144,19 @@ describe("@spacepress/admin-ui components", () => {
     await user.keyboard("{Control>}a{/Control}Grace");
     const replacement = await screen.findByRole("option", { name: "Grace Hopper" });
     expect(combo).toHaveValue("Grace");
+    waitForReset = true;
     await user.click(replacement);
     expect(combo).toHaveValue("Grace Hopper");
     expect(JSON.parse(screen.getByTestId("values").textContent ?? "").authorId).toBe(7);
 
+    // The chosen author is outside the unfiltered first page.
+    await act(async () => {
+      reset.resolve({ status: 200, headers: {}, body: { data: [{ id: 42, name: "Ada Lovelace" }] } });
+    });
     const clear = screen.getByRole("button", { name: "Clear Author Id" });
     await user.click(combo);
+    await screen.findByRole("option", { name: "Ada Lovelace" });
+    expect(combo).toHaveValue("Grace Hopper");
     await user.keyboard("{Control>}a{/Control}Ada");
     expect(combo).toHaveValue("Ada");
     await user.click(clear);
