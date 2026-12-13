@@ -88,6 +88,20 @@ title: Grid example
   await viewer.close();
 
   const page = await visit('admin');
+  const edit = page.getByRole('link', { name: 'Edit', exact: true });
+  await expect(edit).toHaveAttribute('href', /return=%2Fabout%2F/);
+  const aboutEditor = await edit.getAttribute('href');
+  await page.evaluate(() => {
+    history.pushState(null, '', '/grid/');
+    document.dispatchEvent(new CustomEvent('sp:navigated'));
+  });
+  await expect(edit).toHaveAttribute('href', /return=%2Fgrid%2F/);
+  const gridEditor = await edit.getAttribute('href');
+  await page.goBack();
+  await expect(edit).toHaveAttribute('href', aboutEditor);
+  await page.goForward();
+  await expect(edit).toHaveAttribute('href', gridEditor);
+
   await page.goto(url + '/about/?section=slides');
   await page.getByText('Mission', { exact: true }).evaluate((node) => node.closest('.slide').scrollIntoView());
   await page.getByRole('link', { name: 'Edit', exact: true }).click();
@@ -132,7 +146,10 @@ title: Grid example
   await host.getByRole('button', { name: 'Exit', exact: true }).click();
   await nav.getByRole('button', { name: 'Create page from this' }).click();
   const dialog = host.getByRole('dialog');
-  await dialog.getByRole('textbox', { name: 'Page title' }).fill('Another deck');
+  const title = dialog.getByRole('textbox', { name: 'Page title' });
+  await title.click();
+  await title.fill('Another deck');
+  await expect(title).toHaveValue('Another deck');
   await dialog.getByRole('button', { name: 'Create draft' }).click();
   const link = dialog.getByRole('link', { name: 'Open draft in a new tab' });
   const popup = page.context().waitForEvent('page');

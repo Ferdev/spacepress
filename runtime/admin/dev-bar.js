@@ -115,5 +115,6 @@
 	// A dev site may be rebuilding. A failed lookup simply leaves the toolbar empty.
 	const update = () => refresh().catch( () => {} );
 	document.addEventListener( 'sp:navigated', update );
+	window.addEventListener( 'popstate', update );
 	update();
 } )();
