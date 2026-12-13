@@ -1,10 +1,12 @@
 /*
  * @spacepress/admin-ui — shared WordPress Design System theme.
  * Resolve host overrides before Spacefast roles and standalone defaults.
- * Portal popups carry .sp-ui-root. The standalone shell owns its document,
- * but the Gutenberg content canvas is a separate document.
+ * The chip selector is the only control without a popup slot. Scope its
+ * portaled WPDS provider to the open multi-select, including empty results.
+ * Other popups carry .sp-ui-root. Gutenberg's canvas has its own document.
  */
-:where(.sp-ui-root, html:has(> body.spacepress-admin)) {
+:where(.sp-ui-root, html:has(> body.spacepress-admin)),
+:where(body:has(.sp-ui-chip-select [aria-expanded="true"]) [data-wpds-corner-radius]:has([aria-multiselectable="true"])) {
   --sp-bg: var(--sp-admin-background, var(--background, light-dark(#fff, #141414)));
   --sp-fg: var(--sp-admin-foreground, var(--foreground, light-dark(#141414, #fff)));
   --sp-muted: var(--sp-admin-muted, var(--muted, light-dark(#1414140f, #ffffff1a)));
@@ -91,6 +93,7 @@
    providers (including portals). Override just those semantic tokens here.
    WPDS still owns interaction, loading, focus and forced-color rules. */
 :is(.sp-ui-root, html:has(> body.spacepress-admin)),
+:where(body:has(.sp-ui-chip-select [aria-expanded="true"]) [data-wpds-corner-radius]:has([aria-multiselectable="true"])),
 :is(.sp-ui-root, html:has(> body.spacepress-admin)) [data-wpds-corner-radius] {
   --wpds-typography-font-family-body: var(--sp-font-sans);
   --wpds-typography-font-family-heading: var(--sp-font-sans);
@@ -151,13 +154,25 @@
   --wpds-color-foreground-interactive-error-strong-active: var(--sp-destructive-fg) !important;
   --wpds-color-foreground-interactive-error-strong-disabled: var(--sp-muted-fg) !important;
   --wpds-color-background-surface-success: var(--sp-success-soft) !important;
+  --wpds-color-background-surface-success-weak: var(--sp-success-soft) !important;
+  --wpds-color-stroke-surface-success: var(--sp-success-soft) !important;
   --wpds-color-foreground-content-success: var(--sp-success-text) !important;
+  --wpds-color-foreground-content-success-weak: var(--sp-success-text) !important;
   --wpds-color-background-surface-warning: var(--sp-warning-soft) !important;
+  --wpds-color-background-surface-warning-weak: var(--sp-warning-soft) !important;
+  --wpds-color-stroke-surface-warning: var(--sp-warning-soft) !important;
   --wpds-color-foreground-content-warning: var(--sp-warning-text) !important;
+  --wpds-color-foreground-content-warning-weak: var(--sp-warning-text) !important;
   --wpds-color-background-surface-info: var(--sp-info-soft) !important;
+  --wpds-color-background-surface-info-weak: var(--sp-info-soft) !important;
+  --wpds-color-stroke-surface-info: var(--sp-info-soft) !important;
   --wpds-color-foreground-content-info: var(--sp-info-text) !important;
+  --wpds-color-foreground-content-info-weak: var(--sp-info-text) !important;
   --wpds-color-background-surface-error: var(--sp-destructive-soft) !important;
+  --wpds-color-background-surface-error-weak: var(--sp-destructive-soft) !important;
+  --wpds-color-stroke-surface-error: var(--sp-destructive-soft) !important;
   --wpds-color-foreground-content-error: var(--sp-destructive-text) !important;
+  --wpds-color-foreground-content-error-weak: var(--sp-destructive-text) !important;
 }
 
 .sp-ui-root *,

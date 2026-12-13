@@ -1701,7 +1701,7 @@ var Bre=Object.create;var Q0=Object.defineProperty;var zre=Object.getOwnProperty
     margin-left: 8px;
   }
 }
-`)),document.head.appendChild(e)}if(!document.head.querySelector("style[data-wp-hash='06d5b60d6d']")){let e=document.createElement("style");e.setAttribute("data-wp-hash","06d5b60d6d"),e.appendChild(document.createTextNode(`:where(.sp-ui-root, html:has( > body.spacepress-admin)) {
+`)),document.head.appendChild(e)}if(!document.head.querySelector("style[data-wp-hash='8e6b05c636']")){let e=document.createElement("style");e.setAttribute("data-wp-hash","8e6b05c636"),e.appendChild(document.createTextNode(`:where(.sp-ui-root, html:has( > body.spacepress-admin)), :where(body:has(.sp-ui-chip-select [aria-expanded="true"]) [data-wpds-corner-radius]:has([aria-multiselectable="true"])) {
   --sp-bg: var(--sp-admin-background, var(--background, light-dark(#fff, #141414)));
   --sp-fg: var(--sp-admin-foreground, var(--foreground, light-dark(#141414, #fff)));
   --sp-muted: var(--sp-admin-muted, var(--muted, light-dark(#1414140f, #ffffff1a)));
@@ -1777,7 +1777,7 @@ var Bre=Object.create;var Q0=Object.defineProperty;var zre=Object.getOwnProperty
   color-scheme: light;
 }
 
-:is(.sp-ui-root, html:has( > body.spacepress-admin)), :is(.sp-ui-root, html:has( > body.spacepress-admin)) [data-wpds-corner-radius] {
+:is(.sp-ui-root, html:has( > body.spacepress-admin)), :where(body:has(.sp-ui-chip-select [aria-expanded="true"]) [data-wpds-corner-radius]:has([aria-multiselectable="true"])), :is(.sp-ui-root, html:has( > body.spacepress-admin)) [data-wpds-corner-radius] {
   --wpds-typography-font-family-body: var(--sp-font-sans);
   --wpds-typography-font-family-heading: var(--sp-font-sans);
   --wpds-typography-font-size-md: 14px;
@@ -1834,13 +1834,25 @@ var Bre=Object.create;var Q0=Object.defineProperty;var zre=Object.getOwnProperty
   --wpds-color-foreground-interactive-error-strong-active: var(--sp-destructive-fg) !important;
   --wpds-color-foreground-interactive-error-strong-disabled: var(--sp-muted-fg) !important;
   --wpds-color-background-surface-success: var(--sp-success-soft) !important;
+  --wpds-color-background-surface-success-weak: var(--sp-success-soft) !important;
+  --wpds-color-stroke-surface-success: var(--sp-success-soft) !important;
   --wpds-color-foreground-content-success: var(--sp-success-text) !important;
+  --wpds-color-foreground-content-success-weak: var(--sp-success-text) !important;
   --wpds-color-background-surface-warning: var(--sp-warning-soft) !important;
+  --wpds-color-background-surface-warning-weak: var(--sp-warning-soft) !important;
+  --wpds-color-stroke-surface-warning: var(--sp-warning-soft) !important;
   --wpds-color-foreground-content-warning: var(--sp-warning-text) !important;
+  --wpds-color-foreground-content-warning-weak: var(--sp-warning-text) !important;
   --wpds-color-background-surface-info: var(--sp-info-soft) !important;
+  --wpds-color-background-surface-info-weak: var(--sp-info-soft) !important;
+  --wpds-color-stroke-surface-info: var(--sp-info-soft) !important;
   --wpds-color-foreground-content-info: var(--sp-info-text) !important;
+  --wpds-color-foreground-content-info-weak: var(--sp-info-text) !important;
   --wpds-color-background-surface-error: var(--sp-destructive-soft) !important;
+  --wpds-color-background-surface-error-weak: var(--sp-destructive-soft) !important;
+  --wpds-color-stroke-surface-error: var(--sp-destructive-soft) !important;
   --wpds-color-foreground-content-error: var(--sp-destructive-text) !important;
+  --wpds-color-foreground-content-error-weak: var(--sp-destructive-text) !important;
 }
 
 .sp-ui-root *, .sp-ui-root :before, .sp-ui-root :after {

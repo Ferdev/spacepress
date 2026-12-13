@@ -185,6 +185,10 @@ describe("@spacepress/admin-ui components", () => {
     await user.click(await screen.findByRole("option", { name: "published" }));
     expect(screen.getByRole("combobox", { name: "Status" })).toHaveTextContent("published");
     const tags = screen.getByRole("combobox", { name: "Tags" });
+    await user.type(tags, "missing");
+    expect(await screen.findByText("No results found.")).toBeVisible();
+    expect(tags).toHaveAttribute("aria-expanded", "true");
+    await user.clear(tags);
     await user.type(tags, "gui");
     await user.click(await screen.findByRole("option", { name: "guide" }));
     await user.keyboard("{Escape}");

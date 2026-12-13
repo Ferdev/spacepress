@@ -13,7 +13,15 @@ import {
   Popover,
   Tabs,
 } from "@wordpress/ui";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type AnchorHTMLAttributes,
+  type ReactNode,
+} from "react";
 
 import { buttonProps } from "./buttonProps.js";
 import { formatErrorMessage, type ListResult, type SpacepressAdminClient } from "../client.js";
@@ -48,6 +56,8 @@ export type CollectionListProps = {
   onEdit: (row: Row) => void;
   /** Optional href builder for row title links (enables native link navigation & open-in-new-tab). */
   getRowHref?: (row: Row) => string | undefined;
+  /** Mounted in the open menu when the list response has no public link. */
+  renderRowView?: (row: Row) => ReactNode;
   /** Optional controlled visible secondary columns (for persisted table view preferences). */
   visibleColumns?: string[];
   onVisibleColumnsChange?: (columns: string[]) => void;
@@ -350,14 +360,34 @@ function ListSearch({
   );
 }
 
+/** Keep focus and the position of Delete stable while the host resolves the address. */
+export function CollectionViewMenuItem(
+  { loading, ...props }: Pick<AnchorHTMLAttributes<HTMLAnchorElement>, "href" | "onClick" | "rel"> & {
+    loading?: boolean;
+  },
+) {
+  return (
+    <Menu.LinkItem
+      rel="noopener noreferrer"
+      {...props}
+      openInNewTab={Boolean(props.href)}
+      aria-disabled={!props.href || undefined}
+      aria-busy={loading}
+      title={!props.href && !loading ? "Page unavailable" : undefined}
+    >
+      <Menu.ItemLabel>View</Menu.ItemLabel>
+    </Menu.LinkItem>
+  );
+}
+
 function RowActions({
   title,
-  link,
+  view,
   onEdit,
   onDelete,
 }: {
   title: string;
-  link?: string;
+  view: ReactNode;
   onEdit: () => void;
   onDelete?: (trigger: HTMLButtonElement | null) => void;
 }) {
@@ -378,11 +408,7 @@ function RowActions({
         <Menu.Item onClick={onEdit}>
           <Menu.ItemLabel>Edit</Menu.ItemLabel>
         </Menu.Item>
-        {link && (
-          <Menu.LinkItem href={link} openInNewTab rel="noopener noreferrer">
-            <Menu.ItemLabel>View</Menu.ItemLabel>
-          </Menu.LinkItem>
-        )}
+        {view}
         {onDelete && (
           <>
             <Menu.Separator />
@@ -421,6 +447,7 @@ export function CollectionListView({
   onCreate,
   onEdit,
   getRowHref,
+  renderRowView,
   visibleColumns,
   onVisibleColumnsChange,
   onResetView,
@@ -831,6 +858,7 @@ export function CollectionListView({
                   const checked = selected.has(id);
                   const titleText = formatCellText(row[titleField]);
                   const href = safeHref(getRowHref?.(row));
+                  const link = client.viewLink(c, row);
                   return (
                     <tr key={id}>
                       {canDelete ? (
@@ -887,7 +915,7 @@ export function CollectionListView({
                       <td>
                         <RowActions
                           title={titleText === "—" ? `${singular} #${id}` : titleText}
-                          link={client.viewLink(c, row)}
+                          view={link ? <CollectionViewMenuItem href={link} /> : renderRowView?.(row)}
                           onEdit={() => onEdit(row)}
                           onDelete={canDelete ? (trigger) => openConfirmDelete([row], trigger) : undefined}
                         />

@@ -848,7 +848,7 @@ function FieldInput({
       const item = (name: string) => ({ label: name, value: name });
       return (
         <SearchableChipSelectControl
-          className="sp-ui-field"
+          className="sp-ui-field sp-ui-chip-select"
           label={c.label}
           description={c.help}
           disabled={disabled}
