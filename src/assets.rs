@@ -711,6 +711,37 @@ pub(crate) fn require_frontend_styles(program: &crate::loader::Program, present:
     Ok(())
 }
 
+/// Source capture cannot run the project's React build. Only the islands in the compiled
+/// schema matter here: an older frontend manifest may still list removed components.
+pub(crate) fn require_react_islands(schema: &crate::schema::Schema, present: impl Fn(&str) -> bool) -> Result<()> {
+    for (name, island) in &schema.react_islands {
+        let missing = |message: String| {
+            Diag::new(Span::NONE, format!("React island `{name}` {message}"))
+                .help(
+                    "Run `spacepress frontend` in the project with spacepress.config.ts before capturing sources. \
+                     Include the generated react-islands.json and public/spacepress-islands/ files.",
+                )
+                .code(crate::diag::Code::Import)
+        };
+        if island.scripts.iter().all(|src| src.trim().is_empty()) {
+            return Err(missing("has no browser script".into()));
+        }
+        let scripts = island.scripts.iter().chain(&island.block_scripts);
+        let links = island.links.iter().chain(&island.block_links).map(|link| &link.href);
+        for url in scripts.chain(links) {
+            if !url.starts_with("/spacepress-islands/") {
+                continue;
+            }
+            let path = &url[1..];
+            let file = path.split_once(['?', '#']).map_or(path, |(file, _)| file);
+            if !present(file) {
+                return Err(missing(format!("requires missing file public/{file}")));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The stylesheets a route links: every CSS and CSS-module asset its layouts and page reach
 /// through imports, each once, dependencies before the module that imports them and in import
 /// order (as a bundler orders them), the root layout's first.
