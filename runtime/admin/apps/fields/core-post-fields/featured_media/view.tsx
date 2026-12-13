@@ -36,5 +36,5 @@ export const FeaturedImageView = ({ item, config }: DataViewRenderFieldProps<Pos
 		);
 	}
 
-	return <span className="fields-controls__featured-image-placeholder" />;
+	return <span className="fields-controls__featured-image-placeholder" data-empty={mediaId ? undefined : ''} />;
 };
