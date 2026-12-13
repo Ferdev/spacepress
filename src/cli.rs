@@ -83,11 +83,12 @@ pub fn help() -> String {
     out
 }
 
-/// `usage: first <name> <args>` for every table row whose name starts with `name`.
-fn usage(name: &str) -> Option<String> {
-    let lines: Vec<String> = table()
-        .into_iter()
-        .filter(|e| e.name == name || e.name.starts_with(&format!("{name} ")))
+/// `usage: spacepress <name> <args>` for every row in `entries` whose name starts with `name`.
+fn usage_in(entries: &[Entry], name: &str) -> Option<String> {
+    let prefix = format!("{name} ");
+    let lines: Vec<String> = entries
+        .iter()
+        .filter(|e| e.name == name || e.name.starts_with(&prefix))
         .map(|e| {
             format!("usage: spacepress {} {}", e.name, e.args)
                 .trim_end()
@@ -95,6 +96,58 @@ fn usage(name: &str) -> Option<String> {
         })
         .collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// `usage: first <name> <args>` for every table row whose name starts with `name`.
+fn usage(name: &str) -> Option<String> {
+    usage_in(&table(), name)
+}
+
+/// `spacepress help <name>`'s text: the usage lines, and for `add` its modules.
+fn usage_text(name: &str, text: String) -> String {
+    if name == "add" {
+        format!("{text}\n{}", crate::commands::add::modules())
+    } else {
+        format!("{text}\n")
+    }
+}
+
+/// `spacepress <command> [subcommand] ... --help` (or `-h`) for a build command: the text
+/// `spacepress help <command>` prints. Site commands and `wp` forward their arguments, so WP-CLI
+/// answers their `--help`; nothing after `--` is read.
+fn command_help(command: &str, rest: &[String]) -> Option<String> {
+    if !rest
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
+        return None;
+    }
+    let entries = table();
+    let subcommand = rest.first().filter(|word| !word.starts_with('-'));
+    let names = subcommand
+        .map(|word| format!("{command} {word}"))
+        .into_iter()
+        .chain([command.to_string()]);
+    for name in names {
+        let Some(text) = usage_in(&entries, &name) else {
+            continue;
+        };
+        // An exact row decides the group (`abilities` is a site command, `abilities pull` a build
+        // one); otherwise the rows the name starts (`styles` → `styles pull`).
+        let build = match entries.iter().find(|e| e.name == name) {
+            Some(entry) => entry.group == "build",
+            None => {
+                let prefix = format!("{name} ");
+                entries
+                    .iter()
+                    .filter(|e| e.name.starts_with(&prefix))
+                    .all(|e| e.group == "build")
+            }
+        };
+        return build.then(|| usage_text(&name, text));
+    }
+    None
 }
 
 fn usage_error(command: &str, message: impl std::fmt::Display) -> String {
@@ -216,13 +269,16 @@ pub fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let rest = argv.split_off(1);
+    if let Some(text) = command_help(&command, &rest) {
+        print!("{text}");
+        return ExitCode::SUCCESS;
+    }
     match command.as_str() {
         "help" | "--help" | "-h" => {
             match rest.first() {
                 None => print!("{}", help()),
                 Some(name) => match usage(&rest.join(" ")).or_else(|| usage(name)) {
-                    Some(text) if name == "add" => print!("{text}\n{}", crate::commands::add::modules()),
-                    Some(text) => println!("{text}"),
+                    Some(text) => print!("{}", usage_text(name, text)),
                     None => {
                         eprint!("no command {name}\n{}", help());
                         return ExitCode::from(2);

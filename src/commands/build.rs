@@ -868,10 +868,11 @@ pub(super) fn run(args: &crate::cli::Args) -> ExitCode {
     for w in &built.warnings {
         eprintln!("warning: this migration {w}");
     }
-    if !args.quiet {
-        for h in built.hints.iter().chain(&agent_files) {
-            eprintln!("hint: {h}");
-        }
+    if args.quiet {
+        return ExitCode::SUCCESS;
+    }
+    for h in built.hints.iter().chain(&agent_files) {
+        eprintln!("hint: {h}");
     }
     let shown = out.strip_prefix(&project).unwrap_or(&out).display().to_string();
     let ledger = built.layout.migrations();

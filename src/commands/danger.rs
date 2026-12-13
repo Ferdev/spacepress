@@ -31,6 +31,14 @@ pub(crate) fn cli(rest: &[String]) -> ExitCode {
 /// Inspects `sp/_generated/migrations/*/ops.json` locally and reports whether the app opted into
 /// `spacepress/danger`, along with retired columns and tables eligible for phase-2 cleanup.
 pub(crate) fn local_plan(rest: &[String]) -> ExitCode {
+    if rest
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == "--help" || a == "-h")
+    {
+        println!("usage: spacepress danger plan [dir] [--json]");
+        return ExitCode::SUCCESS;
+    }
     let mut project = PathBuf::from(".");
     let mut as_json = false;
     for a in rest {
