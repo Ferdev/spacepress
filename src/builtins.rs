@@ -249,7 +249,6 @@ pub const CONTRACTS: &[(&str, &[&str], Contract)] = &[
     ("spacepress", &["collection", "table"], overload("fields: object, options?: object", arity(1, 2), None, None)),
     ("spacepress", &["extend"], overload("target: \"posts\" | \"pages\" | \"users\", options?: object", arity(1, 2), None, None)),
     ("spacepress", &["global"], overload("fields: object, options?: object", arity(1, 3), None, None)),
-    ("spacepress", &["fields"], overload("fields: object", arity(1, 1), None, None)),
     ("spacepress", &["defineRelations"], overload("schema: object, relations: function", arity(2, 2), None, None)),
     ("spacepress", &["ref"], overload("kind: Collection | () => Collection", arity(1, 1), None, None)),
     ("spacepress", &["store"], overload("options: object", arity(1, 1), None, None)),

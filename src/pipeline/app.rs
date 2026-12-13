@@ -1742,19 +1742,9 @@ fn search_fields(
     ev: &mut eval::Evaluator,
     ext: &mut extract::Extracted,
 ) -> Result<AppSearch, Diag> {
-    let Value::Object(fields) = v else {
-        return Err(Diag::new(span, "`search` must be an object of fields")
-            .help("write `export const search = { page: integer().default(1), q: text() }`"));
-    };
     let mut out = indexmap::IndexMap::new();
-    for (name, f) in fields.borrow().iter() {
-        let Value::Column(b) = f else {
-            return Err(
-                Diag::new(span, format!("search field `{name}` is {}, not a field", f.describe()))
-                    .help("describe search params with integer(), text(), boolean(), select([...])"),
-            );
-        };
-        let col = extract::input_column(name, b, ev, ext)?;
+    for (name, b) in ev.fields_object(v, span, "`search` must be an object of fields")? {
+        let col = extract::input_column(&name, &b, ev, ext)?;
         if !matches!(
             col.ty,
             crate::schema::ColType::Integer
@@ -1773,7 +1763,7 @@ fn search_fields(
             )
             .help("use integer(), number(), text(), boolean(), date() or select([...])"));
         }
-        out.insert(name.clone(), col);
+        out.insert(name, col);
     }
     Ok(AppSearch { fields: out })
 }

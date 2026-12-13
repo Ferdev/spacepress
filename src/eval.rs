@@ -297,7 +297,6 @@ pub const SP_EXPORTS: &[&str] = &[
     "taxonomy",
     "global",
     "files",
-    "fields",
     "extend",
     "f",
     "defineConfig",
@@ -383,7 +382,6 @@ const SERVER_TYPES: &[&str] = &[
 ];
 /// Type-only exports of `"first"`: importable, erased.
 const SP_TYPES: &[&str] = &[
-    "InferFields",
     "InferSelectModel",
     "InferInsertModel",
     "Config",
@@ -3249,7 +3247,7 @@ impl<'p> Evaluator<'p> {
                     Some(fv) => self.fields_object(
                         fv,
                         self.key_span(opts_val, "fields").unwrap_or(span),
-                        "`extend()` `fields` must be an object of `f.*` field builders",
+                        "`extend()` `fields` must be an object of field builders or columns",
                     )?,
                 };
                 let mut rest = IndexMap::new();
@@ -3441,7 +3439,6 @@ impl<'p> Evaluator<'p> {
             Builtin::DefineConfig => Some("defineConfig"),
             Builtin::DefineStyle => Some("defineStyle"),
             Builtin::Env => Some("env"),
-            Builtin::Fields => Some("fields"),
             Builtin::Files => Some("files"),
             Builtin::Job => Some("job"),
             Builtin::Query => Some("query"),
@@ -3491,24 +3488,11 @@ impl<'p> Evaluator<'p> {
                     Value::Undef if *kind == StorageKind::Taxonomy => Value::object(IndexMap::new()),
                     v => v,
                 };
-                let Value::Object(cols) = &cols_val else {
-                    return err(span, format!("{}() needs an object of fields first", kind.builder()));
-                };
-                let mut columns = IndexMap::new();
-                for (k, v) in cols.borrow().iter() {
-                    match v {
-                        Value::Column(c) => {
-                            columns.insert(k.clone(), c.clone());
-                        }
-                        other => {
-                            return err_help(
-                                self.key_span(&cols_val, k).unwrap_or(span),
-                                format!("column `{k}` is {}, not a column", other.describe()),
-                                "columns are built with integer(), text(), boolean(), ...",
-                            );
-                        }
-                    }
-                }
+                let mut columns = self.fields_object(
+                    &cols_val,
+                    span,
+                    &format!("{}() needs an object of fields first", kind.builder()),
+                )?;
                 // Every kind with rows has the integer `id`; declaration and reference evaluation see the same one.
                 if let Some(authored) = columns.get("id") {
                     return err_help(
@@ -3629,12 +3613,6 @@ impl<'p> Evaluator<'p> {
             ),
             Builtin::DefineConfig => Ok(arg(0)),
             Builtin::DefineStyle => Ok(arg(0)),
-            Builtin::Fields => {
-                let fields = self.reusable_fields(&arg(0), span)?;
-                Ok(Value::object(
-                    fields.into_iter().map(|(k, c)| (k, Value::Column(c))).collect(),
-                ))
-            }
             Builtin::AdminScreen => match arg(0) {
                 config @ Value::Object(_) => {
                     let value = Value::Screen(Rc::new(ActionVal::object(config, span)));
@@ -3921,9 +3899,14 @@ impl<'p> Evaluator<'p> {
 
     /// Reuse a column's value constraints without copying its storage identity,
     /// indexes, relations, access policy or editor configuration to another owner.
-    pub fn reusable_fields(&self, v: &Value, span: Span) -> Result<IndexMap<String, Rc<ColBuilder>>, Diag> {
+    pub(crate) fn fields_object(
+        &self,
+        v: &Value,
+        span: Span,
+        what: &str,
+    ) -> Result<IndexMap<String, Rc<ColBuilder>>, Diag> {
         let Value::Object(o) = v else {
-            return Err(Diag::new(span, "expected an object of fields").help("use fields({ title: f.text() })"));
+            return Err(Diag::new(span, what));
         };
         let mut out = IndexMap::new();
         for (key, value) in o.borrow().iter() {
@@ -3939,29 +3922,6 @@ impl<'p> Evaluator<'p> {
                 }
             };
             out.insert(key.clone(), field);
-        }
-        Ok(out)
-    }
-
-    /// An object of column builders (collection columns, sub-fields, layouts, global fields).
-    fn fields_object(&self, v: &Value, span: Span, what: &str) -> R<IndexMap<String, Rc<ColBuilder>>> {
-        let Value::Object(o) = v else {
-            return err(span, what.to_string());
-        };
-        let mut out = IndexMap::new();
-        for (k, f) in o.borrow().iter() {
-            match f {
-                Value::Column(c) => {
-                    out.insert(k.clone(), c.clone());
-                }
-                other => {
-                    return err_help(
-                        self.key_span(v, k).unwrap_or(span),
-                        format!("field `{k}` is {}, not a column", other.describe()),
-                        "fields are built with text(), integer(), media(), ...",
-                    );
-                }
-            }
         }
         Ok(out)
     }
@@ -5307,7 +5267,6 @@ impl Evaluator<'_> {
             "taxonomy" => Builtin::Collection(StorageKind::Taxonomy),
             "extend" => Builtin::Extend,
             "f" => Builtin::FieldNamespace,
-            "fields" => Builtin::Fields,
             "files" => Builtin::Files,
             "job" => Builtin::Job,
             "cron" => Builtin::Cron,

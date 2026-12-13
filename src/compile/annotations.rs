@@ -181,16 +181,18 @@ impl Compiler<'_, '_> {
                         return Ok(ty);
                     }
                 }
-                if self.sp_type_import(module, name).as_deref() == Some("InferFields") {
+                if let Some((namespace, mode @ ("infer" | "input"))) = name.split_once('.')
+                    && self.sp_type_import(module, namespace).as_deref() == Some("f")
+                {
                     let [TyAnn::Query(path, qspan)] = args.as_slice() else {
-                        return err(*span, "use InferFields<typeof fieldsName> with a field map");
+                        return err(*span, format!("use {name}<typeof fieldsName> with a field map"));
                     };
                     let value = self.value_from_query(path, *qspan, module)?;
                     // Validate references against the application's buckets. Do not register
                     // another default or validator when a helper names this input type.
                     let mut scratch = Extracted::default();
                     scratch.schema.files.clone_from(&self.schema.files);
-                    let fields = crate::extract::action_fields(
+                    let mut fields = crate::extract::action_fields(
                         &value,
                         *qspan,
                         &Owner::Action(String::new()),
@@ -198,7 +200,12 @@ impl Compiler<'_, '_> {
                         &mut scratch,
                     )?;
                     model_work(&fields, *qspan, &mut self.annotation_steps)?;
-                    return Ok(self.field_input(fields)?.1);
+                    self.input_shapes(&mut fields)?;
+                    return Ok(if mode == "input" {
+                        types::columns_insert(&fields, &types::json_ty)
+                    } else {
+                        types::action_input(&fields, &types::json_ty)
+                    });
                 }
                 if self.sp_type_import(module, name).as_deref() == Some("KindRow") {
                     let [TyAnn::StrLit(key), rest @ ..] = args.as_slice() else {

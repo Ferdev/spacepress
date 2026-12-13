@@ -101,6 +101,13 @@ eq( 'a mixed union accepts its numeric arm', $call( 'previewLabel', array( 'scal
 eq( 'nested insert defaults can be omitted', $call( 'draftLines', array() )[1], array( array( 'title' => 'book' ) ) );
 eq( 'the ability exposes the copied constraint', $schema['properties']['code']['maxLength'] ?? null, 8 );
 
+$copy = array( 'sourceId' => 1, 'code' => 'same' );
+$copies = array( 'primary' => $copy, 'more' => array( $copy ) );
+eq( 'nested caller input may omit defaults and the handler receives them', $call( 'copyLabel', $copies )[1], array( 'tone' => 'plain', 'other' => 'plain', 'before' => 'omitted' ) );
+eq( 'copying a unique column into a second table does not copy its unique index', $call( 'copyLabel', $copies )[0], 200 );
+$copies['more'][0]['code'] = 'too many characters';
+eq( 'nested column references keep their constraints', $call( 'copyLabel', $copies )[1]['pointer'] ?? null, '/more/0/code' );
+
 // ---- structured input is checked against its type; nullable is not optional ------------------------------------
 eq(
 	'a structured input that fits runs',

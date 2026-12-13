@@ -361,8 +361,6 @@ pub enum Builtin {
     Terms,
     /// `f` from `"spacepress"`: field builder namespace (`f.text()`, `f.integer()`, `f.ref()`, ...).
     FieldNamespace,
-    /// A reusable map of field builders and projected column values.
-    Fields,
     /// `extend("posts" | "users" | "pages", options)` from `"spacepress"`.
     Extend,
     /// `wp` from `"spacepress/server/wp"`: WordPress hook registration (`wp.action`, `wp.filter`).
@@ -461,7 +459,11 @@ impl ColBuilder {
         b.storage_name = None;
         b.aliases.clear();
         b.searchable = None;
-        if let Some(fields) = &mut b.fields {
+        for fields in b
+            .fields
+            .iter_mut()
+            .chain(b.layouts.iter_mut().flat_map(|layouts| layouts.values_mut()))
+        {
             for child in fields.values_mut() {
                 *child = child.projected();
             }

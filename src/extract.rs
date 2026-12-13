@@ -1460,19 +1460,9 @@ fn actions(
         let owner = Owner::Action(name.clone());
         let mut input = IndexMap::new();
         if let Some(iv) = cfg.get("input") {
-            let Value::Object(fields) = iv else {
-                return Err(Diag::new(a.span, "`input` must be an object of columns"));
-            };
-            for (field, fv) in fields.borrow().iter() {
-                let fspan = ev.key_span(iv, field).unwrap_or(a.span);
-                let Value::Column(b) = fv else {
-                    return Err(
-                        Diag::new(fspan, format!("input `{field}` is {}, not a column", fv.describe()))
-                            .help("describe inputs with integer(), text(), ..."),
-                    );
-                };
-                let col = column(field, b, &owner, &[], Place::Input, ev, out)?;
-                input.insert(field.clone(), col);
+            for (field, builder) in ev.fields_object(iv, a.span, "`input` must be an object of columns")? {
+                let col = column(&field, &builder, &owner, &[], Place::Input, ev, out)?;
+                input.insert(field, col);
             }
         }
         let Some(Value::Closure(handler)) = cfg.get("handler") else {
@@ -1547,7 +1537,7 @@ pub(crate) fn action_fields(
     out: &mut Extracted,
 ) -> Result<IndexMap<String, Column>> {
     let mut fields = IndexMap::new();
-    for (name, builder) in ev.reusable_fields(value, span)? {
+    for (name, builder) in ev.fields_object(value, span, "expected an object of fields")? {
         let mut field = column(&name, &builder, owner, &[], Place::Input, ev, out)?;
         field.omit = builder.optional && field.default.is_none();
         field.not_null = !field.has_null_default();
@@ -5308,14 +5298,9 @@ fn jobs(
             .get("input")
             .ok_or_else(|| Diag::new(j.span, "job needs input").help("use input: {} when there are no inputs"))?;
         let mut input = IndexMap::new();
-        for (field, value) in object(input_val, j.span, "job input")? {
-            let Value::Column(b) = value else {
-                return Err(Diag::new(j.span, "job input needs columns").help("use text(), integer(), group(), ..."));
-            };
-            input.insert(
-                field.clone(),
-                column(&field, &b, &Owner::Job(name.clone()), &[], Place::Input, ev, out)?,
-            );
+        for (field, builder) in ev.fields_object(input_val, j.span, "job input must be an object of fields")? {
+            let col = column(&field, &builder, &Owner::Job(name.clone()), &[], Place::Input, ev, out)?;
+            input.insert(field, col);
         }
         out.roots.push(Root {
             closure: handler.clone(),

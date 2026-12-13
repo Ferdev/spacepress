@@ -60,10 +60,7 @@ impl Compiler<'_, '_> {
         (out, errors)
     }
 
-    pub(super) fn field_input(
-        &mut self,
-        mut columns: IndexMap<String, Column>,
-    ) -> Result<(IndexMap<String, Column>, Ty)> {
+    fn field_input(&mut self, mut columns: IndexMap<String, Column>) -> Result<(IndexMap<String, Column>, Ty)> {
         self.input_shapes(&mut columns)?;
         let ty = types::action_input(&columns, &types::json_ty);
         Ok((columns, ty))
@@ -71,7 +68,7 @@ impl Compiler<'_, '_> {
 
     /// JSON fields on an action are untrusted wire values. Give them the same
     /// runtime shape check as a handler parameter with the same annotation.
-    fn input_shapes(&mut self, columns: &mut IndexMap<String, Column>) -> Result<()> {
+    pub(super) fn input_shapes(&mut self, columns: &mut IndexMap<String, Column>) -> Result<()> {
         for col in columns.values_mut() {
             if let Some(fields) = &mut col.fields {
                 self.input_shapes(fields)?;

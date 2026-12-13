@@ -1,4 +1,4 @@
-import { query, mutation, job, cron, table, f, fields, files, type InferFields, type InferInsertModel } from "spacepress";
+import { query, mutation, job, cron, table, f, files, type InferInsertModel } from "spacepress";
 import { HttpError } from "spacepress/server";
 
 export const notes = table({ title: f.text(), stamped: f.text().optional() }, { access: { read: "anyone" } });
@@ -42,10 +42,10 @@ export const tag = mutation({ access: "anyone", rateLimit: false },
     `${who.name}:${tags.join(",")}:${note ?? "none"}`);
 
 // A table and an action share validation. Storage identity and indexes are local to the table.
-const labelFields = fields({
+const labelFields = {
   label: f.text().min(2).max(12).pattern(/^[a-z]+$/).validate((value) => value === "reserved" ? "Reserved label" : true),
   tone: f.select(["plain", "loud"]).default("plain"),
-});
+};
 export const labels = table({
   ...labelFields,
   code: f.text().max(8).unique(),
@@ -54,7 +54,7 @@ export const labels = table({
 });
 export const pdfs = files({ accept: ["application/pdf"], maxBytes: 12345 });
 
-const previewFields = fields({
+const previewFields = {
   id: labels.id,
   code: labels.code,
   ...labelFields,
@@ -65,9 +65,9 @@ const previewFields = fields({
   attachment: f.file(pdfs).optional(),
   scale: f.json<"auto" | number>().optional(),
   meta: f.group({ tags: f.json<string[]>(), comment: f.text().optional() }),
-});
+};
 
-function previewText(input: InferFields<typeof previewFields>) {
+function previewText(input: f.infer<typeof previewFields>) {
   return (input.prefix ?? "") + input.label + ":" + input.tone;
 }
 
@@ -86,3 +86,22 @@ function draft(input: InferInsertModel<typeof labels>) {
 
 export const draftLines = query({ access: "anyone" },
   () => draft({ code: "abc", label: "hello", lines: [{ title: "book" }] }));
+
+// The same selected columns can be stored, nested and sent to a handler.
+const labelCopy = { sourceId: labels.id, code: labels.code, tone: labels.tone };
+export const labelCopies = table(labelCopy);
+const copyInput = { primary: f.group(labelCopy), more: f.repeater(labelCopy) };
+
+function unsent(input: f.input<typeof copyInput>) {
+  return input.primary.tone ?? "omitted";
+}
+
+export const copyLabel = mutation({ access: "anyone", input: copyInput },
+  async ({ db }, { primary, more }) => {
+    const row = await db.system.labelCopies.create(primary);
+    return {
+      tone: row.tone,
+      other: more[0]?.tone ?? "none",
+      before: unsent({ primary: { sourceId: 1, code: "draft" }, more: [] }),
+    };
+  });
