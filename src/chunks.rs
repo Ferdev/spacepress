@@ -190,7 +190,7 @@ pub(crate) fn split(schema: &Schema, functions_php: &str, force: bool) -> Option
             let item_owner = item
                 .name
                 .as_deref()
-                .map(|n| n.strip_suffix("__body").unwrap_or(n))
+                .map(|n| n.strip_suffix("__body").or_else(|| n.strip_suffix("__sync")).unwrap_or(n))
                 .and_then(|base| exclusive_owner.get(base))
                 .cloned();
             for cand in &candidates {
@@ -222,7 +222,10 @@ pub(crate) fn split(schema: &Schema, functions_php: &str, force: bool) -> Option
         if item.is_function
             && let Some(name) = &item.name
         {
-            let base = name.strip_suffix("__body").unwrap_or(name.as_str());
+            let base = name
+                .strip_suffix("__body")
+                .or_else(|| name.strip_suffix("__sync"))
+                .unwrap_or(name.as_str());
             if let Some(route_id) = exclusive_owner.get(base) {
                 route_buckets.entry(route_id.clone()).or_default().push(item);
                 continue;

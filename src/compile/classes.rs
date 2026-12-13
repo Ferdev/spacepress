@@ -565,6 +565,9 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 instance.clone()
             };
             let closure = Rc::new(Closure::new(f.clone(), env.clone()));
+            if f.is_async && !f.is_generator && !javascript {
+                self.async_lowering.needs_promise_wrapper.insert(helper.clone());
+            }
             self.compile_function(
                 &closure,
                 &helper,
@@ -802,6 +805,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
         };
         let argv = self.checked_class_args(signature, args, span)?;
         self.class_access_guard(span)?;
+        self.mark_suspends();
         let Ty::Fn(_, ret) = signature else { unreachable!() };
         let php = format!(
             "\\SpacePress\\JsClass::invoke({}, {}, [{}], {})",
@@ -909,6 +913,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
             return err(span, "super requires a base class");
         };
         let id = self.ensure_class(base)?;
+        self.mark_suspends();
         let recv = self.ident("this", span)?;
         let is_static = matches!(recv.ty, Ty::Class(_))
             || recv.ty == Ty::Dynamic
@@ -1051,6 +1056,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
         whole: Span,
     ) -> Result<Out> {
         let (class, _, id) = self.private_owner(name, span)?;
+        self.mark_suspends();
         let javascript = self.classes[&id].javascript;
         if self.constructing_class() && !javascript {
             return err(
@@ -1096,6 +1102,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
             return err(span, "super requires a base class");
         };
         let id = self.ensure_class(base)?;
+        self.mark_suspends();
         let recv = self.ident("this", span)?;
         let is_static = matches!(recv.ty, Ty::Class(_))
             || class

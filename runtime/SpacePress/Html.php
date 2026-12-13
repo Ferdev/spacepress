@@ -298,6 +298,14 @@ final class Html {
 		return new self( static fn (): string => JsJobs::runComponent( $component, $props ) );
 	}
 
+	/**
+	 * `<Component {...props} />` for a component proven at compile time to never suspend or
+	 * enqueue promise jobs: runs directly without `JsJobs::runComponent` queue/Fiber checks.
+	 */
+	public static function syncComponent( \Closure $component, mixed $props ): self { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Matches existing Html camelCase naming.
+		return new self( static fn (): string => self::child( $component( $props ) ) );
+	}
+
 	/** `&`, `<`, `>`, `"` and `'`, spelled as react-dom/server spells them. */
 	public static function escape( string $text ): string {
 		return strtr(

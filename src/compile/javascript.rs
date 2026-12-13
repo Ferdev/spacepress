@@ -281,7 +281,7 @@ impl Compiler<'_, '_> {
 
     fn suspending_kind(&mut self, f: &Func) -> &'static str {
         if f.is_async {
-            self.mark_uses_jobs();
+            self.mark_job_suspends();
         }
         match (f.is_async, f.is_generator) {
             (true, true) => "\\SpacePress\\JsAsyncGenerator",

@@ -65,13 +65,10 @@ impl Compiler<'_, '_> {
             Some(ArrEl::Item(e)) => self.content_current(e, table, "nav")?,
             _ => "null".into(),
         };
-        self.mark_uses_jobs();
-        Ok(Out::atom(
-            format!(
-                "\\SpacePress\\JsPromise::from(\\SpacePress\\Content\\Nav::tree({}, {current}, {NAV_DEPTH}))",
-                php_str(table)
-            ),
-            Ty::Promise(Box::new(Ty::Array(Box::new(nav_item(NAV_DEPTH))))),
+        Ok(self.sync_promise(
+            format!("\\SpacePress\\Content\\Nav::tree({}, {current}, {NAV_DEPTH})", php_str(table)),
+            Ty::Array(Box::new(nav_item(NAV_DEPTH))),
+            span,
         ))
     }
 
@@ -112,13 +109,10 @@ impl Compiler<'_, '_> {
         let mut out = IndexMap::new();
         out.insert("prev".to_string(), (pager_link().nullable(), false));
         out.insert("next".to_string(), (pager_link().nullable(), false));
-        self.mark_uses_jobs();
-        Ok(Out::atom(
-            format!(
-                "\\SpacePress\\JsPromise::from(\\SpacePress\\Content\\Nav::pager({}, {current}))",
-                php_str(table)
-            ),
-            Ty::Promise(Box::new(Ty::Obj(out))),
+        Ok(self.sync_promise(
+            format!("\\SpacePress\\Content\\Nav::pager({}, {current})", php_str(table)),
+            Ty::Obj(out),
+            span,
         ))
     }
 
