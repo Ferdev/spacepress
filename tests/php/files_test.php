@@ -377,6 +377,22 @@ eq(
 	array( wp_remote_retrieve_response_code( $conditional ), wp_remote_retrieve_body( $conditional ), wp_remote_retrieve_header( $conditional, 'cache-control' ), wp_remote_retrieve_header( $conditional, 'a8c-edge-cache' ) ),
 	array( 304, '', 'private, no-store, max-age=0', 'no-cache' )
 );
+$range = static function ( string $value, array $extra = array() ) use ( $url ): array {
+	$r = wp_remote_get( $url, array( 'headers' => array( 'Range' => $value ) + $extra ) );
+	return array(
+		wp_remote_retrieve_response_code( $r ),
+		wp_remote_retrieve_body( $r ),
+		wp_remote_retrieve_header( $r, 'content-range' ),
+		wp_remote_retrieve_header( $r, 'a8c-edge-cache' ),
+	);
+};
+eq( 'a verified range is never a full edge cache entry', $range( 'bytes=1-3', array( 'If-Range' => $headers['ETag'] ) ), array( 206, 'ver', 'bytes 1-3/8', 'no-cache' ) );
+eq( 'resume at an offset', $range( 'bytes=5-' ), array( 206, 'one', 'bytes 5-7/8', 'no-cache' ) );
+eq( 'oversized suffix', $range( 'bytes=-999999999999999999999' ), array( 206, 'everyone', 'bytes 0-7/8', 'no-cache' ) );
+eq( 'past the end', $range( 'bytes=8-' ), array( 416, '', 'bytes */8', 'no-cache' ) );
+eq( 'multi-range falls back to one full response', $range( 'bytes=0-1,4-5' ), array( 200, 'everyone', '', 'cache' ) );
+eq( 'If-Range needs a strong match', $range( 'bytes=-2', array( 'If-Range' => 'W/' . $headers['ETag'] ) ), array( 200, 'everyone', '', 'cache' ) );
+eq( 'conditional requests take priority over Range', $range( 'bytes=-2', array( 'If-None-Match' => $headers['ETag'] ) ), array( 304, '', '', 'no-cache' ) );
 $private_get = wp_remote_get( $url, array( 'headers' => array( 'Cookie' => 'session=private' ) ) );
 eq(
 	'a cookie request downloads the file without enabling WP Cloud edge caching',

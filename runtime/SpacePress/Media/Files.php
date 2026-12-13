@@ -318,7 +318,7 @@ final class Files {
 	}
 
 	/** The digest and filename in the path identify the entire cacheable response. */
-	public static function public_download( array $download, array $route, string $method, string $path, bool $anonymous ): Response {
+	public static function public_download( array $download, array $route, string $method, string $path, bool $anonymous, array $request = array() ): Response {
 		if ( ! in_array( $method, array( 'GET', 'HEAD' ), true ) || isset( $route['signature'] ) || ! self::public_rule( $route['access'] ) ) {
 			throw new HttpError( 403, 'forbidden', 'Downloads require a public GET route.' );
 		}
@@ -350,9 +350,10 @@ final class Files {
 			throw new \LogicException( 'A download must specify exactly one URL or bucket and file id.' );
 		}
 
-		return Response::raw(
-			'HEAD' === $method ? static fn () => null : $stream,
-			200,
+		return VerifiedDownload::response(
+			$stream,
+			$method,
+			$request,
 			array(
 				'Content-Type'            => 'application/octet-stream',
 				'Content-Length'          => (string) $size,
