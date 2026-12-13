@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -123,7 +123,6 @@ test('React islands reuse their root across router updates and release it on rem
   await writeFile(path.join(root, source), `
     import { useLayoutEffect, useState } from 'react';
     import { createPortal } from 'react-dom';
-    export function Saved() { return <p>Saved</p>; }
     export function Panel({ title, children }) {
       const [count, setCount] = useState(0);
       const [open, setOpen] = useState(false);
@@ -138,13 +137,21 @@ test('React islands reuse their root across router updates and release it on rem
       </section>;
     }
   `);
+  const saved = 'sp/components/Saved.ts';
+  await writeFile(path.join(root, saved), `export function Saved() { return 'Saved'; }`);
   const manifest = await buildReactIslands({
     root, dir: 'sp', logLevel: 'silent',
     islands: [
       { id: 'panel', namespace: 'test/Panel', source, exportName: 'Panel' },
-      { id: 'saved', namespace: 'test/Saved', source, exportName: 'Saved' },
+      { id: 'saved', namespace: 'test/Saved', source: saved, exportName: 'Saved' },
     ],
   });
+  // Shared chunks must ship alongside each island. The plugin skips hidden files.
+  const output = path.join(root, 'public/spacepress-islands');
+  const { files } = JSON.parse(await readFile(path.join(output, '.spacepress-immutable.json'), 'utf8'));
+  for (const asset of await readdir(path.join(output, 'assets'))) {
+    assert.ok(files.includes(`assets/${asset}`), `Unpublished asset: ${asset}`);
+  }
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();

@@ -510,11 +510,14 @@ export async function buildStyles({ root, styles, dir }) {
   });
 }
 
+// Vite derives shared chunk names from this file. Hidden files cannot ship in a plugin.
+const reactRootsFile = 'spacepress-react-roots.mjs';
+
 function reactIslandHydratorSource(island, importSpecifier) {
   const importLine = island.isDefault
     ? `import Component from ${JSON.stringify(importSpecifier)};`
     : `import { ${island.exportName} as Component } from ${JSON.stringify(importSpecifier)};`;
-  return `import { register } from "./.react-roots.mjs";
+  return `import { register } from "./${reactRootsFile}";
 ${importLine}
 register(${JSON.stringify(island.namespace)}, Component, ${JSON.stringify(island.loading ?? 'eager')});
 `;
@@ -872,7 +875,7 @@ export async function buildReactIslands({ root = process.cwd(), dir, islands = [
       await mkdir(entryDir, { recursive: true });
       const inputs = [];
       const islandEntries = new Map();
-      await writeFile(path.join(entryDir, '.react-roots.mjs'), reactRootsSource);
+      await writeFile(path.join(entryDir, reactRootsFile), reactRootsSource);
       for (const island of islands) {
         const targetAbs = path.resolve(root, island.source);
         const relImport = normalizePath(path.relative(entryDir, targetAbs));
