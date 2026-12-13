@@ -7,9 +7,7 @@ namespace SpacePress\Wp;
 /**
  * `defineConfig({ meta })`: the site's public identity. It is what anyone may see, even on a private
  * Space, so it renders on the sign-in screen as well as on pages. The title and description are the
- * defaults a page's own `metadata` overrides (`AppRouter::head`); the favicon replaces WordPress's site
- * icon tags unless the owner set a Site Icon; the Open Graph image is the default card for pages
- * that set none.
+ * defaults a page's own `metadata` overrides (`AppRouter::head`); omitted fields keep their WordPress defaults.
  */
 final class SiteMeta {
 
@@ -21,17 +19,21 @@ final class SiteMeta {
 		if ( array() === self::$meta ) {
 			return;
 		}
-		// The owner's Site Title and Tagline win; the config fills them while they are empty.
-		if ( is_string( self::$meta['title'] ?? null ) ) {
-			add_filter( 'option_blogname', static fn ( $value ) => '' === $value || false === $value ? self::$meta['title'] : $value );
-		}
-		if ( is_string( self::$meta['description'] ?? null ) ) {
-			add_filter( 'option_blogdescription', static fn ( $value ) => '' === $value || false === $value ? self::$meta['description'] : $value );
-		}
-		if ( null !== self::url( 'favicon' ) ) {
-			foreach ( array( 'wp_head', 'login_head', 'admin_head' ) as $hook ) {
-				add_action( $hook, array( self::class, 'favicon' ), 98 );
+		// Read through the active build. Switching builds leaves saved WordPress options intact.
+		foreach ( array(
+			'blogname'        => 'title',
+			'blogdescription' => 'description',
+		) as $option => $key ) {
+			if ( isset( self::$meta[ $key ] ) ) {
+				add_filter( 'pre_option_' . $option, static fn () => self::$meta[ $key ] );
 			}
+		}
+		if ( isset( self::$meta['favicon'] ) ) {
+			add_filter( 'get_site_icon_url', static fn ( $url ) => self::absolute_url( 'favicon' ) ?? $url );
+		}
+		if ( isset( self::$meta['logo'] ) ) {
+			add_filter( 'get_custom_logo', array( self::class, 'logo' ) );
+			add_action( 'login_enqueue_scripts', array( self::class, 'login_logo' ) );
 		}
 	}
 
@@ -43,9 +45,8 @@ final class SiteMeta {
 	public static function defaults(): array {
 		$out = array();
 		// The site title is a default title (`{ default }`): a layout's `title.template` doesn't wrap it.
-		// It is the Site Title WordPress holds, so an owner's rename in Settings reaches page heads.
 		if ( is_string( self::$meta['title'] ?? null ) && '' !== self::$meta['title'] ) {
-			$out['title'] = array( 'default' => get_bloginfo( 'name' ) );
+			$out['title'] = array( 'default' => self::$meta['title'] );
 		}
 		if ( is_string( self::$meta['description'] ?? null ) && '' !== self::$meta['description'] ) {
 			$out['description'] = self::$meta['description'];
@@ -69,25 +70,33 @@ final class SiteMeta {
 		}
 		return match ( $image['kind'] ?? null ) {
 			'url'    => str_starts_with( $image['url'], 'https://' ) ? $image['url'] : null,
-			'public' => str_starts_with( $image['url'], '/' ) ? $image['url'] : null,
+			'public', 'route' => str_starts_with( $image['url'], '/' ) ? $image['url'] : null,
 			'asset'  => is_string( $image['asset'] ?? null ) ? \SpacePress\Assets::url( $image['asset'] ) : null,
 			default  => null,
 		};
 	}
 
-	/** The favicon `<link>`, unless the owner chose a Site Icon in WordPress, which then prints its own. */
-	public static function favicon(): void {
-		if ( has_site_icon() ) {
-			return;
+	private static function absolute_url( string $key ): ?string {
+		$url = self::url( $key );
+		if ( null === $url || ! str_starts_with( $url, '/' ) ) {
+			return $url;
 		}
-		$url = self::url( 'favicon' );
+		$plugin = Runtime::plugin();
+		return ( null !== $plugin ? PublicFiles::url( $plugin, $url ) : null ) ?? home_url( $url );
+	}
+
+	public static function logo( string $html ): string {
+		$url = self::absolute_url( 'logo' );
 		if ( null === $url ) {
-			return;
+			return $html;
 		}
-		if ( str_starts_with( $url, '/' ) ) {
-			$plugin = Runtime::plugin();
-			$url    = ( null !== $plugin ? PublicFiles::url( $plugin, $url ) : null ) ?? home_url( $url );
+		return '<a href="' . esc_url( home_url( '/' ) ) . '" class="custom-logo-link" rel="home"><img class="custom-logo" src="' . esc_url( $url ) . '" alt="' . esc_attr( get_bloginfo( 'name' ) ) . '"></a>';
+	}
+
+	public static function login_logo(): void {
+		$url = self::absolute_url( 'logo' );
+		if ( null !== $url ) {
+			wp_add_inline_style( 'login', 'body.login h1 a{background-image:url("' . esc_url_raw( $url ) . '")}' );
 		}
-		echo '<link rel="icon" href="' . esc_url( $url ) . "\">\n";
 	}
 }

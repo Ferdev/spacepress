@@ -86,7 +86,7 @@ On a running site with the MCP Adapter active, connect to `/wp-json/mcp/spacepre
 
 ## WordPress Abilities API
 
-Every collection, table, global, query and mutation is registered as a WordPress Ability, `<app>/<kebab-name>`. `agents: false` keeps it registered (for PHP, `wp spacepress run` and the app's own typed client) but hides it from REST discovery and MCP. Taxonomies and jobs are off unless you set `agents: true`. Queries carry a read-only annotation. Set `destructive: true` on mutations that delete or overwrite data. This signals that an agent should ask for confirmation. Enforce [access rules](/docs/core/queries-and-access) in the app regardless of the annotation.
+Every collection, table, query and mutation is registered as a WordPress Ability, `<app>/<kebab-name>`. `agents: false` keeps it registered (for PHP, `wp spacepress run` and the app's own typed client) but hides it from REST discovery and MCP. Taxonomies and jobs are off unless you set `agents: true`. Queries carry a read-only annotation. Set `destructive: true` on mutations that delete or overwrite data. This signals that an agent should ask for confirmation. Enforce [access rules](/docs/core/queries-and-access) in the app regardless of the annotation.
 
 The typed client runs its calls through these Abilities too, at `/wp-json/wp-abilities/v1/abilities/<app>/<name>/run`. See [typed clients](/docs/integrations/astro-and-clients#how-calls-reach-wordpress).
 

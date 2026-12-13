@@ -5,4 +5,8 @@ import { defineConfig } from "spacepress";
 
 export default defineConfig({
   name: "drive-store",
+  meta: {
+    title: "Drive Store",
+    description: "Used hard drives and SSDs, tested and graded.",
+  },
 });

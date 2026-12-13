@@ -52,6 +52,7 @@ fn hosted_manifest_reports_owns_frontend() {
         ),
     ]);
     assert_eq!(with_page["hostContract"], spacepress::host_contract::HOST_CONTRACT);
+    assert!(with_page.get("meta").is_none());
     assert_eq!(with_page["ownsFrontend"], true, "{with_page}");
 
     let with_not_found = compile_hosted_manifest(&[
@@ -109,4 +110,53 @@ export default defineConfig({
 });"#,
     )]);
     assert_eq!(external["ownsFrontend"], false, "{external}");
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn hosted_identity_uses_resolved_images_and_generated_cards() {
+    let manifest = compile_hosted_manifest(&[
+        (
+            "spacepress.config.ts",
+            r#"import { defineConfig } from "spacepress";
+            export default defineConfig({ name: "notes", meta: { title: "Field Notes",
+                favicon: "./icon.svg", logo: "https://cdn.example.org/logo.svg" } });"#,
+        ),
+        ("icon.svg", "<svg/>"),
+    ]);
+    let meta = &manifest["meta"];
+    assert_eq!(meta["title"], "Field Notes");
+    assert!(meta.get("description").is_none());
+    assert_eq!(meta["logo"]["url"], "https://cdn.example.org/logo.svg");
+    assert_eq!(meta["favicon"]["kind"], "asset");
+    assert!(meta["ogImage"]["asset"].as_str().unwrap().starts_with("meta-og-"));
+    let image_only = compile_hosted_manifest(&[
+        (
+            "spacepress.config.ts",
+            r#"import { defineConfig } from "spacepress";
+            export default defineConfig({ name: "notes", meta: { ogImage: "./public/cover.png" } });"#,
+        ),
+        ("public/cover.png", "cover"),
+    ]);
+    assert_eq!(
+        image_only["meta"],
+        serde_json::json!({"ogImage":{"kind":"public","url":"/cover.png"}})
+    );
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn explicit_card_route_wins_over_discovered_images() {
+    let manifest = compile_hosted_manifest(&[
+        (
+            "spacepress.config.ts",
+            r#"import { defineConfig } from "spacepress";
+            export default defineConfig({ name: "notes", meta: { ogImage: "/share/card?lang=en" } });"#,
+        ),
+        ("opengraph-image.tsx", "export default () => <div>Unused</div>"),
+    ]);
+    assert_eq!(
+        manifest["meta"]["ogImage"],
+        serde_json::json!({"kind":"route", "url":"/share/card?lang=en"})
+    );
 }
