@@ -90,7 +90,9 @@ export const placeOrder = mutation(
 The caller controls only the lines. The order's fulfillment state stays under
 server control. A column reference copies value constraints and defaults.
 Indexes, storage names, relationships and permissions belong to the original kind.
-For a new relationship use `f.ref()`.
+Use `f.ref()` for a new relationship. Each list of relationships needs its own
+`f.ref(kind).many()` or `f.terms(taxonomy)` declaration. To accept an array of
+IDs in an action, use `f.json<number[]>()`.
 
 Use `KindRow<"orders">` to refer to the registered row by name in a reusable
 package. Use `InferInsertModel<typeof orders>` for a create operation and

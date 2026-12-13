@@ -349,8 +349,8 @@ export interface Column<
 
 export type AnyColumn = Column<ColumnKind, unknown, boolean, boolean, string, string>;
 
-/** A plain field map can mix builders with columns selected from existing kinds. */
-export type FieldsConfig = Record<string, AnyColumnBuilder | AnyColumn>;
+/** Mix builders with value columns. Each list of relationships needs its own builder. */
+export type FieldsConfig = Record<string, AnyColumnBuilder | Column<Exclude<ColumnKind, "refList">>>;
 
 /** Copy value constraints without inheriting storage identity or slug generation. */
 type FieldBuilder<C> = C extends Column<infer K, infer D, infer N, infer H, string, string, infer W>

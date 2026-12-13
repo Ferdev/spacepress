@@ -427,6 +427,11 @@ fn replaced_field_forms_name_their_replacement() {
             "sp/schema.ts:3:",
         ),
         (
+            "reject-ref-many-projection",
+            "field `saved` cannot reuse a list of relationships",
+            "sp/schema.ts:4:",
+        ),
+        (
             "reject-ref-many-unique",
             "`.unique()` isn't valid on an `f.ref().many()` field",
             "sp/schema.ts:3:",

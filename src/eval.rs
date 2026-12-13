@@ -3912,7 +3912,20 @@ impl<'p> Evaluator<'p> {
         for (key, value) in o.borrow().iter() {
             let field = match value {
                 Value::Column(c) => c.clone(),
-                Value::ColRef(r) => r.collection.columns[&r.column].projected(),
+                Value::ColRef(r) => {
+                    let source = &r.collection.columns[&r.column];
+                    // A list of links only exists through its owner's join or taxonomy.
+                    if source.ty == ColType::RefList {
+                        return Err(Diag::new(
+                            self.key_span(v, key).unwrap_or(span),
+                            format!("field `{key}` cannot reuse a list of relationships"),
+                        )
+                        .help(
+                            "declare a new f.ref(kind).many() or f.terms(taxonomy), or use f.json<number[]>() for IDs",
+                        ));
+                    }
+                    source.projected()
+                }
                 _ => {
                     return Err(Diag::new(
                         self.key_span(v, key).unwrap_or(span),

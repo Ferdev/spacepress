@@ -2,7 +2,7 @@ import { product } from "spacepress/commerce";
 import type { PageProps } from "spacepress/app";
 import { collection, extend, f, global, mutation, query, table, taxonomy, type MutationCtx, type QueryCtx } from "spacepress";
 import { expectType, type Equal } from "./inference";
-import { authors, items, posts } from "./schema";
+import { authors, items, notes, posts } from "./schema";
 
 const line = {
   itemId: items.id,
@@ -96,6 +96,11 @@ const lookup = query({ input: { seo: posts.seo } }, (_, input) => input.seo);
 lookup({ seo: {} });
 expectType<Equal<ReturnType<typeof lookup>, Promise<{ metaTitle: string | null; noindex: boolean } | undefined>>>();
 
+table({ related: f.ref(posts).many(), photos: posts.photos, tags: posts.tags });
+// @ts-expect-error A many-to-many link needs a join owned by the new table.
+table({ related: posts.related });
+// @ts-expect-error Taxonomy links also belong to their original kind.
+collection({ labels: notes.labelIds });
 // @ts-expect-error A literal is neither a field builder nor a column.
 table({ version: "1.0" });
 // @ts-expect-error A handler annotation cannot replace the declared input.
