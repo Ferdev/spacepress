@@ -175,7 +175,7 @@ export async function generateAiAssets() {
     "```",
     "",
     "Replace `Hello` with `Welcome`, save and submit the form again after the rebuild.",
-    "In another terminal, run `npm run check && npm run typecheck` from `my-app`. Run `npm run stop` when you finish.",
+    "In another terminal, run `npm run check` from `my-app`. Run `npm run stop` when you finish.",
     "",
   ].join("\n");
   writeOut("md/quick-start.md", quickStartMd);
