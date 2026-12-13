@@ -649,7 +649,7 @@ pub struct Compiler<'a, 'p> {
     /// The pipeline follows the ones that are actions to settle [`Action::personal`].
     pub ability_calls: HashMap<String, HashSet<String>>,
     pub route_effects: RouteEffects,
-    route_columns: HashMap<Span, projection::ProjectedQuery>,
+    route_columns: HashMap<Span, std::collections::BTreeSet<String>>,
     plugin_names: Vec<String>,
     /// Each plugin's PHP function answering its locked fetch hosts, written once the lock settles.
     pub host_functions: Vec<String>,
@@ -2014,12 +2014,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
         if slot.is_none() {
             for query in projection::analyze_function(closure, self.ev_program()) {
                 if let Some(fields) = query.fields {
-                    self.route_columns
-                        .entry(query.span)
-                        .or_insert(projection::ProjectedQuery {
-                            fields,
-                            allow_explicit_read_access: false,
-                        });
+                    self.route_columns.entry(query.span).or_insert(fields);
                 }
             }
         }
@@ -12894,7 +12889,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
         include_pk: bool,
         system: bool,
     ) -> String {
-        let Some(proj) = self.route_columns.get(&span) else {
+        let Some(proj_fields) = self.route_columns.get(&span) else {
             return php;
         };
         if options.is_some_and(|opts| object_prop(opts, "columns").is_some()) {
@@ -12919,8 +12914,19 @@ impl<'a, 'p> Compiler<'a, 'p> {
             }
         }
         let spec = &self.schema.collections[table];
-        let mut cols: std::collections::BTreeSet<String> = proj
-            .fields
+        // `Files::take_with` writes `$opts['columns'][$col] = true` before `FieldAccess::checkQuery`
+        // whenever `$opts['columns']` is set, so any `with` column with an explicit `access.read`
+        // rule could trigger 403 under `FieldAccess::checkQuery` / `AgentScope`. Bail out cleanly.
+        if !system
+            && with_keys.iter().any(|key| {
+                spec.columns
+                    .get(key)
+                    .is_some_and(|col| col.access.get("read").is_some())
+            })
+        {
+            return php;
+        }
+        let mut cols: std::collections::BTreeSet<String> = proj_fields
             .iter()
             .filter(|field| !with_keys.contains(*field))
             .cloned()
@@ -12933,23 +12939,14 @@ impl<'a, 'p> Compiler<'a, 'p> {
         if cols.is_empty() {
             return php;
         }
+        // Any column with an explicit `access.read` rule is withheld from scoped `AgentScope`
+        // credentials (`AgentScope::restricted`) — including on `AppPage` renders via `/_live` —
+        // which makes `FieldAccess::checkQuery` throw 403 when listed in `columns`. Only project
+        // viewer-scoped reads when every projected column has `access.read == None`.
         if !cols.iter().all(|field| {
-            spec.columns.get(field).is_some_and(|col| {
-                if system {
-                    true
-                } else {
-                    match col.access.get("read") {
-                        None => true,
-                        Some(crate::schema::Access::Allow(true)) if proj.allow_explicit_read_access => true,
-                        Some(crate::schema::Access::Role(role))
-                            if proj.allow_explicit_read_access && role == "anyone" =>
-                        {
-                            true
-                        }
-                        _ => false,
-                    }
-                }
-            })
+            spec.columns
+                .get(field)
+                .is_some_and(|col| system || col.access.get("read").is_none())
         }) {
             return php;
         }

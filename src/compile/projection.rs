@@ -26,21 +26,12 @@ pub(super) enum QueryKind {
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct ProjectedQuery {
-    pub fields: BTreeSet<String>,
-    /// True on HTML rendering slots (`AppPage`, `AppMetadata`, `Component`, `AppStaticParams`)
-    /// where scoped application-password `AgentScope` withholding does not run. False on REST,
-    /// action, and helper slots so columns with explicit `access.read` rules never trigger 403
-    /// under scoped credentials.
-    pub allow_explicit_read_access: bool,
-}
-
-#[derive(Debug, Clone)]
 pub(super) struct QueryProjection {
     pub span: Span,
     pub kind: QueryKind,
-    /// Collection property name when statically apparent (e.g. `db.docs.get(...)` -> `Some("docs")`),
-    /// used to align `metadata()` and `Page()` column sets so request-scoped caches still hit.
+    /// Collection receiver key when statically apparent (e.g. `db.docs.get(...)` -> `Some("docs")`,
+    /// `db.docs.system.get(...)` -> `Some("docs.system")`), used to align `metadata()` and `Page()`
+    /// column sets so request-scoped caches still hit.
     pub receiver_key: Option<String>,
     /// True when the call site already writes an explicit `columns` or `with` option.
     pub has_explicit_opts: bool,
@@ -50,7 +41,7 @@ pub(super) struct QueryProjection {
 
 /// Analyze every eligible root together, aligning `AppMetadata` + `AppPage` pairs on the same
 /// route file so `Seam::$get_cache` and `Db::$read_memo` never miss due to mismatched `columns`.
-pub(super) fn analyze_roots(roots: &[Root], program: &Program) -> HashMap<Span, ProjectedQuery> {
+pub(super) fn analyze_roots(roots: &[Root], program: &Program) -> HashMap<Span, BTreeSet<String>> {
     let mut out = HashMap::new();
     let mut route_pairs: HashMap<&str, (Vec<QueryProjection>, Vec<QueryProjection>)> = HashMap::new();
 
@@ -67,17 +58,10 @@ pub(super) fn analyze_roots(roots: &[Root], program: &Program) -> HashMap<Span, 
             Slot::AppPage { file } => {
                 route_pairs.entry(file.as_str()).or_default().1.extend(queries);
             }
-            slot => {
-                let allow_explicit_read_access = matches!(slot, Slot::Component { .. } | Slot::AppStaticParams { .. });
+            _ => {
                 for q in queries {
                     if let Some(fields) = q.fields {
-                        out.insert(
-                            q.span,
-                            ProjectedQuery {
-                                fields,
-                                allow_explicit_read_access,
-                            },
-                        );
+                        out.insert(q.span, fields);
                     }
                 }
             }
@@ -134,13 +118,7 @@ pub(super) fn analyze_roots(roots: &[Root], program: &Program) -> HashMap<Span, 
                 q.fields
             };
             if let Some(fields) = fields {
-                out.insert(
-                    q.span,
-                    ProjectedQuery {
-                        fields,
-                        allow_explicit_read_access: true,
-                    },
-                );
+                out.insert(q.span, fields);
             }
         }
     }
@@ -245,9 +223,16 @@ impl Val {
 }
 
 #[derive(Clone)]
+struct LocalFn {
+    func: Rc<Func>,
+    /// Index into `Frame::scopes` where this local function was declared (lexical scope boundary).
+    decl_scope: usize,
+}
+
+#[derive(Clone)]
 struct LexScope {
     vars: HashMap<String, Val>,
-    local_fns: HashMap<String, Rc<Func>>,
+    local_fns: HashMap<String, LocalFn>,
 }
 
 impl LexScope {
@@ -263,6 +248,8 @@ struct Frame {
     is_root: bool,
     closure_env: Rc<Scope>,
     scopes: Vec<LexScope>,
+    /// Stack of function-scope base indices in `scopes` for hoisting `var` declarations.
+    fn_scope_base: Vec<usize>,
     mutated_vars: HashSet<String>,
     deferred_mutated_refs: HashSet<String>,
     /// Accumulated return value for non-root inter-procedural callees.
@@ -277,11 +264,20 @@ impl Frame {
             is_root,
             closure_env,
             scopes: vec![LexScope::new()],
+            fn_scope_base: vec![0],
             mutated_vars: scan_mutated_in_body(&func.body),
             deferred_mutated_refs: HashSet::new(),
             return_val: Val::Other,
             callback_returns: Vec::new(),
         }
+    }
+
+    fn current_scope_idx(&self) -> usize {
+        self.scopes.len().saturating_sub(1)
+    }
+
+    fn current_fn_scope_idx(&self) -> usize {
+        *self.fn_scope_base.last().unwrap_or(&0)
     }
 
     fn push_scope(&mut self) {
@@ -299,8 +295,9 @@ impl Frame {
     }
 
     fn bind_local_fn(&mut self, name: String, func: Rc<Func>) {
+        let decl_scope = self.current_scope_idx();
         if let Some(scope) = self.scopes.last_mut() {
-            scope.local_fns.insert(name.clone(), func);
+            scope.local_fns.insert(name.clone(), LocalFn { func, decl_scope });
             scope.vars.insert(name, Val::Other);
         }
     }
@@ -314,8 +311,23 @@ impl Frame {
         None
     }
 
-    fn lookup_local_fn(&self, name: &str) -> Option<Rc<Func>> {
-        for scope in self.scopes.iter().rev() {
+    fn lookup_var_up_to(&self, name: &str, max_scope: usize) -> Option<&Val> {
+        let end = (max_scope + 1).min(self.scopes.len());
+        for scope in self.scopes[..end].iter().rev() {
+            if let Some(v) = scope.vars.get(name) {
+                return Some(v);
+            }
+        }
+        None
+    }
+
+    fn lookup_local_fn(&self, name: &str) -> Option<LocalFn> {
+        self.lookup_local_fn_up_to(name, self.current_scope_idx())
+    }
+
+    fn lookup_local_fn_up_to(&self, name: &str, max_scope: usize) -> Option<LocalFn> {
+        let end = (max_scope + 1).min(self.scopes.len());
+        for scope in self.scopes[..end].iter().rev() {
             if let Some(f) = scope.local_fns.get(name) {
                 return Some(f.clone());
             }
@@ -540,18 +552,35 @@ impl<'p> Analyzer<'p> {
         }
     }
 
-    fn assign_var(&mut self, name: &str, new_val: Val) {
+    fn bind_var(&mut self, name: String, val: Val, kind: DeclKind) {
+        if kind == DeclKind::Var {
+            let base = self.frame().current_fn_scope_idx();
+            let old = self.frame().scopes[base].vars.get(&name).cloned().unwrap_or(Val::Other);
+            let joined = self.join(old, val);
+            self.record_var_binding(&name, &joined);
+            self.frame_mut().scopes[base].vars.insert(name.clone(), joined);
+            self.frame_mut().scopes[base].local_fns.remove(&name);
+        } else {
+            self.record_var_binding(&name, &val);
+            self.frame_mut().bind(name, val);
+        }
+    }
+
+    fn assign_var(&mut self, name: &str, new_val: Val) -> Val {
         let idx = self.frame().scopes.iter().rposition(|s| s.vars.contains_key(name));
         let Some(idx) = idx else {
             // Mutates a variable outside this frame (e.g. module-level let) -> escapes!
             self.taint_val(&new_val);
-            return;
+            return Val::Other;
         };
         let old = self.frame().scopes[idx].vars.get(name).cloned().unwrap_or(Val::Other);
         let joined = self.join(old, new_val);
         self.record_var_binding(name, &joined);
-        self.frame_mut().scopes[idx].vars.insert(name.to_string(), joined);
+        self.frame_mut().scopes[idx]
+            .vars
+            .insert(name.to_string(), joined.clone());
         self.frame_mut().scopes[idx].local_fns.remove(name);
+        joined
     }
 
     fn hoist_funcs(&mut self, stmts: &[Stmt]) {
@@ -623,7 +652,7 @@ impl<'p> Analyzer<'p> {
                     return;
                 }
                 let val = init.as_ref().map(|e| self.eval_expr(e)).unwrap_or(Val::Other);
-                self.bind_pat(pat, val);
+                self.bind_pat_with_kind(pat, val, *kind);
             }
             Stmt::Func(f) => {
                 if let Some(name) = &f.name {
@@ -648,6 +677,7 @@ impl<'p> Analyzer<'p> {
             Stmt::Block(stmts) => self.eval_block(stmts),
             Stmt::ForOf {
                 is_await,
+                kind,
                 pat,
                 iter,
                 body,
@@ -676,7 +706,7 @@ impl<'p> Analyzer<'p> {
                 };
                 self.run_fixpoint(|this| {
                     this.frame_mut().push_scope();
-                    this.bind_pat(pat, item_val.clone());
+                    this.bind_pat_with_kind(pat, item_val.clone(), *kind);
                     this.hoist_funcs(body);
                     for s in body {
                         this.eval_stmt(s);
@@ -730,10 +760,10 @@ impl<'p> Analyzer<'p> {
                 self.taint_val(&iv);
                 self.run_fixpoint(|this| {
                     this.frame_mut().push_scope();
-                    if kind.is_some()
+                    if let Some(decl_kind) = kind
                         && let ExprKind::Ident(name) = &target.kind
                     {
-                        this.frame_mut().bind(name.clone(), Val::Other);
+                        this.bind_var(name.clone(), Val::Other, *decl_kind);
                     } else {
                         let tv = this.eval_expr(target);
                         this.taint_val(&tv);
@@ -824,30 +854,33 @@ impl<'p> Analyzer<'p> {
     }
 
     fn bind_pat(&mut self, pat: &Pat, val: Val) {
+        self.bind_pat_with_kind(pat, val, DeclKind::Const);
+    }
+
+    fn bind_pat_with_kind(&mut self, pat: &Pat, val: Val, kind: DeclKind) {
         match pat {
             Pat::Id(name, _) => {
-                self.record_var_binding(name, &val);
-                self.frame_mut().bind(name.clone(), val);
+                self.bind_var(name.clone(), val, kind);
             }
             Pat::Default(inner, def) => {
                 let dv = self.eval_expr(def);
                 let joined = self.join(val, dv);
-                self.bind_pat(inner, joined);
+                self.bind_pat_with_kind(inner, joined, kind);
             }
             Pat::Obj { props, rest, .. } => {
                 if let Some((rest_name, _)) = rest {
                     // `const { a, ...rest } = row` observes every remaining property -> bail out!
                     self.taint_val(&val);
                     for (_, p) in props {
-                        self.bind_pat(p, Val::Other);
+                        self.bind_pat_with_kind(p, Val::Other, kind);
                     }
-                    self.frame_mut().bind(rest_name.clone(), Val::Other);
+                    self.bind_var(rest_name.clone(), Val::Other, kind);
                     return;
                 }
                 match val {
                     Val::Other => {
                         for (_, p) in props {
-                            self.bind_pat(p, Val::Other);
+                            self.bind_pat_with_kind(p, Val::Other, kind);
                         }
                     }
                     Val::Item(qs) => {
@@ -857,31 +890,31 @@ impl<'p> Analyzer<'p> {
                             } else {
                                 self.record_field(&qs, key);
                             }
-                            self.bind_pat(p, Val::Other);
+                            self.bind_pat_with_kind(p, Val::Other, kind);
                         }
                     }
                     Val::Page(qs) => {
                         for (key, p) in props {
                             match key.as_str() {
-                                "rows" => self.bind_pat(p, Val::List(qs.clone())),
-                                "cursor" => self.bind_pat(p, Val::Other),
+                                "rows" => self.bind_pat_with_kind(p, Val::List(qs.clone()), kind),
+                                "cursor" => self.bind_pat_with_kind(p, Val::Other, kind),
                                 _ => {
                                     self.taint_ids(&qs);
-                                    self.bind_pat(p, Val::Other);
+                                    self.bind_pat_with_kind(p, Val::Other, kind);
                                 }
                             }
                         }
                     }
-                    Val::Obj(mut map) => {
+                    Val::Obj(map) => {
                         for (key, p) in props {
                             if is_object_proto_prop(key) {
                                 for v in map.values() {
                                     self.taint_val(v);
                                 }
-                                self.bind_pat(p, Val::Other);
+                                self.bind_pat_with_kind(p, Val::Other, kind);
                             } else {
-                                let pv = map.remove(key).unwrap_or(Val::Other);
-                                self.bind_pat(p, pv);
+                                let pv = map.get(key).cloned().unwrap_or(Val::Other);
+                                self.bind_pat_with_kind(p, pv, kind);
                             }
                         }
                     }
@@ -890,7 +923,7 @@ impl<'p> Analyzer<'p> {
                             if key != "length" {
                                 self.taint_ids(&qs);
                             }
-                            self.bind_pat(p, Val::Other);
+                            self.bind_pat_with_kind(p, Val::Other, kind);
                         }
                     }
                     Val::Tuple(elems) => {
@@ -900,13 +933,13 @@ impl<'p> Analyzer<'p> {
                                     self.taint_val(e);
                                 }
                             }
-                            self.bind_pat(p, Val::Other);
+                            self.bind_pat_with_kind(p, Val::Other, kind);
                         }
                     }
                     Val::Promise(inner) => {
                         self.taint_val(&inner);
                         for (_, p) in props {
-                            self.bind_pat(p, Val::Other);
+                            self.bind_pat_with_kind(p, Val::Other, kind);
                         }
                     }
                 }
@@ -914,43 +947,41 @@ impl<'p> Analyzer<'p> {
             Pat::Arr { elems, rest, .. } => match val {
                 Val::Other => {
                     for p in elems.iter().flatten() {
-                        self.bind_pat(p, Val::Other);
+                        self.bind_pat_with_kind(p, Val::Other, kind);
                     }
                     if let Some((r, _)) = rest {
-                        self.frame_mut().bind(r.clone(), Val::Other);
+                        self.bind_var(r.clone(), Val::Other, kind);
                     }
                 }
                 Val::Tuple(slots) => {
                     for (i, maybe_p) in elems.iter().enumerate() {
                         if let Some(p) = maybe_p {
                             let sv = slots.get(i).cloned().unwrap_or(Val::Other);
-                            self.bind_pat(p, sv);
+                            self.bind_pat_with_kind(p, sv, kind);
                         }
                     }
                     if let Some((r, _)) = rest {
                         let tail: Vec<Val> = slots.into_iter().skip(elems.len()).collect();
                         let rv = Val::Tuple(tail).simplify();
-                        self.record_var_binding(r, &rv);
-                        self.frame_mut().bind(r.clone(), rv);
+                        self.bind_var(r.clone(), rv, kind);
                     }
                 }
                 Val::List(qs) => {
                     for p in elems.iter().flatten() {
-                        self.bind_pat(p, Val::Item(qs.clone()));
+                        self.bind_pat_with_kind(p, Val::Item(qs.clone()), kind);
                     }
                     if let Some((r, _)) = rest {
                         let rv = Val::List(qs);
-                        self.record_var_binding(r, &rv);
-                        self.frame_mut().bind(r.clone(), rv);
+                        self.bind_var(r.clone(), rv, kind);
                     }
                 }
                 other => {
                     self.taint_val(&other);
                     for p in elems.iter().flatten() {
-                        self.bind_pat(p, Val::Other);
+                        self.bind_pat_with_kind(p, Val::Other, kind);
                     }
                     if let Some((r, _)) = rest {
-                        self.frame_mut().bind(r.clone(), Val::Other);
+                        self.bind_var(r.clone(), Val::Other, kind);
                     }
                 }
             },
@@ -970,9 +1001,9 @@ impl<'p> Analyzer<'p> {
 
             ExprKind::Ident(name) => {
                 // If a local helper function escapes as a value (outside direct call position),
-                // conservatively analyze it as an escaping deferred closure.
-                if let Some(f) = self.frame().lookup_local_fn(name) {
-                    self.analyze_deferred_func(&f);
+                // conservatively analyze it in its declaring lexical scope as a deferred closure.
+                if let Some(lf) = self.frame().lookup_local_fn(name) {
+                    self.analyze_deferred_func(&lf.func, lf.decl_scope);
                     return Val::Other;
                 }
                 self.frame().lookup_var(name).cloned().unwrap_or(Val::Other)
@@ -1107,16 +1138,17 @@ impl<'p> Analyzer<'p> {
                 let val = self.eval_expr(value);
                 match &target.kind {
                     ExprKind::Ident(name) => match op {
-                        None | Some(AssignOp::Log(LogOp::Or | LogOp::Nullish)) => {
-                            self.assign_var(name, val.clone());
+                        None => {
+                            let _ = self.assign_var(name, val.clone());
                             val
                         }
+                        Some(AssignOp::Log(LogOp::Or | LogOp::Nullish)) => self.assign_var(name, val),
                         _ => {
                             if let Some(old) = self.frame().lookup_var(name).cloned() {
                                 self.taint_val(&old);
                             }
                             self.taint_val(&val);
-                            self.assign_var(name, Val::Other);
+                            let _ = self.assign_var(name, Val::Other);
                             Val::Other
                         }
                     },
@@ -1181,11 +1213,13 @@ impl<'p> Analyzer<'p> {
             }
 
             ExprKind::Func(f) => {
-                self.analyze_deferred_func(f);
+                let decl_scope = self.frame().current_scope_idx();
+                self.analyze_deferred_func(f, decl_scope);
                 Val::Other
             }
 
             ExprKind::Class(c) => {
+                let decl_scope = self.frame().current_scope_idx();
                 for field in &c.fields {
                     if let Some(init) = &field.init {
                         let v = self.eval_expr(init);
@@ -1193,18 +1227,18 @@ impl<'p> Analyzer<'p> {
                     }
                 }
                 if let Some(ctor) = &c.constructor {
-                    self.analyze_deferred_func(ctor);
+                    self.analyze_deferred_func(ctor, decl_scope);
                 }
                 for (_, _, m) in &c.methods {
-                    self.analyze_deferred_func(m);
+                    self.analyze_deferred_func(m, decl_scope);
                 }
                 for acc in &c.accessors {
-                    self.analyze_deferred_func(&acc.func);
+                    self.analyze_deferred_func(&acc.func, decl_scope);
                 }
                 for sm in &c.symbol_methods {
                     let kv = self.eval_expr(&sm.key);
                     self.taint_val(&kv);
-                    self.analyze_deferred_func(&sm.func);
+                    self.analyze_deferred_func(&sm.func, decl_scope);
                 }
                 Val::Other
             }
@@ -1456,7 +1490,7 @@ impl<'p> Analyzer<'p> {
                 ..
             } = &callee.kind
             && prop == "all"
-            && matches!(&obj.kind, ExprKind::Ident(n) if n == "Promise" && !self.frame().has_local_binding(n))
+            && self.is_global_promise(obj)
             && let [
                 ArrEl::Item(Expr {
                     kind: ExprKind::Array(items),
@@ -1545,10 +1579,7 @@ impl<'p> Analyzer<'p> {
                         Some(ArrEl::Item(opts))
                             if has_object_prop(opts, "columns") || has_object_prop(opts, "with")
                     );
-                    let receiver_key = match &obj.kind {
-                        ExprKind::Member { prop: k, .. } => Some(k.clone()),
-                        _ => None,
-                    };
+                    let receiver_key = extract_receiver_key(obj);
                     let qid = self.register_query(span, kind, receiver_key, has_explicit_opts);
                     let mut set = BTreeSet::new();
                     set.insert(qid);
@@ -1590,25 +1621,20 @@ impl<'p> Analyzer<'p> {
             // Fast path: no tracked values flow into this call. Still evaluate `callee` unless it's
             // a direct call to a local_fn (to avoid treating `localFn()` as escaping `localFn`).
             if let ExprKind::Ident(name) = &callee.kind
-                && let Some(f) = self.frame().lookup_local_fn(name)
+                && let Some(lf) = self.frame().lookup_local_fn(name)
             {
-                return self.call_local_fn(&f, arg_vals);
+                return self.call_local_fn(&lf.func, lf.decl_scope, arg_vals);
             }
             let vc = self.eval_expr(callee);
             self.taint_val(&vc);
             return Val::Other;
         }
 
-        if optional {
-            // Optional call on a potentially dynamic callee: still safe to resolve if static,
-            // otherwise taint.
-        }
-
         // Try local function in current frame first.
         if let ExprKind::Ident(name) = &callee.kind
-            && let Some(f) = self.frame().lookup_local_fn(name)
+            && let Some(lf) = self.frame().lookup_local_fn(name)
         {
-            return self.call_local_fn(&f, arg_vals);
+            return self.call_local_fn(&lf.func, lf.decl_scope, arg_vals);
         }
 
         // Try module-level / imported server closure via `closure_env`.
@@ -1871,23 +1897,39 @@ impl<'p> Analyzer<'p> {
         )
     }
 
+    fn is_global_promise(&self, expr: &Expr) -> bool {
+        let ExprKind::Ident(name) = &expr.kind else {
+            return false;
+        };
+        if name != "Promise" || self.frame().has_local_binding(name) {
+            return false;
+        }
+        matches!(
+            self.frame().closure_env.lookup(name).map(|b| b.value),
+            None | Some(Value::Builtin(Builtin::Global("Promise")))
+        )
+    }
+
     /// Invoke an array-method callback (`(item, index, array) => ...`) that is either an inline
     /// function expression, a local `const` helper, or a resolved module-level server closure.
     /// Returns `None` if the callback cannot be analyzed safely.
     fn invoke_callback(&mut self, cb: &Expr, cb_args: Vec<Val>) -> Option<Val> {
         match &cb.kind {
             ExprKind::Func(f) => {
+                let decl_scope = self.frame().current_scope_idx();
                 if f.uses_arguments || f.is_generator || f.receives_this {
+                    self.taint_captured_vars(f, decl_scope);
                     return None;
                 }
-                Some(self.call_local_fn(f, cb_args))
+                Some(self.call_local_fn(f, decl_scope, cb_args))
             }
             ExprKind::Ident(name) => {
-                if let Some(f) = self.frame().lookup_local_fn(name) {
-                    if f.uses_arguments || f.is_generator || f.receives_this {
+                if let Some(lf) = self.frame().lookup_local_fn(name) {
+                    if lf.func.uses_arguments || lf.func.is_generator || lf.func.receives_this {
+                        self.taint_captured_vars(&lf.func, lf.decl_scope);
                         return None;
                     }
-                    return Some(self.call_local_fn(&f, cb_args));
+                    return Some(self.call_local_fn(&lf.func, lf.decl_scope, cb_args));
                 }
                 if let Some(closure) = self.resolve_server_closure(cb) {
                     return Some(self.call_module_closure(&closure, cb_args));
@@ -1954,7 +1996,39 @@ impl<'p> Analyzer<'p> {
         }
     }
 
-    fn call_local_fn(&mut self, f: &Rc<Func>, arg_vals: Vec<Val>) -> Val {
+    fn taint_captured_vars(&mut self, f: &Func, decl_scope: usize) {
+        let mut visited = HashSet::new();
+        self.taint_captured_vars_inner(f, decl_scope, &mut visited);
+    }
+
+    fn taint_captured_vars_inner(&mut self, f: &Func, decl_scope: usize, visited: &mut HashSet<usize>) {
+        let ptr = (f as *const Func) as usize;
+        if !visited.insert(ptr) {
+            return;
+        }
+        let mut free = HashSet::new();
+        collect_free_idents_in_func(f, &mut free);
+        let mut vals_to_taint = Vec::new();
+        let mut nested_fns = Vec::new();
+        for name in free {
+            if self.frame().mutated_vars.contains(&name) {
+                self.frame_mut().deferred_mutated_refs.insert(name.clone());
+            }
+            if let Some(lf) = self.frame().lookup_local_fn_up_to(&name, decl_scope) {
+                nested_fns.push(lf);
+            } else if let Some(val) = self.frame().lookup_var_up_to(&name, decl_scope) {
+                vals_to_taint.push(val.clone());
+            }
+        }
+        for val in vals_to_taint {
+            self.taint_val(&val);
+        }
+        for lf in nested_fns {
+            self.taint_captured_vars_inner(&lf.func, lf.decl_scope, visited);
+        }
+    }
+
+    fn call_local_fn(&mut self, f: &Rc<Func>, decl_scope: usize, arg_vals: Vec<Val>) -> Val {
         let ptr = Rc::as_ptr(f) as usize;
         if f.uses_arguments
             || f.is_generator
@@ -1965,6 +2039,7 @@ impl<'p> Analyzer<'p> {
             for v in &arg_vals {
                 self.taint_val(v);
             }
+            self.taint_captured_vars(f, decl_scope);
             return Val::Other;
         }
 
@@ -1977,12 +2052,23 @@ impl<'p> Analyzer<'p> {
             }
         }
 
+        // Restrict visible scopes to the declaring lexical scope (`scopes[..=decl_scope]`) so
+        // inner bindings at the call site cannot shadow captured variables.
+        let saved_tail = if decl_scope + 1 < self.frame().scopes.len() {
+            self.frame_mut().scopes.split_off(decl_scope + 1)
+        } else {
+            Vec::new()
+        };
+        let new_fn_base = self.frame().scopes.len();
         self.frame_mut().push_scope();
+        self.frame_mut().fn_scope_base.push(new_fn_base);
         self.frame_mut().callback_returns.push(Val::Other);
         self.bind_call_params(&f.params, arg_vals);
         self.eval_body(&f.body, false);
         let ret = self.frame_mut().callback_returns.pop().unwrap_or(Val::Other);
+        self.frame_mut().fn_scope_base.pop();
         self.frame_mut().pop_scope();
+        self.frame_mut().scopes.extend(saved_tail);
         self.active_calls.remove(&ptr);
         if f.is_async {
             Val::Promise(Box::new(ret)).simplify()
@@ -2041,9 +2127,10 @@ impl<'p> Analyzer<'p> {
         let _ = iter;
     }
 
-    fn analyze_deferred_func(&mut self, f: &Rc<Func>) {
+    fn analyze_deferred_func(&mut self, f: &Rc<Func>, decl_scope: usize) {
         let ptr = Rc::as_ptr(f) as usize;
         if !self.active_calls.insert(ptr) {
+            self.taint_captured_vars(f, decl_scope);
             return;
         }
         let mut free = HashSet::new();
@@ -2053,7 +2140,14 @@ impl<'p> Analyzer<'p> {
                 self.frame_mut().deferred_mutated_refs.insert(name);
             }
         }
+        let saved_tail = if decl_scope + 1 < self.frame().scopes.len() {
+            self.frame_mut().scopes.split_off(decl_scope + 1)
+        } else {
+            Vec::new()
+        };
+        let new_fn_base = self.frame().scopes.len();
         self.frame_mut().push_scope();
+        self.frame_mut().fn_scope_base.push(new_fn_base);
         self.frame_mut().callback_returns.push(Val::Other);
         for param in &f.params {
             if let Some(def) = &param.default {
@@ -2065,9 +2159,29 @@ impl<'p> Analyzer<'p> {
         self.eval_body(&f.body, false);
         let ret = self.frame_mut().callback_returns.pop().unwrap_or(Val::Other);
         self.taint_val(&ret);
+        self.frame_mut().fn_scope_base.pop();
         self.frame_mut().pop_scope();
+        self.frame_mut().scopes.extend(saved_tail);
         self.active_calls.remove(&ptr);
     }
+}
+
+fn extract_receiver_key(obj: &Expr) -> Option<String> {
+    let ExprKind::Member { obj: parent, prop, .. } = &obj.kind else {
+        return None;
+    };
+    if prop == "system" {
+        if let ExprKind::Member { prop: kind_name, .. } = &parent.kind {
+            return Some(format!("{kind_name}.system"));
+        }
+        return Some(prop.clone());
+    }
+    if let ExprKind::Member { prop: parent_prop, .. } = &parent.kind
+        && parent_prop == "system"
+    {
+        return Some(format!("system.{prop}"));
+    }
+    Some(prop.clone())
 }
 
 fn is_object_proto_prop(name: &str) -> bool {
@@ -2110,9 +2224,37 @@ fn scan_mutated_in_body(body: &FnBody) -> HashSet<String> {
     out
 }
 
+fn scan_mutated_pat(pat: &Pat, out: &mut HashSet<String>) {
+    match pat {
+        Pat::Id(..) => {}
+        Pat::Default(inner, def) => {
+            scan_mutated_pat(inner, out);
+            scan_mutated_expr(def, out);
+        }
+        Pat::Obj { props, .. } => {
+            for (_, p) in props {
+                scan_mutated_pat(p, out);
+            }
+        }
+        Pat::Arr { elems, .. } => {
+            for p in elems.iter().flatten() {
+                scan_mutated_pat(p, out);
+            }
+        }
+    }
+}
+
 fn scan_mutated_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
     match stmt {
-        Stmt::Decl { init, .. } => {
+        Stmt::Decl { kind, pat, init, .. } => {
+            if *kind == DeclKind::Var {
+                let mut names = Vec::new();
+                pat.bindings(&mut names);
+                for (n, _) in names {
+                    out.insert(n.to_string());
+                }
+            }
+            scan_mutated_pat(pat, out);
             if let Some(e) = init {
                 scan_mutated_expr(e, out);
             }
@@ -2160,7 +2302,17 @@ fn scan_mutated_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
                 scan_mutated_stmt(s, out);
             }
         }
-        Stmt::ForOf { iter, body, .. } => {
+        Stmt::ForOf {
+            kind, pat, iter, body, ..
+        } => {
+            if *kind == DeclKind::Var {
+                let mut names = Vec::new();
+                pat.bindings(&mut names);
+                for (n, _) in names {
+                    out.insert(n.to_string());
+                }
+            }
+            scan_mutated_pat(pat, out);
             scan_mutated_expr(iter, out);
             for s in body {
                 scan_mutated_stmt(s, out);
@@ -2173,7 +2325,7 @@ fn scan_mutated_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
             body,
             ..
         } => {
-            if kind.is_none()
+            if matches!(kind, None | Some(DeclKind::Var))
                 && let ExprKind::Ident(n) = &target.kind
             {
                 out.insert(n.clone());
@@ -2317,21 +2469,73 @@ fn scan_mutated_expr(expr: &Expr, out: &mut HashSet<String>) {
                 out.insert(name);
             }
         }
+        ExprKind::Class(c) => {
+            for field in &c.fields {
+                if let Some(init) = &field.init {
+                    scan_mutated_expr(init, out);
+                }
+            }
+            if let Some(ctor) = &c.constructor {
+                for name in scan_mutated_in_body(&ctor.body) {
+                    out.insert(name);
+                }
+            }
+            for (_, _, m) in &c.methods {
+                for name in scan_mutated_in_body(&m.body) {
+                    out.insert(name);
+                }
+            }
+            for acc in &c.accessors {
+                for name in scan_mutated_in_body(&acc.func.body) {
+                    out.insert(name);
+                }
+            }
+            for sm in &c.symbol_methods {
+                scan_mutated_expr(&sm.key, out);
+                for name in scan_mutated_in_body(&sm.func.body) {
+                    out.insert(name);
+                }
+            }
+        }
         _ => {}
+    }
+}
+
+fn collect_free_pat(pat: &Pat, bound: &mut HashSet<String>, out: &mut HashSet<String>) {
+    match pat {
+        Pat::Id(n, _) => {
+            bound.insert(n.clone());
+        }
+        Pat::Default(inner, def) => {
+            collect_free_expr(def, bound, out);
+            collect_free_pat(inner, bound, out);
+        }
+        Pat::Obj { props, rest, .. } => {
+            for (_, p) in props {
+                collect_free_pat(p, bound, out);
+            }
+            if let Some((n, _)) = rest {
+                bound.insert(n.clone());
+            }
+        }
+        Pat::Arr { elems, rest, .. } => {
+            for p in elems.iter().flatten() {
+                collect_free_pat(p, bound, out);
+            }
+            if let Some((n, _)) = rest {
+                bound.insert(n.clone());
+            }
+        }
     }
 }
 
 fn collect_free_idents_in_func(f: &Func, out: &mut HashSet<String>) {
     let mut bound = HashSet::new();
     for p in &f.params {
-        let mut names = Vec::new();
-        p.pat.bindings(&mut names);
-        for (n, _) in names {
-            bound.insert(n.to_string());
-        }
         if let Some(def) = &p.default {
             collect_free_expr(def, &bound, out);
         }
+        collect_free_pat(&p.pat, &mut bound, out);
     }
     match &f.body {
         FnBody::Expr(e) => collect_free_expr(e, &bound, out),
@@ -2359,11 +2563,7 @@ fn collect_free_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut HashSet
             if let Some(e) = init {
                 collect_free_expr(e, bound, out);
             }
-            let mut names = Vec::new();
-            pat.bindings(&mut names);
-            for (n, _) in names {
-                bound.insert(n.to_string());
-            }
+            collect_free_pat(pat, bound, out);
         }
         Stmt::Func(f) => {
             let mut inner_out = HashSet::new();
@@ -2406,11 +2606,7 @@ fn collect_free_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut HashSet
         Stmt::ForOf { pat, iter, body, .. } => {
             collect_free_expr(iter, bound, out);
             let mut inner = bound.clone();
-            let mut names = Vec::new();
-            pat.bindings(&mut names);
-            for (n, _) in names {
-                inner.insert(n.to_string());
-            }
+            collect_free_pat(pat, &mut inner, out);
             collect_free_block(body, &inner, out);
         }
         Stmt::ForIn {
@@ -2550,15 +2746,37 @@ fn collect_free_expr(expr: &Expr, bound: &HashSet<String>, out: &mut HashSet<Str
             }
         }
         ExprKind::Yield { arg: Some(e), .. } => collect_free_expr(e, bound, out),
-        ExprKind::Func(f) => {
-            let mut inner_out = HashSet::new();
-            collect_free_idents_in_func(f, &mut inner_out);
-            for n in inner_out {
-                if !bound.contains(&n) {
-                    out.insert(n);
+        ExprKind::Func(f) => collect_free_nested_func(f, bound, out),
+        ExprKind::Class(c) => {
+            for field in &c.fields {
+                if let Some(init) = &field.init {
+                    collect_free_expr(init, bound, out);
                 }
+            }
+            if let Some(ctor) = &c.constructor {
+                collect_free_nested_func(ctor, bound, out);
+            }
+            for (_, _, m) in &c.methods {
+                collect_free_nested_func(m, bound, out);
+            }
+            for acc in &c.accessors {
+                collect_free_nested_func(&acc.func, bound, out);
+            }
+            for sm in &c.symbol_methods {
+                collect_free_expr(&sm.key, bound, out);
+                collect_free_nested_func(&sm.func, bound, out);
             }
         }
         _ => {}
+    }
+}
+
+fn collect_free_nested_func(f: &Func, bound: &HashSet<String>, out: &mut HashSet<String>) {
+    let mut inner_out = HashSet::new();
+    collect_free_idents_in_func(f, &mut inner_out);
+    for n in inner_out {
+        if !bound.contains(&n) {
+            out.insert(n);
+        }
     }
 }

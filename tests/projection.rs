@@ -651,3 +651,277 @@ export default async function Home() {
         calls[3]
     );
 }
+
+#[test]
+fn bails_out_on_file_with_access_read_and_explicit_access_read_on_app_page() {
+    let config = r#"
+import { collection, defineConfig, f, files } from "spacepress";
+
+export const docsBucket = files({ accept: ["application/pdf"], maxBytes: 1024 * 1024, access: { read: "authenticated" } });
+
+export const docs = collection({
+  title: f.text(),
+  body: f.richText().optional(),
+  publicTag: f.text().optional().access({ read: "anyone" }),
+  allowTrueTag: f.text().optional().access({ read: true }),
+  handout: f.file(docsBucket).optional().access({ read: "authenticated" }),
+}, { title: "title", content: "body" });
+
+export default defineConfig({ name: "accessproj" });
+"#;
+    let php = build_php(&[
+        ("spacepress.config.ts", config),
+        (
+            "sp/app/page.tsx",
+            r#"
+import { db } from "spacepress/server";
+
+export default async function Home() {
+  const withProtectedFile = await db.docs.list({ limit: 5, with: { handout: true } });
+  const explicitAnyone = await db.docs.list({ limit: 5 });
+  const explicitAllowTrue = await db.docs.list({ limit: 5 });
+  const trustedRead = await db.system.docs.list({ limit: 5 });
+  return (
+    <div>
+      {withProtectedFile.map((d) => <p>{d.title}{d.handout ? "yes" : "no"}</p>)}
+      {explicitAnyone.map((d) => <p>{d.title}{d.publicTag ?? ""}</p>)}
+      {explicitAllowTrue.map((d) => <p>{d.title}{d.allowTrueTag ?? ""}</p>)}
+      {trustedRead.map((d) => <p>{d.title}{d.publicTag ?? ""}</p>)}
+    </div>
+  );
+}
+"#,
+        ),
+    ]);
+    let calls = seam_calls(&php);
+    assert_eq!(calls.len(), 4, "{calls:#?}");
+    assert!(
+        !calls[0].1.contains("'columns' =>"),
+        "with on file column carrying access.read must bail out: {:?}",
+        calls[0]
+    );
+    assert!(
+        !calls[1].1.contains("'columns' =>"),
+        "explicit access.read='anyone' on AppPage must bail out for /_live AgentScope safety: {:?}",
+        calls[1]
+    );
+    assert!(
+        !calls[2].1.contains("'columns' =>"),
+        "explicit access.read=true on AppPage must bail out for /_live AgentScope safety: {:?}",
+        calls[2]
+    );
+    assert!(
+        calls[3]
+            .1
+            .contains("'columns' => array( 'publicTag' => true, 'title' => true")
+            || calls[3]
+                .1
+                .contains("'columns' => array( 'publicTag' => true, 'title' => true, )"),
+        "trusted system read should still project: {:?}",
+        calls[3]
+    );
+}
+
+#[test]
+fn local_fn_uses_declaring_lexical_scope_under_shadowing() {
+    let php = build_php(&[
+        ("spacepress.config.ts", BASE_CONFIG),
+        (
+            "sp/app/page.tsx",
+            r#"
+import { db } from "spacepress/server";
+
+export default async function Home() {
+  const post = await db.posts.get(1);
+  const getBody = () => post?.body ?? "";
+  const rendered = ["a", "b"].map((post) => `${post}:${getBody()}`);
+  return <p>{post?.title}{rendered.join(",")}</p>;
+}
+"#,
+        ),
+    ]);
+    let calls = seam_calls(&php);
+    assert_eq!(calls.len(), 1, "{calls:#?}");
+    assert!(
+        calls[0].1.contains("'body' => true") && calls[0].1.contains("'title' => true"),
+        "getBody() must resolve outer `post` despite inner shadowing: {:?}",
+        calls[0]
+    );
+}
+
+#[test]
+fn block_scoped_var_hoists_to_function_scope() {
+    let php = build_php(&[
+        ("spacepress.config.ts", BASE_CONFIG),
+        (
+            "sp/app/page.tsx",
+            r#"
+import { db } from "spacepress/server";
+
+export default async function Home() {
+  const flag = true;
+  if (flag) {
+    var hoisted = await db.posts.get(1);
+  }
+  const posts = await db.posts.list({ limit: 3 });
+  for (var last of posts) {
+    void last.title;
+  }
+  return <p>{hoisted?.excerpt}{last?.body}</p>;
+}
+"#,
+        ),
+    ]);
+    let calls = seam_calls(&php);
+    assert_eq!(calls.len(), 2, "{calls:#?}");
+    assert!(
+        calls[0].1.contains("'excerpt' => true") && calls[0].1.contains("'id' => true"),
+        "hoisted var from if-block must retain reads outside block: {:?}",
+        calls[0]
+    );
+    assert!(
+        calls[1].1.contains("'title' => true") && calls[1].1.contains("'body' => true"),
+        "hoisted var from for-of must retain reads outside loop: {:?}",
+        calls[1]
+    );
+}
+
+#[test]
+fn duplicate_property_destructuring_tracks_all_aliases() {
+    let php = build_php(&[
+        ("spacepress.config.ts", BASE_CONFIG),
+        (
+            "sp/app/page.tsx",
+            r#"
+import { db } from "spacepress/server";
+
+export default async function Home() {
+  const post = await db.posts.get(1);
+  const box = { post };
+  const { post: a, post: b } = box;
+
+  const escaped = await db.posts.get(2);
+  const box2 = { escaped };
+  const { escaped: firstAlias, escaped: fullAlias } = box2;
+  const keyCount = fullAlias ? Object.keys(fullAlias).length : 0;
+
+  return <p>{a?.title}{b?.body}{firstAlias?.title}{keyCount}</p>;
+}
+"#,
+        ),
+    ]);
+    let calls = seam_calls(&php);
+    assert_eq!(calls.len(), 2, "{calls:#?}");
+    assert!(
+        calls[0].1.contains("'title' => true") && calls[0].1.contains("'body' => true"),
+        "both duplicate destructuring aliases must record fields: {:?}",
+        calls[0]
+    );
+    assert!(
+        !calls[1].1.contains("'columns' =>"),
+        "second duplicate destructuring alias escaping to Object.keys must bail out: {:?}",
+        calls[1]
+    );
+}
+
+#[test]
+fn logical_nullish_and_or_assignment_preserves_old_value_in_result() {
+    let php = build_php(&[
+        ("spacepress.config.ts", BASE_CONFIG),
+        (
+            "sp/app/page.tsx",
+            r#"
+import { db } from "spacepress/server";
+
+export default async function Home() {
+  let x = await db.posts.get(1);
+  const y = (x ??= null);
+
+  let z = await db.posts.get(2);
+  const w = (z ||= null);
+  const keys = w ? Object.keys(w).length : 0;
+
+  return <p>{y?.body}{keys}</p>;
+}
+"#,
+        ),
+    ]);
+    let calls = seam_calls(&php);
+    assert_eq!(calls.len(), 2, "{calls:#?}");
+    assert!(
+        calls[0].1.contains("'body' => true") && calls[0].1.contains("'id' => true"),
+        "result of (x ??= null) must preserve x's tracked Item: {:?}",
+        calls[0]
+    );
+    assert!(
+        !calls[1].1.contains("'columns' =>"),
+        "result of (z ||= null) escaping to Object.keys must bail out: {:?}",
+        calls[1]
+    );
+}
+
+#[test]
+fn local_fn_and_callback_bailouts_taint_captured_outer_vars() {
+    let php = build_php(&[
+        ("spacepress.config.ts", BASE_CONFIG),
+        (
+            "sp/app/page.tsx",
+            r#"
+import { db } from "spacepress/server";
+
+export default async function Home() {
+  const capturedByRec = await db.posts.get(1);
+  const rec = (n: number): string => {
+    if (n <= 0) return capturedByRec?.body ?? "";
+    return rec(n - 1);
+  };
+  const recOut = rec(2);
+
+  const capturedByDeep = await db.posts.get(2);
+  const d9 = () => capturedByDeep?.body ?? "";
+  const d8 = () => d9();
+  const d7 = () => d8();
+  const d6 = () => d7();
+  const d5 = () => d6();
+  const d4 = () => d5();
+  const d3 = () => d4();
+  const d2 = () => d3();
+  const d1 = () => d2();
+  const deepOut = d1();
+
+  const capturedByCb = await db.posts.get(3);
+  const list = await db.posts.list({ limit: 2 });
+  const cbRec = (p: { title: string }, idx: number): string => {
+    if (idx > 0) return cbRec(p, idx - 1);
+    return `${p.title}:${capturedByCb?.body ?? ""}`;
+  };
+  const mapped = list.map(cbRec);
+
+  return <p>{capturedByRec?.title}{recOut}{capturedByDeep?.title}{deepOut}{mapped.join()}</p>;
+}
+"#,
+        ),
+    ]);
+    let calls = seam_calls(&php);
+    assert_eq!(calls.len(), 4, "{calls:#?}");
+    assert!(
+        !calls[0].1.contains("'columns' =>"),
+        "recursive local_fn bailout must taint captured outer post: {:?}",
+        calls[0]
+    );
+    assert!(
+        !calls[1].1.contains("'columns' =>"),
+        "MAX_INTERPROC_DEPTH local_fn bailout must taint captured outer post: {:?}",
+        calls[1]
+    );
+    assert!(
+        !calls[2].1.contains("'columns' =>"),
+        "recursive callback bailout must taint captured outer post: {:?}",
+        calls[2]
+    );
+    assert!(
+        !calls[3].1.contains("'columns' =>"),
+        "recursive callback bailout must taint list: {:?}",
+        calls[3]
+    );
+}
