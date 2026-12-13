@@ -69,6 +69,19 @@ The app API is `/wp-json/spacepress/v1`; actions are `POST /wp-json/spacepress/v
 | `SpacePress\Loader\Loader::sealed($root, $build)` | a sealed build's plugin allow-list, or null; with `Loader::allowedPlugins` and `Loader::keepUnlisted` in the host's own early code, before WordPress reads its active plugins |
 | `SpacePress\Loader\Store::gc($root, $keep)` | after the host deletes a version: keeps exactly the builds it still serves |
 
+### Browser assets
+
+Pass `url` to `Loader::load` for the store's browser files. A host that publishes shorter paths can use
+`Loader::asset_paths($manifest)` to map store directories to compact directories. The runtime and app
+take separate URL-safe prefixes from the first 12 bytes of their SHA-256 digests. Preserve the paths
+beneath each directory for imports and stylesheets. Publish only browser files allowed by the host.
+
+The optional `assetUrl` callback receives the compact path and the original store path, both relative.
+Return a URL only when the host can serve it for this request. Return `null` to use the ordinary
+`url` plus the store path. WordPress may ask for a directory before a plugin appends a filename.
+Only select a static directory after publishing all its browser files. Keep restricted assets behind
+the host's access checks.
+
 ### Hooks a host implements or listens to
 
 | Hook | Kind | What |
