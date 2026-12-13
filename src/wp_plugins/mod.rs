@@ -333,17 +333,30 @@ pub fn digest(bytes: &[u8]) -> String {
 #[cfg(feature = "cli")]
 const MAX_ZIP: u64 = 64 * 1024 * 1024;
 #[cfg(feature = "cli")]
-const DOWNLOAD_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
-#[cfg(feature = "cli")]
-const DOWNLOAD_TOTAL_TIMEOUT: Duration = Duration::from_secs(60);
-#[cfg(feature = "cli")]
-const DOWNLOAD_MIN_ATTEMPT_BUDGET: Duration = Duration::from_secs(5);
-#[cfg(feature = "cli")]
 const DOWNLOAD_RETRY_BACKOFFS: [Duration; 3] = [
     Duration::from_millis(500),
     Duration::from_secs(1),
     Duration::from_secs(2),
 ];
+
+#[cfg(feature = "cli")]
+#[derive(Clone, Copy)]
+struct DownloadTimeouts {
+    total: Duration,
+    connect: Duration,
+    response: Duration,
+    per_read: Duration,
+    min_retry_budget: Duration,
+}
+
+#[cfg(feature = "cli")]
+const DEFAULT_DOWNLOAD_TIMEOUTS: DownloadTimeouts = DownloadTimeouts {
+    total: Duration::from_secs(60),
+    connect: Duration::from_secs(15),
+    response: Duration::from_secs(20),
+    per_read: Duration::from_secs(20),
+    min_retry_budget: Duration::from_secs(5),
+};
 
 #[cfg(feature = "cli")]
 enum DownloadError {
@@ -392,10 +405,14 @@ fn fetch_once(
     plugin: &Plugin,
     cache: &Path,
     url: &str,
-    timeout: Duration,
+    remaining: Duration,
+    timeouts: DownloadTimeouts,
 ) -> std::result::Result<(tempfile::NamedTempFile, String), DownloadError> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(timeout))
+        .timeout_global(Some(remaining))
+        .timeout_connect(Some(remaining.min(timeouts.connect)))
+        .timeout_recv_response(Some(remaining.min(timeouts.response)))
+        .timeout_per_read(Some(remaining.min(timeouts.per_read)))
         .https_only(url.starts_with("https:"))
         .max_redirects(5)
         .build()
@@ -429,7 +446,9 @@ fn fetch_once(
 
 #[cfg(feature = "cli")]
 fn acquire(plugin: &Plugin, pin: Option<&str>, cache: &Path, url: &str) -> Result<(PathBuf, String)> {
-    acquire_with(plugin, pin, cache, url, &mut |wait| std::thread::sleep(wait))
+    acquire_with(plugin, pin, cache, url, DEFAULT_DOWNLOAD_TIMEOUTS, &mut |wait| {
+        std::thread::sleep(wait)
+    })
 }
 
 #[cfg(feature = "cli")]
@@ -438,6 +457,7 @@ fn acquire_with(
     pin: Option<&str>,
     cache: &Path,
     url: &str,
+    timeouts: DownloadTimeouts,
     pause: &mut dyn FnMut(Duration),
 ) -> Result<(PathBuf, String)> {
     std::fs::create_dir_all(cache)?;
@@ -459,14 +479,16 @@ fn acquire_with(
     let mut attempt = 0usize;
     let (file, sha) = loop {
         attempt += 1;
-        let remaining = DOWNLOAD_TOTAL_TIMEOUT.saturating_sub(started.elapsed());
-        let timeout = remaining.min(DOWNLOAD_ATTEMPT_TIMEOUT).max(Duration::from_millis(1));
-        match fetch_once(plugin, cache, url, timeout) {
+        let remaining = timeouts
+            .total
+            .saturating_sub(started.elapsed())
+            .max(Duration::from_millis(1));
+        match fetch_once(plugin, cache, url, remaining, timeouts) {
             Ok(downloaded) => break downloaded,
             Err(DownloadError::Permanent(e)) => return Err(e),
             Err(DownloadError::Transient(e)) => {
                 if let Some(&wait) = DOWNLOAD_RETRY_BACKOFFS.get(attempt - 1)
-                    && DOWNLOAD_TOTAL_TIMEOUT.saturating_sub(started.elapsed()) >= wait + DOWNLOAD_MIN_ATTEMPT_BUDGET
+                    && timeouts.total.saturating_sub(started.elapsed()) >= wait + timeouts.min_retry_budget
                 {
                     pause(wait);
                     continue;
@@ -532,6 +554,21 @@ mod tests {
             Status(&'static str, Vec<u8>),
             Truncated { declared_len: usize, partial: Vec<u8> },
             Gzip { declared_len: usize, body: Vec<u8> },
+            SlowChunks { chunks: Vec<Vec<u8>>, delay: Duration },
+            HangHeaders(Duration),
+        }
+
+        fn run_acquire(
+            pin: Option<&str>,
+            cache: &Path,
+            url: &str,
+            timeouts: DownloadTimeouts,
+        ) -> (Result<(PathBuf, String)>, Vec<Duration>) {
+            let mut pauses = Vec::new();
+            let result = acquire_with(&test_plugin(), pin, cache, url, timeouts, &mut |wait| {
+                pauses.push(wait);
+            });
+            (result, pauses)
         }
 
         fn test_plugin() -> Plugin {
@@ -585,6 +622,25 @@ mod tests {
                             );
                             let _ = conn.write_all(&body);
                         }
+                        Scripted::SlowChunks { chunks, delay } => {
+                            let total: usize = chunks.iter().map(Vec::len).sum();
+                            let _ = write!(
+                                conn,
+                                "HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n"
+                            );
+                            let _ = conn.flush();
+                            for chunk in chunks {
+                                std::thread::sleep(delay);
+                                let _ = conn.write_all(&chunk);
+                                let _ = conn.flush();
+                            }
+                        }
+                        Scripted::HangHeaders(delay) => {
+                            std::thread::spawn(move || {
+                                let _keep = conn;
+                                std::thread::sleep(delay);
+                            });
+                        }
                     }
                 }
             });
@@ -601,11 +657,8 @@ mod tests {
                 Scripted::Status("200 OK", body.clone()),
             ]);
             let cache = tempfile::tempdir().unwrap();
-            let mut pauses = Vec::new();
-            let (path, sha) = acquire_with(&test_plugin(), Some(&expected_sha), cache.path(), &url, &mut |wait| {
-                pauses.push(wait);
-            })
-            .unwrap();
+            let (result, pauses) = run_acquire(Some(&expected_sha), cache.path(), &url, DEFAULT_DOWNLOAD_TIMEOUTS);
+            let (path, sha) = result.unwrap();
             assert_eq!(sha, expected_sha);
             assert_eq!(std::fs::read(&path).unwrap(), body);
             assert_eq!(hits.load(Ordering::SeqCst), 3);
@@ -621,11 +674,8 @@ mod tests {
         fn fails_fast_on_404_without_retrying() {
             let (url, hits) = spawn_scripted(vec![Scripted::Status("404 Not Found", b"missing".to_vec())]);
             let cache = tempfile::tempdir().unwrap();
-            let mut pauses = Vec::new();
-            let err = acquire_with(&test_plugin(), None, cache.path(), &url, &mut |wait| {
-                pauses.push(wait);
-            })
-            .unwrap_err();
+            let (result, pauses) = run_acquire(None, cache.path(), &url, DEFAULT_DOWNLOAD_TIMEOUTS);
+            let err = result.unwrap_err();
             let msg = err.to_string();
             assert!(
                 msg.contains("plugin example: download failed: http status: 404"),
@@ -644,11 +694,8 @@ mod tests {
                     .collect(),
             );
             let cache = tempfile::tempdir().unwrap();
-            let mut pauses = Vec::new();
-            let err = acquire_with(&test_plugin(), None, cache.path(), &url, &mut |wait| {
-                pauses.push(wait);
-            })
-            .unwrap_err();
+            let (result, pauses) = run_acquire(None, cache.path(), &url, DEFAULT_DOWNLOAD_TIMEOUTS);
+            let err = result.unwrap_err();
             let msg = err.to_string();
             assert!(
                 msg.contains("plugin example: download failed: http status: 502 (4 attempts)"),
@@ -671,11 +718,8 @@ mod tests {
                 Scripted::Status("200 OK", body.clone()),
             ]);
             let cache = tempfile::tempdir().unwrap();
-            let mut pauses = Vec::new();
-            let (path, sha) = acquire_with(&test_plugin(), Some(&expected_sha), cache.path(), &url, &mut |wait| {
-                pauses.push(wait);
-            })
-            .unwrap();
+            let (result, pauses) = run_acquire(Some(&expected_sha), cache.path(), &url, DEFAULT_DOWNLOAD_TIMEOUTS);
+            let (path, sha) = result.unwrap();
             assert_eq!(sha, expected_sha);
             assert_eq!(std::fs::read(&path).unwrap(), body);
             assert_eq!(hits.load(Ordering::SeqCst), 2);
@@ -691,12 +735,9 @@ mod tests {
         fn fails_fast_on_sha256_mismatch_without_retrying() {
             let (url, hits) = spawn_scripted(vec![Scripted::Status("200 OK", b"wrong bytes".to_vec())]);
             let cache = tempfile::tempdir().unwrap();
-            let mut pauses = Vec::new();
             let expected_sha = "0".repeat(64);
-            let err = acquire_with(&test_plugin(), Some(&expected_sha), cache.path(), &url, &mut |wait| {
-                pauses.push(wait);
-            })
-            .unwrap_err();
+            let (result, pauses) = run_acquire(Some(&expected_sha), cache.path(), &url, DEFAULT_DOWNLOAD_TIMEOUTS);
+            let err = result.unwrap_err();
             assert!(err.to_string().contains("sha256 mismatch"), "{err}");
             assert_eq!(hits.load(Ordering::SeqCst), 1);
             assert!(pauses.is_empty());
@@ -747,11 +788,8 @@ mod tests {
                 },
             ]);
             let cache = tempfile::tempdir().unwrap();
-            let mut pauses = Vec::new();
-            let (path, sha) = acquire_with(&test_plugin(), Some(&expected_sha), cache.path(), &url, &mut |wait| {
-                pauses.push(wait);
-            })
-            .unwrap();
+            let (result, pauses) = run_acquire(Some(&expected_sha), cache.path(), &url, DEFAULT_DOWNLOAD_TIMEOUTS);
+            let (path, sha) = result.unwrap();
             assert_eq!(sha, expected_sha);
             assert_eq!(std::fs::read(&path).unwrap(), payload);
             assert_eq!(hits.load(Ordering::SeqCst), 2);
@@ -764,15 +802,61 @@ mod tests {
                 body: corrupt,
             }]);
             let bad_cache = tempfile::tempdir().unwrap();
-            let mut bad_pauses = Vec::new();
-            let err = acquire_with(&test_plugin(), None, bad_cache.path(), &bad_url, &mut |wait| {
-                bad_pauses.push(wait);
-            })
-            .unwrap_err();
+            let (bad_result, bad_pauses) = run_acquire(None, bad_cache.path(), &bad_url, DEFAULT_DOWNLOAD_TIMEOUTS);
+            let err = bad_result.unwrap_err();
             assert!(err.to_string().contains("download failed"), "{err}");
             assert!(!err.to_string().contains("attempts"), "{err}");
             assert_eq!(bad_hits.load(Ordering::SeqCst), 1);
             assert!(bad_pauses.is_empty());
+        }
+
+        #[test]
+        fn allows_slow_steady_stream_exceeding_phase_timeout() {
+            let chunks: Vec<Vec<u8>> = (0..5).map(|i| format!("chunk-{i};").into_bytes()).collect();
+            let full: Vec<u8> = chunks.iter().flatten().copied().collect();
+            let expected_sha = digest(&full);
+            let (url, hits) = spawn_scripted(vec![Scripted::SlowChunks {
+                chunks,
+                delay: Duration::from_millis(60),
+            }]);
+            let cache = tempfile::tempdir().unwrap();
+            let timeouts = DownloadTimeouts {
+                total: Duration::from_secs(5),
+                connect: Duration::from_millis(150),
+                response: Duration::from_millis(150),
+                per_read: Duration::from_millis(150),
+                min_retry_budget: Duration::from_millis(100),
+            };
+            let (result, pauses) = run_acquire(Some(&expected_sha), cache.path(), &url, timeouts);
+            let (path, sha) = result.unwrap();
+            assert_eq!(sha, expected_sha);
+            assert_eq!(std::fs::read(&path).unwrap(), full);
+            assert_eq!(hits.load(Ordering::SeqCst), 1);
+            assert!(pauses.is_empty());
+        }
+
+        #[test]
+        fn retries_stalled_response_headers_within_total_budget() {
+            let body = b"recovered archive".to_vec();
+            let expected_sha = digest(&body);
+            let (url, hits) = spawn_scripted(vec![
+                Scripted::HangHeaders(Duration::from_millis(300)),
+                Scripted::Status("200 OK", body.clone()),
+            ]);
+            let cache = tempfile::tempdir().unwrap();
+            let timeouts = DownloadTimeouts {
+                total: Duration::from_secs(5),
+                connect: Duration::from_secs(2),
+                response: Duration::from_millis(100),
+                per_read: Duration::from_secs(2),
+                min_retry_budget: Duration::from_millis(100),
+            };
+            let (result, pauses) = run_acquire(Some(&expected_sha), cache.path(), &url, timeouts);
+            let (path, sha) = result.unwrap();
+            assert_eq!(sha, expected_sha);
+            assert_eq!(std::fs::read(&path).unwrap(), body);
+            assert_eq!(hits.load(Ordering::SeqCst), 2);
+            assert_eq!(pauses, vec![DOWNLOAD_RETRY_BACKOFFS[0]]);
         }
     }
 }
