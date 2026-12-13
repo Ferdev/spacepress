@@ -34,6 +34,7 @@ A compiled manifest has the format `spacepress.hosted.v1`. It includes
 
 | Field | Use |
 |---|---|
+| `meta` | Optional public title, description, logo, favicon and ogImage. Each image has a `url` and a `kind` of `url` (HTTPS), `public` (site file), `route` (site handler) or `asset` (resolve its `asset` filename in the build). |
 | `summary` | Display the app name, collections, tables, actions, identity, and admin settings. |
 | `routes` | Match HTTP routes outside `/wp-json` using each entry's `method` and `path`. |
 | `pagePaths` | Match page requests for `GET` and `HEAD`. |
@@ -51,12 +52,12 @@ Host contract version: **2** (`hostContract` in the manifest).
 
 | Path | What |
 |---|---|
-| `/wp-json/spacepress/v1/*` | SpacePress's HTTP API: kinds, globals, actions, files, `/me`, one route on WordPress's REST server. Every answer is `Cache-Control: private, no-store` with `Vary: Origin, Cookie, Authorization`, except file streams and `/openapi.json` |
+| `/wp-json/spacepress/v1/*` | SpacePress's HTTP API: kinds, actions, files, `/me`, one route on WordPress's REST server. Every answer is `Cache-Control: private, no-store` with `Vary: Origin, Cookie, Authorization`, except file streams and `/openapi.json` |
 | `/identity/*` | SpacePress Identity's issuer and pages, when the app mounts identity |
 | `/wp-json/spacepress-identity/v1/*` | SpacePress Identity's REST API |
 | `/wp-admin/new/*` | SpacePress Admin, unless the app sets `admin: false`: served by wp-admin's `admin.php?page=spacepress-admin`. Every server (nginx/Pressable/Spacefast and Apache) sends a path that is not a file to WordPress's `index.php`, where SpacePress Admin redirects anonymous visitors to `wp-login.php` and signed-in visitors to `admin.php?page=spacepress-admin&p=<route>` without mutating `.htaccess`. `?embed=1` renders any route without the admin's sidebar for a page that frames it, `&theme=light\|dark` sets its theme, and the framing page changes it with `postMessage({type: 'spacepress:theme', theme: 'light'\|'dark'})`; the admin answers `{type: 'spacepress:ready', route}`, `{type: 'spacepress:route', route}` on each navigation, `{type: 'spacepress:title', title}` on title changes, and `{type: 'spacepress:dirty', dirty}` on unsaved state changes. The Users route is `/wp-admin/new/users` (tabs `/users/list/app` and `/users/list/members` once a member exists) |
 
-The app API is `/wp-json/spacepress/v1`; actions are `POST /wp-json/spacepress/v1/actions/<name>`. The generated client runs each kind, action and global operation as the app's WordPress Ability at core's run route, `/wp-json/wp-abilities/v1/abilities/<app>/<name>/run`, and uses the app API for media, revisions, `me`, uploads, file streams, live subscriptions and sign-in: route `/wp-json/*` to WordPress and never cache it. The client is a file of the compiled tree (`client/client.js`); the host chooses the URL it serves it at.
+The app API is `/wp-json/spacepress/v1`; actions are `POST /wp-json/spacepress/v1/actions/<name>`. The generated client runs each kind operation and action as the app's WordPress Ability at core's run route, `/wp-json/wp-abilities/v1/abilities/<app>/<name>/run`, and uses the app API for media, revisions, `me`, uploads, file streams, live subscriptions and sign-in: route `/wp-json/*` to WordPress and never cache it. The client is a file of the compiled tree (`client/client.js`); the host chooses the URL it serves it at.
 
 ### Mount and lifecycle
 

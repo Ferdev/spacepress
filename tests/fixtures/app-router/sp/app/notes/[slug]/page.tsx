@@ -1,10 +1,11 @@
 import { db } from "spacepress/server";
 import { notFound, type PageProps, type RouteRequest } from "spacepress/app";
 
-export const metadata = ({ params }: PageProps<"notes/[slug]">) => ({
+export const metadata = async ({ params }: PageProps<"notes/[slug]">) => ({
   title: `Note ${params.slug}`,
   canonical: `/notes/${params.slug}`,
-  openGraph: { image: `/og/${params.slug}.png`, video: "https://cdn.example/clip.mp4", videoType: "video/mp4", videoWidth: 1280, videoHeight: 720 },
+  ogImage: `/og/${params.slug}.png`,
+  openGraph: { video: "https://cdn.example/clip.mp4", videoType: "video/mp4", videoWidth: 1280, videoHeight: 720 },
   // Computed: the layout's card stays, the page adds the rest; an undefined field changes nothing.
   twitter: { title: `Note ${params.slug}`, description: "A note.", image: `/og/${params.slug}.png`, imageAlt: "The note", site: undefined },
   // The layout's link again, its keys in another order: the head still has it once.

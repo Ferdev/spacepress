@@ -143,7 +143,6 @@ export const activity = table({
 }, { agents: false, access: { read: "editor", create: "admin", update: "admin", delete: "admin" } });
 
 export const settings = global({
-  siteTitle: f.text().default("Community Kitchen"),
   announcement: f.text({ multiline: true }).optional(),
   mailFrom: f.email().optional(),
   replyTo: f.email().optional(),

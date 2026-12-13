@@ -16,7 +16,7 @@ export default defineConfig({
   // What anyone may see about the kitchen, even before signing in. The logo is the whisk the app
   // already draws; the favicon and Open Graph image are found by their conventional names.
   meta: {
-    title: "The Kitchen Sink",
+    title: "Community Kitchen",
     description: "Recipes, a journal, a shop and a handbook: every SpacePress feature in one site.",
     logo: "./sp/app/whisk.svg",
   },
