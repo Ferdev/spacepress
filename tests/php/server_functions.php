@@ -48,9 +48,79 @@ eq( 'input of the wrong type is refused before the handler runs', array( $status
 	)
 );
 eq( 'an input field the type does not declare is refused', array( $status, $problem['code'] ), array( 422, 'invalid_input' ) );
+$page = $call( 'notePage', array() )[1];
+eq( 'keyset keeps the boundary out of projected rows', $page, array(
+	'rows'   => array( array( 'title' => 'three' ), array( 'title' => 'two' ) ),
+	'cursor' => '2',
+) );
+eq( 'the projected query resumes at the next record', $call( 'notePage', array( 'cursor' => $page['cursor'] ) )[1], array(
+	'rows'   => array( array( 'title' => 'one' ) ),
+	'cursor' => null,
+) );
+eq(
+	'keyset captures the direction before limit changes it',
+	$call( 'orderedPage', array() )[1],
+	array( 'first' => 'one', 'direction' => 'desc' )
+);
 $query = wp_get_ability( 'fns/recent' );
 eq( 'a query is a read-only ability', array( (bool) ( $query->get_meta_item( 'annotations' )['readonly'] ?? false ) ), array( true ) );
 eq( 'its optional input fields are not required', $query->get_input_schema()['required'] ?? array(), array() );
+
+// A reusable field map feeds both the handler and the published Ability.
+$preview = array(
+	'id'    => 4,
+	'code'  => 'abc',
+	'label' => 'hello',
+	'lines' => array( array( 'title' => 'one' ) ),
+	'meta'  => array( 'tags' => array( 'a' ) ),
+);
+[$status, $value] = $call( 'previewLabel', $preview );
+eq(
+	'defaults are applied and nested storage fields stay nullable',
+	array( $status, $value ),
+	array(
+		200,
+		array(
+			'slug'    => 'absent',
+			'note'    => null,
+			'name'    => 'hello:plain',
+			'lines'   => array( array( 'title' => 'one', 'count' => 1 ) ),
+			'meta'    => array( 'tags' => array( 'a' ), 'comment' => null ),
+			'missing' => true,
+		),
+	)
+);
+foreach ( array(
+	array( array( 'id' => 1.5 ), '/id' ),
+	array( array( 'label' => 'HELLO' ), '/label' ),
+	array( array( 'code' => 'too many characters' ), '/code' ),
+	array( array( 'tone' => 'other' ), '/tone' ),
+	array( array( 'scale' => 'manual' ), '/scale' ),
+	array( array( 'prefix' => null ), '/prefix' ),
+	array( array( 'lines' => array( array( 'title' => 'one', 'count' => 0 ) ) ), '/lines/0/count' ),
+	array( array( 'meta' => array( 'tags' => array( 7 ) ) ), '/meta/tags/0' ),
+) as [$patch, $pointer] ) {
+	[$status, $problem] = $call( 'previewLabel', $patch + $preview );
+	eq( "field constraints apply at $pointer", array( $status, $problem['pointer'] ?? null ), array( 422, $pointer ) );
+}
+eq( 'a projected slug takes an explicit value', $call( 'previewLabel', array( 'slug' => 'hello-world' ) + $preview )[1]['slug'] ?? null, 'hello-world' );
+eq( 'a copied column applies the same default', $call( 'submitLabel', array( 'label' => 'hello' ) )[1], 'hello:plain' );
+[$status, $problem] = $call( 'submitLabel', array( 'label' => 'reserved' ) );
+eq( 'a copied validator runs on the action', array( $status, $problem['pointer'] ?? null ), array( 422, '/label' ) );
+$schema = wp_get_ability( 'fns/preview-label' )->get_input_schema();
+eq( 'the ability exposes required values only', $schema['required'], array( 'id', 'code', 'label', 'lines', 'meta' ) );
+eq( 'a group advertises its required fields', $schema['properties']['meta']['required'] ?? array(), array( 'tags' ) );
+eq( 'a mixed union accepts a declared literal', $call( 'previewLabel', array( 'scale' => 'auto' ) + $preview )[0], 200 );
+eq( 'a mixed union accepts its numeric arm', $call( 'previewLabel', array( 'scale' => 1.5 ) + $preview )[0], 200 );
+eq( 'nested insert defaults can be omitted', $call( 'draftLines', array() )[1], array( array( 'title' => 'book' ) ) );
+eq( 'the ability exposes the copied constraint', $schema['properties']['code']['maxLength'] ?? null, 8 );
+
+$copy = array( 'sourceId' => 1, 'code' => 'same' );
+$copies = array( 'primary' => $copy, 'more' => array( $copy ) );
+eq( 'nested caller input may omit defaults and the handler receives them', $call( 'copyLabel', $copies )[1], array( 'tone' => 'plain', 'other' => 'plain', 'before' => 'omitted' ) );
+eq( 'copying a unique column into a second table does not copy its unique index', $call( 'copyLabel', $copies )[0], 200 );
+$copies['more'][0]['code'] = 'too many characters';
+eq( 'nested column references keep their constraints', $call( 'copyLabel', $copies )[1]['pointer'] ?? null, '/more/0/code' );
 
 // ---- structured input is checked against its type; nullable is not optional ------------------------------------
 eq(

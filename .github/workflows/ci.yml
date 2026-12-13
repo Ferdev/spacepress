@@ -57,9 +57,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y php-cli php-xml php-mbstring composer
           composer install --working-dir=tools/php-standards --no-interaction --prefer-dist
-      - name: Compare Node built-ins with generated PHP
+      - name: Check route responses and compare Node built-ins with generated PHP
         run: |
           cargo test --locked --test compiler_contracts -- --exact \
+            route_response_keeps_inferred_downloads_exclusive \
             binary_data_matches_node_through_generated_php \
             node_crypto_and_web_crypto_match_node_through_generated_php \
             node_keys_match_node_through_generated_php \

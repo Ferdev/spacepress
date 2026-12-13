@@ -4,7 +4,7 @@
 export interface LiveQueryRef<T = unknown> {
   readonly __sp: "query";
   readonly kind: string;
-  readonly op: "list" | "get";
+  readonly op: "list" | "get" | "count" | "paginate";
   readonly id?: string | number;
   readonly args: Record<string, unknown>;
   readonly __type?: T;

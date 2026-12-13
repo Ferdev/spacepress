@@ -9,11 +9,13 @@
     "moduleResolution": "bundler",
     "strict": true,
     "noEmit": true,
-    "types": [],
+    "typeRoots": ["../../../types"],
+    "types": ["node"],
     "jsx": "react-jsx",
     "jsxImportSource": "spacepress",
     "allowImportingTsExtensions": true,
     "paths": {
+      "undici-types": ["../../../types/undici-types/index.d.ts"],
       "spacepress": [
         "../../../types/spacepress/index.d.ts"
       ],

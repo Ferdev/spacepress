@@ -10,12 +10,12 @@ Every `spacepress build` writes two things a frontend can import from `sp/_gener
 
 | File | What it is | Use it from |
 |---|---|---|
-| `api.js` / `api.d.ts` (`#sp/api`) | Typed references: `api.<kind>.list(query)`, `api.<kind>.get(id, query)`, `api.<query>(input)`, `api.<mutation>`, `api.<bucket>` | `"use client"` islands with `useLive(api.<kind>.list(...))`, `useMutation(api.<name>)` and `uploadFile(api.<bucket>, file)` from `"spacepress/react"`, and external React apps |
+| `api.js` / `api.d.ts` (`#sp/api`) | Typed references: `api.<kind>.list(query)`, `api.<kind>.paginate(query)`, `api.<kind>.get(id, query)`, `api.<query>(input)`, `api.<mutation>`, `api.<bucket>` | `"use client"` islands with `useLive(api.<kind>.list(...))`, `useMutation(api.<name>)` and `uploadFile(api.<bucket>, file)` from `"spacepress/react"`, and external React apps |
 | `client/` | A dependency-free `fetch` client: `createClient(options)` for kinds, actions, media, revisions, uploads, sign-in and live subscriptions; `react.ts` with `createHooks(React)` | Next.js, Vite, Astro, Node, Bun, Deno, mobile |
 
 ## How calls reach WordPress
 
-Each kind's `list`, `get`, `create`, `update`, `delete`, pagination and staged steps and each query and mutation (`client.actions.<name>`) run as one of the app's WordPress Abilities through core's run route:
+Each kind's `list`, `get`, `create`, `update`, `delete`, offset pagination and staged steps and each query and mutation (`client.actions.<name>`) run as one of the app's WordPress Abilities through core's run route:
 
 ```text
 /wp-json/wp-abilities/v1/abilities/<app>/<name>/run
@@ -23,7 +23,7 @@ Each kind's `list`, `get`, `create`, `update`, `delete`, pagination and staged s
 
 `client.posts.list()` runs `<app>/posts-list` and `client.actions.rate()` runs `<app>/rate`. WordPress checks each ability's input schema, permission and output. Run answers are `private, no-store`.
 
-The app API under `/wp-json/spacepress/v1/` carries the rest: `count()` and live subscriptions, media, revisions, soft-delete `restore` and `purge`, `auth.me()`, uploads, file downloads, sign-in, the schema, and every call on a kind that has no abilities, such as a taxonomy. Route all of `/wp-json/*` to WordPress and never cache it.
+The app API under `/wp-json/spacepress/v1/` carries the rest: `count()`, keyset pagination and live subscriptions, media, revisions, soft-delete `restore` and `purge`, `auth.me()`, uploads, file downloads, sign-in, the schema, and every call on a kind that has no abilities, such as a taxonomy. Route all of `/wp-json/*` to WordPress and never cache it.
 
 A query or mutation with `agents: false` stays off REST discovery and MCP, but the run route still serves it to the app's own typed client.
 
@@ -51,6 +51,12 @@ try {
 On a SpacePress page, `createClient()` reads the REST root, API namespace, and signed-in visitor's nonce from the page. Signed-out pages omit the nonce so they can be cached. For a custom API namespace, pass `api` along with `url`.
 
 For external sign-in, set `auth: { clientId, redirectUri }` to use SpacePress Identity. Keep application passwords in server-side code.
+
+For a changing feed use `client.notes.paginate({ keyset: "desc", limit: 10 })`.
+Both awaiting and subscribing use the same [ID boundary](/docs/core/queries-and-access#page-a-changing-feed-by-id)
+through `_live`. In a client component, use `useLive(api.notes.paginate({ keyset: "desc", limit: 10 }))`. Omit `orderBy`, `offset` and `deleted` in this mode.
+The `#sp/api` reference returns plain rows. Use `client.notes.paginate()` or a
+server query to load related records with `with`.
 
 A collection read such as `client.notes.list()` returns a `Query`. Use `await` for one response, or call `.subscribe()` for updates. Call the returned function to unsubscribe. The generated `client/README.md` covers sign-in, live updates, and uploads.
 

@@ -293,6 +293,9 @@ fn schema_of(t: &Ty, input: bool) -> Option<Value> {
             let mut o = json!({ "type": kinds });
             if literal_only {
                 o["enum"] = Value::Array(values);
+            } else if input && values.iter().any(|v| !v.is_null()) {
+                // A type list alone would accept every string for e.g. "auto" | number.
+                o["anyOf"] = Value::Array(items.iter().map(ty_schema).collect::<Option<_>>()?);
             }
             o
         }

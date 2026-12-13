@@ -1,4 +1,5 @@
 // Local typed adapter over @spacepress/todo.
+import type { KindRow } from "spacepress";
 import {
   appendBucketUnique as rawAppendBucketUnique,
   computeNextOccurrenceIso as rawComputeNextOccurrenceIso,
@@ -15,10 +16,13 @@ import {
   userInitials as rawUserInitials,
 } from "@spacepress/todo";
 
-export type TodoStatusSlug = "inbox" | "now" | "later" | "follow-up";
-export type TodoBucketKind = "status" | "project" | "area" | "resource";
-export type TodoPriority = "none" | "low" | "medium" | "high";
-export type TodoVisibility = "private" | "team";
+type Task = KindRow<"tasks">;
+type Bucket = KindRow<"buckets">;
+
+export type TodoStatusSlug = NonNullable<Task["pendingBucket"]>;
+export type TodoBucketKind = Bucket["kind"];
+export type TodoPriority = Task["priority"];
+export type TodoVisibility = Task["visibility"];
 export type TodoLayout = "list" | "board";
 export type TodoBoardGroup = "status" | "project" | "area" | "resource" | "priority";
 export type TodoFlagFilter = "blocked" | "recurring" | "team" | "scheduled";
@@ -33,42 +37,15 @@ export type TodoView =
   | "all"
   | "done";
 
-export interface TodoChecklistItem {
-  label: string;
-  done: boolean;
-}
+export type TodoChecklistItem = NonNullable<Task["checklist"]>[number];
 
-export interface TodoBucket {
-  id: number;
-  name: string;
-  slug: string;
-  parent: number;
-  kind: TodoBucketKind;
-  color: string | null;
-  sortOrder: number;
-}
-
-export interface TodoTask {
-  id: number;
-  title: string;
-  slug: string;
-  notes: string | null;
-  details: string | null;
-  url: string | null;
-  priority: TodoPriority;
-  visibility: TodoVisibility;
-  assigneeId: number | null;
-  checklist: TodoChecklistItem[];
-  bucketIds: number[];
-  ownerId: number;
-  completedAt: string | null;
-  scheduledAt: string | null;
-  pendingBucket: TodoStatusSlug | null;
-  blockedBy: number | null;
-  recurringDays: number;
-  createdAt: string;
-  updatedAt: string;
-}
+// The workspace normalizes a missing parent to 0, a missing slug to "" and a missing checklist to [].
+export type TodoBucket = Pick<Bucket, "id" | "name" | "slug" | "kind" | "color" | "sortOrder"> & { parent: number };
+export type TodoTask = Pick<Task,
+  | "id" | "title" | "notes" | "details" | "url" | "priority" | "visibility" | "assigneeId"
+  | "bucketIds" | "ownerId" | "completedAt" | "scheduledAt" | "pendingBucket" | "blockedBy"
+  | "recurringDays" | "createdAt" | "updatedAt"
+> & { slug: string; checklist: TodoChecklistItem[] };
 
 export interface TodoViewCounts {
   now: number;

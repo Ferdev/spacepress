@@ -4,6 +4,7 @@ import {
   createClient, SpacePressError,
   type Author, type Comment, type Media, type Post, type RevisionSummary, type Settings, type User,
 } from "../sp/_generated/client/index.ts";
+import { api } from "../sp/_generated/api.js";
 import { createClient as createBrowserClient } from "../sp/_generated/client/client.js";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -21,6 +22,18 @@ async function reads() {
   // one (optional) → row | null; many → rows; media columns populate in place.
   const withAuthor = await first.posts.list({ with: { authorId: true } });
   expectType<Equal<Flat<(typeof withAuthor)[number]>, Flat<Omit<Post, "authorId"> & { authorId: Author | null }>>>();
+
+  const ref = api.posts.paginate({ keyset: "desc", limit: 5 });
+  expectType<Equal<NonNullable<typeof ref.__type>, { rows: Post[]; cursor: string | null }>>();
+  // @ts-expect-error the live reference returns plain rows, use the client for expansions
+  api.posts.paginate({ keyset: "asc", with: { authorId: true } });
+  // @ts-expect-error a live page takes only a cursor
+  api.posts.paginate({ keyset: "desc", offset: 1 });
+  const page = await first.posts.paginate({ keyset: "desc", with: { authorId: true } });
+  expectType<Equal<typeof page.rows, typeof withAuthor>>();
+  const older = await createBrowserClient().posts.paginate({ keyset: "desc", cursor: page.cursor });
+  expectType<Equal<typeof older.cursor, string | null>>();
+  expectType<Equal<typeof older.rows, Post[]>>();
 
   const post = await first.posts.get(1, { with: { cover: true, comments: true } });
   expectType<Equal<Flat<typeof post>, Flat<Omit<Post, "cover"> & { cover: Media | null; comments: Comment[] }>>>();
@@ -82,6 +95,12 @@ async function writes() {
 }
 
 async function mistakes() {
+  // @ts-expect-error keyset fixes the sort order
+  await first.posts.paginate({ keyset: "asc", orderBy: "-title" });
+  // @ts-expect-error keyset continues from an ID rather than an offset
+  await createBrowserClient().posts.paginate({ keyset: "desc", offset: 1 });
+  // @ts-expect-error live pages do not expose the trash
+  await first.posts.paginate({ keyset: "desc", deleted: "only" });
   // @ts-expect-error posts have no `autor` relation
   await first.posts.list({ with: { autor: true } });
   // @ts-expect-error a `ref()` field holds its id until `with` loads the row

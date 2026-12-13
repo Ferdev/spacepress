@@ -2,10 +2,10 @@
 // (interfaces) and `schema.ts` (the SCHEMA descriptor) in `sp/_generated/client/`. Do not edit the copy.
 //
 // No dependencies; `fetch`-based; erasable TypeScript only, so Node (type stripping), Bun, Deno and
-// bundlers run it as-is. A kind's list, get, create, update, delete, paginate and staged steps, an
+// bundlers run it as-is. A kind's list, get, create, update, delete, offset pagination and staged steps, an
 // action and a global are the app's WordPress Abilities, run through core's run route
 // (`/wp-json/wp-abilities/v1/abilities/<app>/<name>/run`). The app's own REST routes
-// (`/wp-json/spacepress/v1/…`) carry the rest: `count()` and subscriptions (`_live`), media,
+// (`/wp-json/spacepress/v1/…`) carry the rest: `count()`, keyset pages and subscriptions (`_live`), media,
 // revisions, soft-delete restore and purge, `auth.me()`, uploads, file streams, sign-in, the schema,
 // and every call on a kind that has no abilities (a taxonomy). On a WordPress page `createClient()` reads the site's REST root, the
 // app API's namespace and, for a signed-in visitor, the REST nonce the page prints for it.
@@ -121,14 +121,20 @@ export interface Query<T> extends Promise<T> {
   optimistic(update: (current: T) => T): { settle(): void; rollback(): void };
 }
 
+type PageOptions = { cursor?: string | null } & (
+  | { keyset?: never }
+  | { keyset: "asc" | "desc"; orderBy?: never; offset?: never; deleted?: never }
+);
+
 export interface CollectionClient<K extends CollectionKey> {
   list<const W extends Collections[K]["with"] = Extract<{}, Collections[K]["with"]>>(q?: ListQuery<K, ExactWith<K, W>>): Query<RowWith<K, W>[]>;
   /**
    * One page and the `cursor` of the next (null on the last page): pass it back as `cursor`. A page
    * with `offset` can be awaited but not subscribed to (`subscribe` throws): subscribe by `cursor`.
+   * Use `keyset: "asc"` or `"desc"` to continue after the last ID even when earlier rows change.
    */
   paginate<const W extends Collections[K]["with"] = Extract<{}, Collections[K]["with"]>>(
-    q?: ListQuery<K, ExactWith<K, W>> & { cursor?: string | null },
+    q?: ListQuery<K, ExactWith<K, W>> & PageOptions,
   ): Query<{ rows: RowWith<K, W>[]; cursor: string | null }>;
   /** With `locale`, the row of `id`'s translation group in that locale (or its fallback). */
   get<const W extends Collections[K]["with"] = Extract<{}, Collections[K]["with"]>>(id: IdOf<K>, q?: { with?: ExactWith<K, W> } & LocaleQuery<K>): Query<RowWith<K, W>>;
@@ -557,6 +563,7 @@ function liveArgs(q: Json | undefined): Json {
   if (isObject(order) && Object.keys(order).length > 0) args.orderBy = order;
   if (typeof q.limit === "number") args.limit = q.limit;
   if (typeof q.offset === "number") args.offset = q.offset;
+  if (q.keyset !== undefined) args.keyset = q.keyset;
   if (typeof q.cursor === "string") args.cursor = q.cursor;
   if (typeof q.search === "string" && q.search !== "") args.search = q.search;
   if (typeof q.locale === "string") args.locale = q.locale;
@@ -617,6 +624,16 @@ function decodeCursor(cursor: string): number {
     // refused below
   }
   throw invalidQuery("cursor is not one paginate() returned", "/cursor");
+}
+
+/** Reject malformed options before normalization could silently start over at the first page. */
+function keysetError(q: Json): SpacePressError | undefined {
+  if (q.keyset !== "asc" && q.keyset !== "desc") return invalidQuery("keyset must be asc or desc", "/keyset");
+  for (const option of ["orderBy", "offset", "deleted"]) {
+    if (q[option] !== undefined) return invalidQuery(`${option} cannot be combined with keyset`, `/${option}`);
+  }
+  if (q.cursor != null && typeof q.cursor !== "string") return invalidQuery("cursor must be a string", "/cursor");
+  if (q.limit !== undefined && !(Number.isInteger(q.limit) && (q.limit as number) >= 1)) return invalidQuery("limit must be a positive integer", "/limit");
 }
 
 /** A page argument refused before anything is sent, as the app API refuses it. */
@@ -2355,6 +2372,12 @@ export function createClient(options: ClientOptions = {}): Client {
     const list = (q?: Json) =>
       query({ kind: key, op: "list", args: liveArgs(q) }, reads(q), () => (kind === undefined ? request("GET", path, { query: listParams(q) }) : rows(capped(q))));
     const paginate = (q?: Json) => {
+      if (q?.keyset !== undefined) {
+        // Use the server's ID boundary for both one-shot reads and subscriptions.
+        const descriptor: ReadCall = { kind: key, op: "paginate", args: liveArgs(q) };
+        const error = keysetError(q);
+        return query(descriptor, reads(q), () => error ? Promise.reject(error) : once(descriptor), error?.detail);
+      }
       const run = async () => {
         if (kind === undefined) {
           const params = listParams(q);

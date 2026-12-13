@@ -258,8 +258,7 @@ pub(crate) fn build_with_options(
     if let Err(d) = crate::runtime_schema::apply(runtime_lock.as_ref(), &mut ev, &mut ext) {
         diagnostics.push(d);
     }
-    // A query's, mutation's or job's input is its handler's parameter type: read before anything
-    // reads inputs (admin screens, the compiled handlers, the client).
+    // Resolve field maps and handler annotations before admin screens, handlers and the client read inputs.
     // The thread can already have cached column addresses from an earlier build.
     crate::types::JSON_TYPES.with(|types| types.borrow_mut().clear());
     let (inputs, input_errors) = {

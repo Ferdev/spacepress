@@ -74,7 +74,7 @@ final class Module {
 	private const ARGS     = array(
 		'page'     => array( 'url', 'region' ),
 		'list'     => array( 'where', 'orderBy', 'limit', 'offset', 'with', 'search', 'locale' ),
-		'paginate' => array( 'where', 'orderBy', 'limit', 'cursor', 'with', 'search', 'locale' ),
+		'paginate' => array( 'where', 'orderBy', 'limit', 'cursor', 'keyset', 'with', 'search', 'locale' ),
 		'get'      => array( 'with', 'locale' ),
 		'count'    => array( 'where', 'search', 'locale' ),
 	);

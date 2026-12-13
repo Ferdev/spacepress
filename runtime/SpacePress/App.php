@@ -136,7 +136,7 @@ final class App {
 	 * a `signature` route verifies the raw body instead and always runs anonymously. A GET or HEAD
 	 * route's transaction starts at its first write (Db::reading()): most only read.
 	 *
-	 * @return array{int, array<string, string>, string}
+	 * @return array{int, array<string, string>, string|\Closure}
 	 */
 	public function serveRoute( array $match, string $method, string $path, string $query, string $body, array $headers, ?array $user, string $url ): array { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid, Universal.NamingConventions.NoReservedKeywordParameterNames.matchFound -- Preserve the existing PHP method name. Preserve the existing PHP parameter name.
 		$headers = array_change_key_case( $headers, CASE_LOWER );
@@ -196,18 +196,32 @@ final class App {
 				}
 			);
 
-			return 'HEAD' === $method ? array( $response[0], $response[1], '' ) : $response;
+			// A slow upstream download must not hold the handler's transaction open.
+			if ( isset( $response['download'] ) ) {
+				$anonymous = null === $user && ! isset( $headers['authorization'] ) && ! isset( $headers['cookie'] );
+				return $this->db->current( static fn () => Media\Files::public_download( $response['download'], $match['route'], $method, $path, $anonymous )->http() );
+			}
 		} catch ( \Throwable $e ) {
-			return self::respond( $e );
+			$response                     = self::respond( $e );
+			$response[1]['Cache-Control'] = 'private, no-store';
 		}
+
+		return 'HEAD' === $method ? array( $response[0], $response[1], '' ) : $response;
 	}
 
-	/** @return array{int, array<string, string>, string} */
+	/** @return array{int, array<string, string>, string}|array{download: array} */
 	private static function route_response( string $name, mixed $result ): array {
 		$result = $result instanceof FetchResponse ? $result->to_route_array() : Seam::container( $result );
 		$result = is_array( $result ) ? $result : array();
 		// An optional property set to `undefined` is absent, as in JavaScript.
 		$result = array_filter( $result, static fn ( mixed $value ): bool => JsUndefined::Value !== $value );
+		if ( array_key_exists( 'download', $result ) ) {
+			$download = Seam::container( $result['download'] );
+			if ( 1 !== count( $result ) || ! is_array( $download ) ) {
+				throw new \LogicException( "Route $name must return a download without additional response fields" );
+			}
+			return array( 'download' => $download );
+		}
 		$status = $result['status'] ?? 200;
 		if ( ! is_int( $status ) && ! ( is_float( $status ) && floor( $status ) === $status ) || $status < 200 || $status > 599 ) {
 			throw new \LogicException( "Route $name returned an invalid status" );

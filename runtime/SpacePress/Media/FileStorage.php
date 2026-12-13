@@ -32,8 +32,11 @@ interface FileStorage {
 
 	public function intact( array $row ): bool;
 
-	/** Prepare a bounded download; provider failures must occur before response headers. */
-	public function stream( string $rel ): \Closure;
+	/**
+	 * For immutable downloads, verify the bytes before sending headers.
+	 * @param array{size: int, sha256: string}|null $verify
+	 */
+	public function stream( string $rel, ?array $verify = null ): \Closure;
 
 	/** Absolute or root-relative URL of an API route ('/files/decks/1/download'). */
 	public function apiUrl( string $route ): string; // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Preserve the existing PHP method name.

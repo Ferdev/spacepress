@@ -2572,6 +2572,50 @@ export default () => definePlugin({
 }
 
 #[test]
+fn route_response_keeps_inferred_downloads_exclusive() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    write_app(
+        app.join("spacepress.config.ts"),
+        r#"import { defineConfig } from "spacepress";
+export default defineConfig({ name: "downloads" });"#,
+    )
+    .unwrap();
+    for (fields, valid) in [
+        ("body: 'ok', status: 200", true),
+        ("download: file", true),
+        ("download: remote", true),
+        ("download: file, status: 200", false),
+        ("download: file, body: 'ok'", false),
+        ("download: remote, headers: {}", false),
+        ("download: { ...file, url: 'https://example.org/a' }", false),
+        ("download: { ...remote, fileId: 1 }", false),
+    ] {
+        write_app(
+            app.join("sp/app/download/route.ts"),
+            format!(
+                r#"export const access = "anyone";
+export async function GET() {{
+  const file = {{ filename: "a", sha256: "abc", size: 1, bucket: "assets", fileId: 1 }};
+  const remote = {{ filename: "a", sha256: "abc", size: 1, url: "https://example.org/a" }};
+  const result = {{ {fields} }};
+  return result;
+}}"#
+            ),
+        )
+        .unwrap();
+        let (out, report) = checked(app);
+        assert_eq!(out.status.success(), valid, "{fields}: {report}");
+        if !valid {
+            assert!(
+                report.to_string().contains("not a route response"),
+                "{fields}: {report}"
+            );
+        }
+    }
+}
+
+#[test]
 fn installed_package_typescript_is_type_erased_like_javascript_and_matches_node() {
     let tmp = tempfile::tempdir().unwrap();
     let package = tmp.path().join("node_modules/typed-lib");
@@ -3169,6 +3213,34 @@ fn configuration_refuses_unsupported_coercion_at_the_call_site() {
         assert!(diagnostic["message"].as_str().unwrap().contains("coercion"), "{report}");
         assert_eq!(diagnostic["location"]["line"], 2);
         assert!(diagnostic["help"].as_str().unwrap().contains("handler"));
+    }
+}
+
+#[test]
+fn keyset_requires_a_direction_and_owns_the_order() {
+    for (options, problem) in [
+        ("keyset: 'last'", "`keyset` must be"),
+        ("orderBy: { id: 'asc' }, keyset: 'desc'", "remove `orderBy`"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("spacepress.config.ts"),
+            format!(
+                r#"
+            import {{ defineConfig, table, query }} from "spacepress";
+            export const notes = table({{}});
+            export const page = query({{}}, async ({{ db }}) => await db.notes.paginate({{ {options} }}));
+            export default defineConfig({{}});
+        "#
+            ),
+        )
+        .unwrap();
+        let (out, report) = checked(tmp.path());
+        assert_eq!(out.status.code(), Some(1), "{report}");
+        assert!(
+            report["diagnostics"][0]["message"].as_str().unwrap().contains(problem),
+            "{report}"
+        );
     }
 }
 

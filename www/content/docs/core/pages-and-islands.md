@@ -39,7 +39,11 @@ add an interactive island.
 | `login.tsx` | Customize the WordPress sign-in screen. |
 
 Export `const search = { page: f.integer().default(1) }` to parse a typed
-query parameter. Use `export const access = "authenticated"` to require sign-in.
+query parameter. Use `PageProps<typeof search>` to infer the parsed values.
+A missing optional search value becomes `null`. Search fields accept scalar
+columns and literal defaults. Validate values in the page. The router rejects
+fields with `.validate()` or a default callback.
+Use `export const access = "authenticated"` to require sign-in.
 Import [per-route types](/docs/getting-started/project-structure#per-route-types-types)
 such as `PageProps` and `LayoutProps` from `"./$types"`.
 
@@ -254,14 +258,15 @@ through `fetch` and the page swaps in place.
 
 ```ts
 // sp/server.ts
-import { mutation } from "spacepress";
-import { HttpError } from "spacepress/server";
+import { f, mutation } from "spacepress";
 
-export const contact = mutation({ access: "anyone", rateLimit: "5/min" }, async ({ mail }, { email, message }: { email: string; message: string }) => {
-	if (!email.includes("@")) throw new HttpError(422, "invalid_input", "Enter an email address", "/email");
-	await mail.send({ to: "team@example.com", replyTo: email, subject: "New message", text: message });
-	return { ok: true };
-});
+export const contact = mutation(
+	{ access: "anyone", rateLimit: "5/min", input: { email: f.email(), message: f.text().min(1) } },
+	async ({ mail }, { email, message }) => {
+		await mail.send({ to: "team@example.com", replyTo: email, subject: "New message", text: message });
+		return { ok: true };
+	},
+);
 ```
 
 ```tsx

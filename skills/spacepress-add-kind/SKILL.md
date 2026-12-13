@@ -54,7 +54,16 @@ compatibility: "Targets SpacePress 1.0 (WordPress 7.1+, PHP 8.2+). Requires the 
    }, { access: { read: "authenticated", create: "subscriber", update: "subscriber" } });
    ```
 
-3. Follow the field rules:
+3. Derive types from the schema. Use `KindRow<"recipes">` or
+   `InferSelectModel<typeof recipes>` for a stored row and `InferInsertModel<typeof recipes>`
+   for a create payload. Use `Pick` for a projection. Import these types from `"spacepress"`.
+
+   Reuse plain objects of field builders or columns across kinds, groups, repeaters and action inputs.
+   Keep the validation on the builder so all uses enforce it. Prefer `f.group()` for a
+   structured object, `f.repeater()` for a list of records and `f.json<T>()` for an existing
+   JSON format. Avoid hand-written serialization around a text column.
+
+   Follow the field rules below.
    - A field is required unless it has `.optional()` or `.default(value)`.
    - Every kind has an integer `id`; do not declare one.
    - `ref(kind)` holds another kind's `id`. The field name is also the relation name:

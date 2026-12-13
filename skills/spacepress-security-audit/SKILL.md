@@ -50,8 +50,8 @@ compatibility: "Targets SpacePress 1.0 (WordPress 7.1+, PHP 8.2+). Requires the 
    });
 
    export const deletePrivateNote = mutation(
-     { access: "authenticated", destructive: true },
-     async ({ db, user }, { id }: { id: number }) => {
+     { access: "authenticated", destructive: true, input: { id: privateNotes.id } },
+     async ({ db, user }, { id }) => {
        if (!user) throw new HttpError(401, "unauthorized", "Sign in required");
        const existing = await db.privateNotes.get({ id, ownerId: user.id });
        if (!existing) throw new HttpError(404, "not_found", "Note not found");

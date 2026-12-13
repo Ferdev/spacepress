@@ -1,4 +1,4 @@
-// Serialized into QuickJS. Keep all bindings for the editable example inside this function.
+// Runs inside QuickJS with the same mutation inputs as the scheduling demo.
 async function preview(modules, state = {}) {
   const hooks = [];
   let cursor = 0;
@@ -52,7 +52,7 @@ async function preview(modules, state = {}) {
 
   const imports = new Map([
     ["react", { useState }],
-    ["spacepress", { mutation: (_, handler) => handler }],
+    ["spacepress", previewSdk()],
     ["spacepress/server", { HttpError }],
     ["spacepress/app", { useFormState: () => formState }],
     ["spacepress/react", { useMutation }],

@@ -5,9 +5,9 @@ import { Link } from "spacepress/app";
 export const search = { after: f.text().optional() };
 export const metadata = { title: "Recipes" };
 
-export default async function Recipes({ search, db }: PageProps<{ after?: string }>) {
+export default async function Recipes({ search: params, db }: PageProps<typeof search>) {
   // The kind API reads as the visitor: published recipes only, ten at a time by cursor.
-  const page = await db.recipes.paginate({ orderBy: { title: "asc" }, limit: 10, cursor: search.after ?? null, with: { topicIds: true } });
+  const page = await db.recipes.paginate({ orderBy: { title: "asc" }, limit: 10, cursor: params.after ?? null, with: { topicIds: true } });
   return (
     <section>
       <h1>Recipes</h1>

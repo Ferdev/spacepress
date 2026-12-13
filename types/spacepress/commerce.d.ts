@@ -1,5 +1,5 @@
 // "spacepress/commerce": native WooCommerce store, product, taxonomy, and order builders.
-import type { Collection, ColumnBuilder } from "./index.d.ts";
+import type { Collection, Column, ColumnBuilder } from "./index.d.ts";
 
 declare const storeBrand: unique symbol;
 
@@ -37,7 +37,9 @@ export interface CommerceOptions {
 }
 
 type ProductFieldKind = "text" | "integer" | "number" | "boolean" | "date" | "email" | "url";
-type ProductFields = Record<string, ColumnBuilder<ProductFieldKind, any, false, false, false>>;
+type ProductFields = Record<string,
+  ColumnBuilder<ProductFieldKind, any, false, false, false> | Column<ProductFieldKind, unknown, false, false> | Column<"slug", string, false>
+>;
 
 type WithId<T> = T & { id: ColumnBuilder<"id", number, true, true, false, true> };
 

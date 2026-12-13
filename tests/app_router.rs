@@ -483,6 +483,12 @@ fn app_router_serves_pages_on_wordpress() {
     );
     // The system's read sees the draft too: 2 notes, where an anonymous visitor's sees 1.
     assert_eq!(seen["webhook"], serde_json::json!([202, "ping:2"]));
+
+    // An unreachable attachment must neither expose its upstream URL nor become cacheable.
+    assert_eq!(
+        seen["download failure"],
+        serde_json::json!([502, "download_unavailable", "private, no-store", false])
+    );
     assert_eq!(seen["HEAD"], serde_json::json!([200, ""]));
     // Markdown twins of app pages: the page's own output as Markdown (no layout navigation),
     // the same for every visitor, a 404 for an unpublished item and none for a guarded page.
@@ -3871,6 +3877,29 @@ fn search_pages_answer_as_the_visitor() {
     );
 }
 
+#[test]
+fn search_fields_accept_plain_columns_and_reject_callbacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("search");
+    let page = (
+        "sp/app/page.tsx",
+        "import { notes } from \"../schema\";\nexport const search = { q: notes.title };\nexport default function Page({ search }) { return <p>{search.q}</p>; }\n",
+    );
+    let schema = |field: &str| {
+        format!("import {{ f, table }} from \"spacepress\";\nexport const notes = table({{ title: {field} }});\n")
+    };
+    for field in ["f.text().validate(() => true)", "f.text().default(() => \"tea\")"] {
+        rejects(
+            &project,
+            &[("sp/schema.ts", &schema(field)), page],
+            "search field `q` cannot use a validator or a default callback",
+            "sp/app/page.tsx:2:",
+        );
+    }
+    std::fs::write(project.join("sp/schema.ts"), schema("f.text().default(\"tea\")")).unwrap();
+    build(&project);
+}
+
 /// `<SearchResults kind>` names a kind with a url, literally; `<Search action>` is a literal path on
 /// this site. Anything else is a build error at the prop, with the fix.
 #[test]
@@ -5734,6 +5763,7 @@ fn the_client_outside_wordpress_runs_the_apps_abilities() {
         serde_json::json!({ "rows": ["From Node"], "cursor": null }),
         "{seen}"
     );
+    assert_eq!(seen["seek"], seen["page"], "{seen}");
     assert_eq!(
         seen["me"],
         serde_json::json!({ "name": "root", "role": "admin" }),
@@ -5768,6 +5798,7 @@ fn the_client_outside_wordpress_runs_the_apps_abilities() {
             format!("POST {run}/guestbook-create/run"),
             format!("GET {run}/guestbook-list/run"),
             format!("GET {run}/guestbook-list/run"),
+            "POST /wp-json/spacepress/v1/_live".to_string(),
             format!("POST {run}/like/run"),
             "GET /wp-json/spacepress/v1/me".to_string(),
             format!("POST {run}/like/run"),

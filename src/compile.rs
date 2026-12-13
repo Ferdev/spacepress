@@ -1667,7 +1667,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 return err_help(
                     root.closure.func.span,
                     format!("{method} in {file} returns {}, not a route response", ret.describe()),
-                    "return { status?: number, headers?: Record<string, string>, body?: string }",
+                    "return a Response, { status?, headers?, body? }, or { download: { filename, size, sha256, ... } }",
                 );
             }
         }
@@ -2556,8 +2556,10 @@ impl<'a, 'p> Compiler<'a, 'p> {
         self.ev.program()
     }
 
-    fn collection_from_query(&mut self, path: &[String], span: Span, module: usize) -> Result<String> {
-        let scope = self.ev.module_scope(module).expect("module evaluated");
+    fn value_from_query(&self, path: &[String], span: Span, module: usize) -> Result<Value> {
+        let Some(scope) = self.ev.module_scope(module) else {
+            return err(span, "import the field or collection value in an evaluated module");
+        };
         let mut v = match scope.lookup(&path[0]) {
             Some(b) => b.value,
             None => return err(span, format!("`{}` isn't defined", path[0])),
@@ -2568,7 +2570,11 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 _ => Value::Undef,
             };
         }
-        match v {
+        Ok(v)
+    }
+
+    fn collection_from_query(&mut self, path: &[String], span: Span, module: usize) -> Result<String> {
+        match self.value_from_query(path, span, module)? {
             Value::Collection(c) => self.table_of(&c, span),
             other => err(
                 span,
@@ -13433,15 +13439,12 @@ impl<'a, 'p> Compiler<'a, 'p> {
                         Ty::Array(Box::new(row_ty)),
                     )
                 } else {
-                    let mut page = IndexMap::new();
-                    page.insert("rows".to_string(), (Ty::Array(Box::new(row_ty)), false));
-                    page.insert("cursor".to_string(), (Ty::Str.nullable(), false));
                     (
                         format!(
                             "\\SpacePress\\Seam::kindPaginate({}, {opts}, {trusted})",
                             php_str(table)
                         ),
-                        Ty::Obj(page),
+                        types::query_page(row_ty),
                     )
                 }
             }
@@ -13706,7 +13709,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
     }
 
     /// The options of a kind's list/paginate/count/get: `where`, `orderBy`, `with`, `search`, `limit`,
-    /// `offset`, `columns`, `locale`, and `cursor` for paginate. `count` takes only `where`, `search`
+    /// `offset`, `columns`, `locale`, plus `cursor` and `keyset` for paginate. `count` takes only `where`, `search`
     /// and `locale`; `get` only `with`, `columns` and `locale`.
     fn kind_opts(&mut self, table: &str, e: &Expr, list: bool, paginate: bool) -> Result<(String, Ty)> {
         let ExprKind::Object(props) = &e.kind else {
@@ -13718,7 +13721,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
         };
         let allowed: &[&str] = if paginate {
             &[
-                "where", "orderBy", "with", "search", "limit", "cursor", "columns", "locale", "deleted",
+                "where", "orderBy", "with", "search", "limit", "cursor", "keyset", "columns", "locale", "deleted",
             ]
         } else if list {
             &[
@@ -13732,50 +13735,18 @@ impl<'a, 'p> Compiler<'a, 'p> {
         } else {
             &["where", "search", "locale", "with", "columns", "deleted"]
         };
-        let mut rest = Vec::new();
-        let mut extra = Vec::new();
-        for p in props {
-            let Prop::KV(PropKey::Static(k), v) = p else {
-                return err(e.span, "options can't be spread or computed");
-            };
-            if !allowed.contains(&k.as_str()) {
-                let mut d = Diag::new(v.span, format!("these options have no `{k}`"));
-                if let Some(s) = suggest(k, allowed.iter().copied()) {
-                    d = d.help(format!("did you mean `{s}`?"));
-                }
-                return Err(d);
-            }
-            match k.as_str() {
-                "search" | "cursor" => {
-                    if k == "search" {
-                        self.route_dep(RouteDependency::Search {
-                            collection: table.to_string(),
-                        });
-                    }
-                    let x = self.expr(v)?;
-                    if !assignable(&x.ty, &Ty::Str.nullable()) {
-                        return err(v.span, format!("`{k}` must be a string"));
-                    }
-                    extra.push(format!("{} => {}", php_str(k), x.wrapped()));
-                }
-                _ => rest.push(p.clone()),
-            }
-        }
-        let opts = Expr {
-            kind: ExprKind::Object(rest),
-            span: e.span,
-        };
-        let (php, ty) = self.query_opts(table, &opts, list, RowSource::Database)?;
-        if extra.is_empty() {
-            return Ok((php, ty));
-        }
-        let inner = php.strip_prefix('[').and_then(|x| x.strip_suffix(']')).unwrap_or("");
-        let sep = if inner.is_empty() { "" } else { ", " };
-        Ok((format!("[{inner}{sep}{}]", extra.join(", ")), ty))
+        self.query_opts(table, e, list, RowSource::Database, Some(allowed))
     }
 
     /// Compiles a query options literal, checking names against the schema and computing the result type.
-    fn query_opts(&mut self, table: &str, e: &Expr, many: bool, source: RowSource) -> Result<(String, Ty)> {
+    fn query_opts(
+        &mut self,
+        table: &str,
+        e: &Expr,
+        many: bool,
+        source: RowSource,
+        kind_keys: Option<&[&str]>,
+    ) -> Result<(String, Ty)> {
         let ExprKind::Object(props) = &e.kind else {
             return err_help(
                 e.span,
@@ -13791,7 +13762,45 @@ impl<'a, 'p> Compiler<'a, 'p> {
             let Prop::KV(PropKey::Static(k), v) = p else {
                 return err(e.span, "query options can't be spread or computed");
             };
+            if let Some(allowed) = kind_keys
+                && !allowed.contains(&k.as_str())
+            {
+                let mut d = Diag::new(v.span, format!("these options have no `{k}`"));
+                if let Some(s) = suggest(k, allowed.iter().copied()) {
+                    d = d.help(format!("did you mean `{s}`?"));
+                }
+                return Err(d);
+            }
             let php = match k.as_str() {
+                "keyset" if kind_keys.is_some() => {
+                    if props
+                        .iter()
+                        .any(|p| matches!(p, Prop::KV(PropKey::Static(name), _) if name == "orderBy"))
+                    {
+                        return err(v.span, "`keyset` orders by id; remove `orderBy`");
+                    }
+                    let direction = self.expr(v)?;
+                    if !assignable(
+                        &direction.ty,
+                        &Ty::union([Ty::StrLit("asc".into()), Ty::StrLit("desc".into())]),
+                    ) {
+                        return err(v.span, "`keyset` must be \"asc\" or \"desc\"");
+                    }
+                    self.queried.insert((table.to_string(), "id".to_string()));
+                    direction.wrapped()
+                }
+                "search" | "cursor" if kind_keys.is_some() => {
+                    if k == "search" {
+                        self.route_dep(RouteDependency::Search {
+                            collection: table.to_string(),
+                        });
+                    }
+                    let x = self.expr(v)?;
+                    if !assignable(&x.ty, &Ty::Str.nullable()) {
+                        return err(v.span, format!("`{k}` must be a string"));
+                    }
+                    x.wrapped()
+                }
                 "where" => self.filter(table, v, true)?,
                 "orderBy" => self.order_by(table, v)?,
                 "limit" | "offset" => {
@@ -13922,7 +13931,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     rels.push((rel.clone(), types::row(self.schema, &r.collection)));
                 }
                 ExprKind::Object(_) => {
-                    let (php, t) = self.query_opts(&r.collection, v, r.kind == RelKind::Many, source)?;
+                    let (php, t) = self.query_opts(&r.collection, v, r.kind == RelKind::Many, source, None)?;
                     parts.push(format!("{} => {php}", php_str(rel)));
                     rels.push((rel.clone(), t));
                 }
@@ -14292,25 +14301,14 @@ impl<'a, 'p> Compiler<'a, 'p> {
             );
         }
         let (php, ty) = match m {
-            "get" => {
-                let mut fields = IndexMap::new();
-                fields.insert("id".to_string(), (Ty::Num, false));
-                fields.insert("bucket".to_string(), (Ty::Str, false));
-                fields.insert("filename".to_string(), (Ty::Str, false));
-                fields.insert("mime".to_string(), (Ty::Str, false));
-                fields.insert("size".to_string(), (Ty::Num, false));
-                fields.insert("ownerId".to_string(), (Ty::Num.nullable(), false));
-                fields.insert("createdAt".to_string(), (Ty::Str, false));
-                fields.insert("url".to_string(), (Ty::Str, false));
-                (
-                    format!(
-                        "\\SpacePress\\Media\\Files::getOrNull({}, (int) ({}))",
-                        php_str(bucket),
-                        id.php
-                    ),
-                    Ty::Obj(fields).nullable(),
-                )
-            }
+            "get" => (
+                format!(
+                    "\\SpacePress\\Media\\Files::getOrNull({}, (int) ({}))",
+                    php_str(bucket),
+                    id.php
+                ),
+                types::file_row().nullable(),
+            ),
             "readText" => (
                 format!(
                     "\\SpacePress\\Media\\Files::readText({}, (int) ({}))",
