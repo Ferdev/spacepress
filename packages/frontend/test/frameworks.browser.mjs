@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buildFrontend } from '../src/index.mjs';
+import { buildFrontend, buildReactIslands } from '../src/index.mjs';
 
 const require = createRequire(new URL('../../../tests/differential/client/package.json', import.meta.url));
 const { chromium } = require('playwright-core');
@@ -112,5 +112,122 @@ test('one WordPress route loads interactive React, Preact, Solid and Vue compone
   assert.equal(await page.getByRole('button', { name: 'Solid 1', exact: true }).getAttribute('aria-pressed'), 'true');
   const color = await page.getByRole('button', { name: 'Vue 1', exact: true }).evaluate((button) => getComputedStyle(button).color);
   assert.equal(color, 'rgb(31, 71, 131)');
+  assert.deepEqual(errors, []);
+});
+
+test('React islands reuse their root across router updates and release it on removal', async (t) => {
+  const root = await mkdtemp(fileURLToPath(new URL('./.frontend-navigation-', import.meta.url)));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, 'sp/components'), { recursive: true });
+  const source = 'sp/components/Panel.tsx';
+  await writeFile(path.join(root, source), `
+    import { useLayoutEffect, useState } from 'react';
+    import { createPortal } from 'react-dom';
+    export function Panel({ title, children }) {
+      const [count, setCount] = useState(0);
+      const [open, setOpen] = useState(false);
+      useLayoutEffect(() => {
+        const show = () => setOpen(true);
+        document.addEventListener('open-panel', show);
+        return () => document.removeEventListener('open-panel', show);
+      }, []);
+      return <section>
+        <button onClick={() => setCount(count + 1)}>{title} {count}</button>
+        {open && createPortal(<dialog open>{title}{children}</dialog>, document.body)}
+      </section>;
+    }
+  `);
+  const saved = 'sp/components/Saved.ts';
+  await writeFile(path.join(root, saved), `export function Saved() { return 'Saved'; }`);
+  const manifest = await buildReactIslands({
+    root, dir: 'sp', logLevel: 'silent',
+    islands: [
+      { id: 'panel', namespace: 'test/Panel', source, exportName: 'Panel' },
+      { id: 'saved', namespace: 'test/Saved', source: saved, exportName: 'Saved' },
+    ],
+  });
+  // Shared chunks must ship alongside each island. The plugin skips hidden files.
+  const output = path.join(root, 'public/spacepress-islands');
+  const { files } = JSON.parse(await readFile(path.join(output, '.spacepress-immutable.json'), 'utf8'));
+  for (const asset of await readdir(path.join(output, 'assets'))) {
+    assert.ok(files.includes(`assets/${asset}`), `Unpublished asset: ${asset}`);
+  }
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const html = `<!doctype html>
+    <main><div data-sp-react-island="test/Panel" data-sp-props='{"title":"Map"}' data-sp-has-children="1"><sp-slot><strong>Notes</strong></sp-slot></div></main>
+    <script type="module" src="${manifest['test/Panel'].scripts[0]}"></script>
+    <script type="module" src="${manifest['test/Saved'].scripts[0]}"></script>`;
+  await page.route('http://islands.test/**', (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: html });
+    if (!pathname.startsWith('/spacepress-islands/')) return route.abort();
+    return route.fulfill({ path: path.join(root, 'public', pathname), contentType: 'text/javascript' });
+  });
+  await page.goto('http://islands.test/');
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await button('Map 0').click();
+  await button('Map 1').waitFor();
+  await page.evaluate(() => {
+    // WordPress retains the host and its children, replacing the host attributes.
+    const host = document.querySelector('[data-sp-react-island]');
+    const show = (title) => {
+      host.removeAttribute('data-sp-hydrated');
+      host.removeAttribute('data-sp-scheduled');
+      host.dataset.spProps = JSON.stringify({ title });
+    };
+    history.replaceState('Map', '', '/');
+    window.addEventListener('popstate', (event) => show(event.state));
+    history.pushState('Logbook', '', '/logbook/');
+    show('Logbook');
+    document.dispatchEvent(new CustomEvent('sp:navigated'));
+  });
+  const logbook = page.getByRole('button', { name: /^Logbook / });
+  await logbook.waitFor();
+  assert.equal(await logbook.textContent(), 'Logbook 1');
+  await page.goBack();
+  await button('Map 1').waitFor();
+  await page.goForward();
+  await button('Logbook 1').waitFor();
+  await page.evaluate(() => {
+    document.body.append(document.createElement('footer'));
+    document.dispatchEvent(new Event('open-panel'));
+  });
+  const dialogs = page.getByRole('dialog');
+  await dialogs.first().waitFor();
+  // A closed drawer has no mounted slot while props change. Its original content
+  // must still be there when it opens, until the server explicitly clears it.
+  assert.deepEqual(await dialogs.allTextContents(), ['LogbookNotes']);
+  const host = page.locator('main [data-sp-react-island]');
+  await host.evaluate((el) => el.removeAttribute('data-sp-has-children'));
+  await dialogs.locator('sp-slot').waitFor({ state: 'detached' });
+  await host.evaluate((el) => { el.dataset.spHasChildren = '1'; });
+  await dialogs.locator('sp-slot').waitFor({ state: 'attached' });
+  assert.deepEqual(await dialogs.allTextContents(), ['Logbook']);
+  await page.locator('main').evaluate((main) => main.remove());
+  await dialogs.waitFor({ state: 'detached' });
+  await page.evaluate(() => {
+    const panel = document.createElement('div');
+    panel.dataset.spReactIsland = 'test/Panel';
+    panel.dataset.spProps = JSON.stringify({ title: 'Guide' });
+    panel.dataset.spLoading = 'interaction';
+    document.body.append(panel);
+  });
+  const panel = page.locator('[data-sp-react-island]');
+  assert.equal(await panel.textContent(), '');
+  await panel.dispatchEvent('pointerenter');
+  await button('Guide 0').waitFor();
+  await page.evaluate(() => document.dispatchEvent(new Event('open-panel')));
+  await dialogs.first().waitFor();
+  assert.deepEqual(await dialogs.allTextContents(), ['Guide']);
+  await panel.evaluate((host) => {
+    host.removeAttribute('data-sp-loading');
+    host.dataset.spReactIsland = 'test/Saved';
+  });
+  await page.getByText('Saved', { exact: true }).waitFor();
+  assert.equal(await dialogs.count(), 0);
   assert.deepEqual(errors, []);
 });
