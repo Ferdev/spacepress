@@ -360,6 +360,15 @@ eq(
 	array( wp_remote_retrieve_response_code( $private_get ), wp_remote_retrieve_body( $private_get ), wp_remote_retrieve_header( $private_get, 'cache-control' ), wp_remote_retrieve_header( $private_get, 'a8c-edge-cache' ) ),
 	array( 200, 'everyone', 'private, no-store, max-age=0', 'no-cache' )
 );
+$saved_public = get_option( 'blog_public' );
+update_option( 'blog_public', -1 );
+$private_site = wp_remote_get( $url );
+update_option( 'blog_public', $saved_public );
+eq(
+	'a public file on a private site stays out of the edge cache',
+	array( wp_remote_retrieve_response_code( $private_site ), wp_remote_retrieve_header( $private_site, 'cache-control' ), wp_remote_retrieve_header( $private_site, 'a8c-edge-cache' ) ),
+	array( 200, 'private, no-store, max-age=0', 'no-cache' )
+);
 $alice = $wp->user( 'alice' );
 eq( 'a signed-in request cannot seed a public cache', $serve( $asset, user: $alice )[1]['Cache-Control'], 'private, no-store' );
 eq( 'a private bucket cannot publish bytes even at the owner’s request', $serve( $attachment( $deck ), user: $alice )[0], 403 );
