@@ -172,7 +172,10 @@
 			const [item, setItem] = useState(null);
 			const [slot, setSlot] = useState(null);
 			const media = useRef({ open: null, path: null });
-			const preview = usePreview(name, attributes, editing !== null);
+			// Gutenberg adds editor-only attributes such as __revisionDiffStatus. The REST
+			// renderer accepts only registered properties, even when comparing revisions.
+			const props = Object.fromEntries(Object.entries(attributes).filter(([key]) => Object.hasOwn(spec.attributes, key)));
+			const preview = usePreview(name, props, editing !== null);
 
 			// Edits that finish later (typing, a picked image) apply to the attributes as they are then.
 			const latest = useRef(attributes);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import apiFetch from '@wordpress/api-fetch';
 import { mountSiteLayout } from './site-layout';
 import { BlockPlacement } from './block-placement';
@@ -23,6 +23,45 @@ type SiteLayout = {
 	layout: string | null;
 	canCopyPage: boolean;
 };
+
+// A server preview can grow by a full viewport. Wait for preceding previews
+// before scrolling, and abandon the jump as soon as the user takes over.
+function revealBlock(
+	body: HTMLElement,
+	find: () => HTMLElement | null,
+	select?: () => void,
+	onCancel?: () => void
+) {
+	const observer = new MutationObserver( reveal );
+	function reveal() {
+		const node = find();
+		if ( ! node ) return;
+		for ( const spinner of body.querySelectorAll( '.sp-inline-block .components-spinner' ) ) {
+			if ( node.contains( spinner ) || spinner.compareDocumentPosition( node ) & Node.DOCUMENT_POSITION_FOLLOWING ) return;
+		}
+		cleanup();
+		select?.();
+		node.scrollIntoView( { block: 'center' } );
+	}
+	function cancel() {
+		cleanup();
+		onCancel?.();
+	}
+	function cleanup() {
+		observer.disconnect();
+		body.removeEventListener( 'pointerdown', cancel );
+		body.removeEventListener( 'keydown', cancel );
+	}
+	body.addEventListener( 'pointerdown', cancel );
+	body.addEventListener( 'keydown', cancel );
+	observer.observe( body, { childList: true, subtree: true } );
+	reveal();
+	return cleanup;
+}
+
+function revealAtIndex( body: HTMLElement, index: number ) {
+	return revealBlock( body, () => body.querySelectorAll< HTMLElement >( '.is-root-container > [data-block]:not(.is-revision-removed)' )[ index ] ?? null );
+}
 
 export function usePageCanvas( postType: string, postId: string, preview: boolean ) {
 	const target = useSelect( ( select ) => select( adminStore ).getDashboardContext().inplace, [] );
@@ -53,7 +92,7 @@ export function usePageCanvas( postType: string, postId: string, preview: boolea
 		return select( blockStore ).getBlockOrder()[ page.block ] ?? null;
 	}, [ page, postType, postId ] );
 	const { selectBlock } = useDispatch( blockStore );
-	const styleRef = useRefEffect( ( body: HTMLElement ) => {
+	const mountStyles = useCallback( ( body: HTMLElement ) => {
 		const doc = body.ownerDocument;
 		// App CSS can style the document canvas, never wp-admin itself.
 		if ( ! styled || doc === document || ( ! site && ! page ) ) return;
@@ -61,8 +100,8 @@ export function usePageCanvas( postType: string, postId: string, preview: boolea
 		const canvas = doc.createElement( 'style' );
 		canvas.textContent = `
 			.is-root-container > .sp-inline-block { max-width: none }
-			.sp-inline-preview [data-sp-edit] { cursor: text }
-			.sp-inline-preview [data-sp-edit]:is(:focus-visible, :hover) {
+			.is-root-container:not(.is-preview-mode) .sp-inline-preview [data-sp-edit] { cursor: text }
+			.is-root-container:not(.is-preview-mode) .sp-inline-preview [data-sp-edit]:is(:focus-visible, :hover) {
 				outline: 1px dashed currentColor;
 				outline-offset: 3px;
 			}
@@ -81,39 +120,72 @@ export function usePageCanvas( postType: string, postId: string, preview: boolea
 			sheets.forEach( ( link ) => link.remove() );
 		};
 	}, [ page, site, styled ] );
-	const focusRef = useRefEffect( ( body: HTMLElement ) => {
-		if ( ! page || ! clientId || focused.current === page ) return;
-		// The store can be ready before the iframe has mounted its block list.
-		const observer = new MutationObserver( focus );
-		function focus() {
-			const node = body.querySelector< HTMLElement >( '[data-block="' + clientId + '"]' );
-			if ( ! node || ! site ) return;
-			// Earlier server previews can still grow by a full viewport. Wait for
-			// their first layout, and let a user interaction cancel pending focus.
-			const loading = body.querySelectorAll( '.sp-inline-block .components-spinner' );
-			for ( const spinner of loading ) {
-				if ( node.contains( spinner ) || spinner.compareDocumentPosition( node ) & Node.DOCUMENT_POSITION_FOLLOWING ) return;
-			}
-			observer.disconnect();
-			focused.current = page;
-			void selectBlock( clientId, null );
-			node.scrollIntoView( { block: 'center' } );
-		}
-		function cancel() {
-			focused.current = page;
-			observer.disconnect();
-		}
-		body.addEventListener( 'pointerdown', cancel, { once: true } );
-		body.addEventListener( 'keydown', cancel, { once: true } );
-		observer.observe( body, { childList: true, subtree: true } );
-		focus();
+	const revisionBlock = useRef< number | null >( null );
+	const lastSelection = useRef< number | null >( null );
+	const styleRef = useRefEffect( ( body: HTMLElement ) => {
+		const unmount = mountStyles( body );
 		return () => {
-			observer.disconnect();
-			body.removeEventListener( 'pointerdown', cancel );
-			body.removeEventListener( 'keydown', cancel );
+			const blocks = Array.from( body.querySelectorAll( '.is-root-container > [data-block]' ) );
+			const index = blocks.findIndex( ( block ) => block.matches( '.is-selected, .has-child-selected' ) );
+			lastSelection.current = index < 0 ? null : index;
+			unmount?.();
 		};
+	}, [ mountStyles ] );
+	// Gutenberg's RevisionsCanvas mounts a separate VisualEditor with its own
+	// contentRef. Its React portal creates the body after the iframe loads.
+	const revisionsRef = useRefEffect( ( root: HTMLElement ) => {
+		if ( ! site && ! page ) return;
+		const selector = '.editor-revisions-canvas__content iframe[name="editor-canvas"]';
+		let dispose: ( () => void ) | undefined;
+		function attach() {
+			const doc = root.querySelector< HTMLIFrameElement >( selector )?.contentDocument;
+			dispose?.();
+			dispose = undefined;
+			if ( ! doc ) return;
+			const observer = new MutationObserver( mount );
+			function mount() {
+				const body = doc?.querySelector< HTMLElement >( 'body.editor-styles-wrapper' );
+				if ( ! body ) return;
+				observer.disconnect();
+				const unmount = mountStyles( body );
+				const index = lastSelection.current ?? page?.block ?? null;
+				revisionBlock.current = index;
+				const cancel = index === null ? undefined : revealAtIndex( body, index );
+				dispose = () => { cancel?.(); unmount?.(); };
+			}
+			dispose = () => observer.disconnect();
+			observer.observe( doc, { childList: true, subtree: true } );
+			mount();
+		}
+		function loaded( event: Event ) {
+			if ( event.target instanceof HTMLIFrameElement && event.target.name === 'editor-canvas' ) attach();
+		}
+		root.addEventListener( 'load', loaded, true );
+		attach();
+		return () => {
+			root.removeEventListener( 'load', loaded, true );
+			dispose?.();
+		};
+	}, [ mountStyles, page, site ] );
+	const focusRef = useRefEffect( ( body: HTMLElement ) => {
+		const index = revisionBlock.current;
+		if ( index != null ) {
+			revisionBlock.current = null;
+			return revealAtIndex( body, index );
+		}
+		if ( page?.block == null || focused.current === page ) return;
+		const consume = () => { focused.current = page; };
+		return revealBlock(
+			body,
+			() => site && clientId ? body.querySelector< HTMLElement >( '[data-block="' + clientId + '"]' ) : null,
+			() => {
+				consume();
+				void selectBlock( clientId, null );
+			},
+			consume
+		);
 	}, [ page, site, clientId, selectBlock ] );
-	return { page, site, styleRef, focusRef, styled, setStyled };
+	return { page, site, styleRef, focusRef, revisionsRef, styled, setStyled };
 }
 
 export function PageNavigation( { page, site, styled, setStyled, children }: {

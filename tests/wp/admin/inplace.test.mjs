@@ -143,7 +143,12 @@ title: Grid example
   await host.getByText('updated.', { exact: false }).first().waitFor();
   const nav = host.getByRole('navigation', { name: 'Page editing' });
   await nav.getByRole('button', { name: /Revisions/ }).click();
+  const history = host.locator('.editor-revisions-canvas__content').frameLocator('iframe[name="editor-canvas"]');
+  await expect(history.locator('header')).toHaveText('Site navigation');
+  await expect(history.locator('.slide').first()).toHaveCSS('color', 'rgb(17, 119, 68)');
+  await expect(history.getByText('Edited mission', { exact: true })).toHaveCSS('color', 'rgb(17, 119, 68)', { timeout: 30000 });
   await host.getByRole('button', { name: 'Exit', exact: true }).click();
+  await expect(canvas.locator('.slide').first()).toHaveCSS('color', 'rgb(17, 119, 68)');
   await nav.getByRole('button', { name: 'Create page from this' }).click();
   const dialog = host.getByRole('dialog');
   const title = dialog.getByRole('textbox', { name: 'Page title' });

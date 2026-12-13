@@ -131,7 +131,7 @@ function SiteEditor( {
 		},
 		[ navigate, editLink, requestedEditLink ]
 	);
-	const { page, site, styleRef, focusRef, styled, setStyled } = usePageCanvas( postType, postId, isPreview );
+	const { page, site, styleRef, focusRef, revisionsRef, styled, setStyled } = usePageCanvas( postType, postId, isPreview );
 	const contentRef = useMergeRefs( [
 		styleRef,
 		focusRef,
@@ -211,7 +211,7 @@ function SiteEditor( {
 		return null;
 	}
 	return (
-		<div className="spacepress-admin-site-editor">
+		<div ref={ revisionsRef } className="spacepress-admin-site-editor">
 			<Editor
 				postType={ postType }
 				postId={ postId }
