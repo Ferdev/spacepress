@@ -5845,6 +5845,7 @@ fn app_pages_cache_and_purge_by_what_they_read() {
         .arg(root().join("tests/php/app_cache.php"))
         .arg(project.join("sp/dist/wp-content"))
         .env("SP_WP_THEMES", "1")
+        .env_remove("SP_APP_STALE_WHILE_REVALIDATE")
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&project);
@@ -5872,7 +5873,8 @@ fn app_pages_cache_and_purge_by_what_they_read() {
         seen["batcache served"],
         serde_json::json!({ "home": 300, "as editor": 0, "missing": 0 })
     );
-    let shared = "public, max-age=0, s-maxage=300, must-revalidate";
+    // The fixture registers the edge purge hook, so the default stale window is min(300, 60).
+    let shared = "public, max-age=0, stale-while-revalidate=60, s-maxage=300, must-revalidate";
     let private = "private, no-store, max-age=0";
     // WP Cloud's edge stores a PHP response only beside `A8C-Edge-Cache: cache`, and never one
     // marked `no-cache`: the header follows the policy on every answer.
