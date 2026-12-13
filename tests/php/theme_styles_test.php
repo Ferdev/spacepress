@@ -314,6 +314,7 @@ $head = \SpacePress\Wp\AppRouter::head(
 	array(
 		array(
 			'links' => array(
+				\SpacePress\JsUndefined::Value,
 				array(
 					'rel'  => 'canonical',
 					'href' => 'https://example.test/guide/',
@@ -332,7 +333,7 @@ $head = \SpacePress\Wp\AppRouter::head(
 );
 eq( 'a link-only canonical follows page precedence', $head['canonical'] ?? null, 'https://example.test/page/' );
 check( 'the social card uses that URL', str_contains( \SpacePress\Wp\AppRouter::social( $head ), 'property="og:url" content="https://example.test/page/"' ) );
-eq( 'no second canonical in generic links', $head['links'], array() );
+eq( 'only the undefined slot remains in generic links', $head['links'], array( \SpacePress\JsUndefined::Value ) );
 
 // `style`'s sign-in fonts: only WordPress.com's font CDN, and only single CSS values.
 \SpacePress\Wp\ThemeStyles::login( \SpacePress\Wp\Runtime::plugin()->schema->login_fonts() );

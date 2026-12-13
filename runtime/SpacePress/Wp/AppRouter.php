@@ -1773,7 +1773,7 @@ final class AppRouter {
 					foreach ( $links as $link ) {
 						// A generic canonical is a fallback for metadata.canonical. Keep other
 						// relations on the same link, then deduplicate what remains.
-						if ( is_string( $link['rel'] ?? null ) && false !== stripos( $link['rel'], 'canonical' ) && is_string( $link['href'] ?? null ) && '' !== $link['href'] ) {
+						if ( is_array( $link ) && is_string( $link['rel'] ?? null ) && false !== stripos( $link['rel'], 'canonical' ) && is_string( $link['href'] ?? null ) && '' !== $link['href'] ) {
 							$relations = preg_split( '/[\x09\x0a\x0c\x0d ]+/', $link['rel'], -1, PREG_SPLIT_NO_EMPTY );
 							$other     = array_filter( $relations, static fn ( string $rel ): bool => 'canonical' !== strtolower( $rel ) );
 							if ( $relations !== $other ) {
