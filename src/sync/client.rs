@@ -85,6 +85,25 @@ impl Client {
         Ok(Client { agent, base, auth })
     }
 
+    /// WordPress sites without pretty permalinks route REST through a query parameter.
+    /// The discovered root selects the URL form only, never the credential's destination.
+    pub fn with_rest_root(mut self, rest: &str) -> Self {
+        if rest.ends_with("/?rest_route=")
+            && let Some(site) = self.base.strip_suffix(API)
+        {
+            self.base = format!("{site}/?rest_route=/spacepress/v1");
+        }
+        self
+    }
+
+    fn url(&self, path: &str) -> String {
+        if self.base.contains('?') {
+            format!("{}{}", self.base, path.replacen('?', "&", 1))
+        } else {
+            format!("{}{path}", self.base)
+        }
+    }
+
     pub fn get(&self, path: &str) -> Result<Value, Problem> {
         self.call("GET", path, None)
     }
@@ -94,7 +113,7 @@ impl Client {
     }
 
     fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, Problem> {
-        let url = format!("{}{path}", self.base);
+        let url = self.url(path);
         let response = match body {
             None => self.agent.get(&url).header("Authorization", &self.auth).call(),
             Some(body) => self
@@ -166,6 +185,18 @@ mod tests {
         assert_eq!(
             base("https://x.test/blog/wp-json/spacepress/v1/").unwrap(),
             "https://x.test/blog/wp-json/spacepress/v1"
+        );
+    }
+
+    #[test]
+    fn plain_permalinks_preserve_the_site_and_the_sync_cursor() {
+        let client = Client::new("https://x.test/blog", Credential::Bearer("t".into()))
+            .unwrap()
+            .with_rest_root("https://x.test/blog/?rest_route=");
+        assert_eq!(client.url(""), "https://x.test/blog/?rest_route=/spacepress/v1");
+        assert_eq!(
+            client.url("/sync/pages/export?after=50"),
+            "https://x.test/blog/?rest_route=/spacepress/v1/sync/pages/export&after=50"
         );
     }
 

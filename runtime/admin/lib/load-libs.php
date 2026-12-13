@@ -72,6 +72,8 @@ require_once __DIR__ . '/i18n.php';
 
 // Users: app users and Space members on wp_users, their account actions, and embed mode.
 require_once __DIR__ . '/users.php';
+require_once __DIR__ . '/inplace.php';
+require_once __DIR__ . '/new-from-page.php';
 
 // Classic wp-admin pages framed in SpacePress Admin (/classic/<slug>), and developer mode.
 require_once __DIR__ . '/classic-route.php';

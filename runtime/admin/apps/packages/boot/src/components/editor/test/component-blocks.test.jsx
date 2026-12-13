@@ -11,6 +11,7 @@ const apiFetch = jest.fn();
 const card = {
 	tag: 'PriceCard',
 	reactIsland: 'demo/PriceCard',
+	attributes: { size: { type: 'string' }, tone: { type: 'string' } },
 	fields: {
 		size: { kind: 'choice', label: 'Size', options: [ 'small', 'large' ] },
 		tone: { kind: 'choice', label: 'Tone', options: [ 'light', 'dark' ] },
@@ -91,6 +92,18 @@ it( 'picks up a React adapter loaded before the listener attaches and skips empt
 	render( <App /> );
 	expect( screen.getByText( 'Available' ) ).toBeInTheDocument();
 	expect( screen.queryByRole( 'complementary' ) ).toBeNull();
+} );
+
+it( 'renders revision previews with only the component attributes accepted by WordPress', async () => {
+	window.spReactBlocks = {};
+	const Edit = blocks[ 'demo/price-card' ].edit;
+	const attributes = Object.freeze( { size: 'large', tone: 'dark', __revisionDiffStatus: 'added' } );
+	apiFetch.mockImplementationOnce( async ( { data } ) => {
+		if ( '__revisionDiffStatus' in data.attributes ) throw new Error( 'rest_additional_properties_forbidden' );
+		return { rendered: data.attributes.size + ' ' + data.attributes.tone + ' card' };
+	} );
+	render( <Edit attributes={ attributes } /> );
+	expect( await screen.findByText( 'large dark card' ) ).toBeInTheDocument();
 } );
 
 it( 'retries an empty preview and keeps the last preview and settings after a failed edit', async () => {

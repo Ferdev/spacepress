@@ -45,11 +45,46 @@ export default function HeroSection() {
 }
 ```
 
+## Import an HTML article into SpacePress
+
+From a SpacePress project, choose an unused route and create its directory.
+
+```bash
+mkdir -p sp/app/news
+npx spacepress-blocks import article.html --out sp/app/news/page.md
+```
+
+The importer accepts a UTF-8 HTML document or article fragment and creates
+a draft WordPress Page source file. Start `spacepress dev`, sign in, and open
+Pages in SpacePress Admin to edit the draft.
+
+For documents, the importer reads `<title>` and the description meta tag. It
+accepts the HTML5 doctype, UTF-8 charset and the default device viewport
+(`width=device-width, initial-scale=1`). A language on `<html>` triggers a
+reminder to check the site's language, which applies to the whole document.
+
+The Page renders its title as a heading. A leading plain `<h1>` supplies a
+missing title or, if it matches the document title, appears just once. A
+different or styled heading stays in the body below the Page title. Pass
+`--title "News"` to choose a Page title and retain all the original headings.
+
+Paragraphs, headings, lists, images, tables and sections become native
+Gutenberg blocks. Links and emphasis stay editable within text. The importer
+keeps asset URLs as written. Check relative URLs at the new route and provide
+any styles the original classes need in your layout.
+
+The importer reports scripts, event handlers, comments, linked stylesheets,
+inline styles and unsupported metadata or attributes before writing. If a
+document depends on those features, keep them in the layout and import just
+the editable article. Use `--json` for machine-readable diagnostics. Omit `--out` to
+preview the result on stdout. Import refuses to replace an existing file.
+The HTML stays separate after import. Subsequent edits belong to the Page.
+
 ## CLI & Exports
 
 - CLI binary: `spacepress-blocks` (`./bin/spacepress-blocks.mjs`)
 - Main entry: `@spacepress/blocks` (`Block`, `blockComponent`, `Fragment`, `createElement`, AST & diagnostic types)
-- Compiler entry: `@spacepress/blocks/compiler`
+- Compiler entry: `@spacepress/blocks/compiler` (`compileContent(file)`, `importPage(file, title?)`)
 - JSX runtimes: `@spacepress/blocks/jsx-runtime`, `@spacepress/blocks/jsx-dev-runtime`
 
 ## Licensing

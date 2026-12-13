@@ -1,6 +1,6 @@
 import { hasErrors, type Diagnostic } from "../diagnostics.ts";
 import { mapToBlocks } from "../mapping.ts";
-import type { BlockNode } from "../nodes.ts";
+import type { BlockNode, ContentNode } from "../nodes.ts";
 import { renderModule } from "./module.ts";
 import { serializeBlocks } from "./serialize.ts";
 
@@ -19,8 +19,13 @@ export interface ContentResult {
 export async function compileContent(file: string): Promise<ContentResult> {
   const executed = await renderModule(file);
   if (hasErrors(executed.diagnostics)) return { markup: "", blocks: [], diagnostics: executed.diagnostics };
-  const mapped = mapToBlocks(executed.nodes);
-  if (hasErrors(mapped.diagnostics)) return { markup: "", blocks: mapped.blocks, diagnostics: mapped.diagnostics };
+  return compileNodes(executed.nodes, executed.diagnostics);
+}
+
+export async function compileNodes(nodes: ContentNode[], diagnostics: Diagnostic[]): Promise<ContentResult> {
+  const mapped = mapToBlocks(nodes);
+  diagnostics.push(...mapped.diagnostics);
+  if (hasErrors(diagnostics)) return { markup: "", blocks: mapped.blocks, diagnostics };
   const serialized = await serializeBlocks(mapped.blocks);
-  return { markup: serialized.markup, blocks: mapped.blocks, diagnostics: [...mapped.diagnostics, ...serialized.diagnostics] };
+  return { markup: serialized.markup, blocks: mapped.blocks, diagnostics: [...diagnostics, ...serialized.diagnostics] };
 }

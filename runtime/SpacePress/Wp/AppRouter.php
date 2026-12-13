@@ -404,6 +404,47 @@ final class AppRouter {
 		return $id > 0 ? array( $id, $kind['name'] ) : null;
 	}
 
+	/** A native Page may use a public page.md layout without owning that file or its URL. */
+	public const PAGE_LAYOUT = '_sp_page_layout';
+
+	/** Resolve against the active build. Removing the layout or adding a guard ends inheritance. */
+	public function page_layout_key( int $post_id ): ?string {
+		$key = get_post_meta( $post_id, ContentPages::META, true );
+		if ( '' === $key ) {
+			$key = get_post_meta( $post_id, self::PAGE_LAYOUT, true );
+		}
+		$path  = is_string( $key ) ? ( $this->app['content'][ $key ]['path'] ?? null ) : null;
+		$route = null === $path ? null : $this->link_page( $path );
+		return null !== $route && empty( $route['guards'] ) && str_ends_with( $route['page'], '.md' ) ? $key : null;
+	}
+
+	/** Path of the layout source, including for a draft with no public permalink yet. */
+	public function page_layout_path( int $post_id ): ?string {
+		$key = $this->page_layout_key( $post_id );
+		return null === $key ? null : $this->app['content'][ $key ]['path'];
+	}
+
+	/** A new top-level page needs a permalink that WordPress can serve. */
+	public function allows_native_page( string $path ): bool {
+		return ! $this->reserved( $path ) && null === $this->match_path( $path )
+			&& ! PublicFiles::serves( $this->plugin, $path ) && ! Feeds::owns_path( $path )
+			&& \SpacePress\Commerce\Module::routePath( $this->plugin, $path ) === $path;
+	}
+
+	/** Compiled styles for the editor canvas, after the caller has resolved the editable record. */
+	public function editing_styles( string $path, ?int $post_id = null ): array {
+		if ( null === $this->link_page( $path ) ) {
+			$path = $this->page_layout_path( $post_id ?? url_to_postid( home_url( $path ) ) ) ?? $path;
+		}
+		$urls = array();
+		foreach ( $this->link_page( $path )['styles'] ?? array() as $file ) {
+			$urls[] = str_starts_with( $file, '/' )
+				? ( PublicFiles::url( $this->plugin, $file ) ?? home_url( $file ) )
+				: \SpacePress\Assets::url( $file );
+		}
+		return $urls;
+	}
+
 	/** A query at the home path can ask WordPress for a post, an archive or an endpoint. */
 	public static function wordPressHomeQuery( string $url ): bool { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Preserve the existing PHP method name.
 		global $wp;
@@ -604,6 +645,21 @@ final class AppRouter {
 			global $wp_query;
 			if ( $wp_query instanceof \WP_Query ) {
 				$wp_query->is_feed = false;
+			}
+		}
+		// WordPress resolved the native Page, including visibility and preview checks.
+		// Borrow only the layout. Never run the source page's component or metadata.
+		if ( is_page() && ! is_404() && ( null === $page || ( '/' === $match['route']['pattern'] && ! is_front_page() ) ) ) {
+			$post = get_queried_object();
+			if ( $post instanceof \WP_Post && '' === $post->post_password && metadata_exists( 'post', $post->ID, self::PAGE_LAYOUT ) ) {
+				$layout = $this->page_layout_path( $post->ID );
+				$viewer = CoreAccess::viewer();
+				if ( null !== $layout && null !== $viewer && null === $this->plugin->unavailable() ) {
+					$route         = $this->link_page( $layout );
+					$route['id']   = 'native-page:' . $post->ID;
+					$route['plan'] = array( 'class' => 'request-private' );
+					$this->serve( $route, array(), $viewer, 200, null, $post );
+				}
 			}
 		}
 		if ( null === $page ) {
@@ -947,7 +1003,7 @@ final class AppRouter {
 	 * @param ?string $moved the page's one address, when the request spelled it otherwise: a page
 	 *   that renders for this visitor redirects there instead
 	 */
-	private function serve( array $route, array $params, Viewer $viewer, int $status, ?string $moved = null ): never {
+	private function serve( array $route, array $params, Viewer $viewer, int $status, ?string $moved = null, ?\WP_Post $native = null ): never {
 		$this->styles   = $route['styles'] ?? array();
 		$this->preloads = $route['preloads'] ?? array();
 		if ( 404 !== $status ) {
@@ -980,7 +1036,14 @@ final class AppRouter {
 			if ( ! $allowed ) {
 				$this->document( 403, array( 'title' => __( 'Forbidden' ) ), '<h1>' . esc_html__( 'You do not have access to this page.' ) . '</h1>' );
 			}
-			$page     = $this->file( $route['page'] );
+			$page     = null === $native ? $this->file( $route['page'] ) : array(
+				'native'   => $native,
+				'metadata' => array(
+					'title'       => $native->post_title,
+					'description' => $native->post_excerpt,
+					'canonical'   => get_permalink( $native ),
+				),
+			);
 			$declared = $this->declared( $route );
 			// A tagged link (`?utm_source=…`) renders the untagged page: no link it prints carries one
 			// visitor's tags to the next, and its copy is shared and purged as the untagged URL's.
@@ -1515,10 +1578,24 @@ final class AppRouter {
 			}
 			$metadata[] = is_array( $meta ) ? $meta : array();
 		}
-		\SpacePress\App::ensureFunction( (string) $page['component'] );
-		$fn   = '\\SpacePressApp\\' . $page['component'];
-		$html = Html::component( $fn( ... ), $props );
-		foreach ( $wrap ? array_reverse( $layouts ) : array() as $layout ) {
+		if ( isset( $page['native'] ) ) {
+			$html = ContentPages::page_html( $page['native'] );
+		} else {
+			\SpacePress\App::ensureFunction( (string) $page['component'] );
+			$fn   = '\\SpacePressApp\\' . $page['component'];
+			$html = Html::component( $fn( ... ), $props );
+		}
+		if ( $wrap ) {
+			$html = $this->wrap_layouts( $html, $layouts, $props );
+		}
+		// Rendering runs every component now, so their reads happen inside the visitor binding.
+		$body = Html::child( $html );
+		return array( self::head( $metadata ), $body );
+	}
+
+	/** Both the public page and the editor apply the same layout chain, inside out. */
+	private function wrap_layouts( Html $html, array $layouts, JsObject $props ): Html {
+		foreach ( array_reverse( $layouts ) as $layout ) {
 			if ( ( $layout['chrome'] ?? true ) === false ) {
 				continue;
 			}
@@ -1530,12 +1607,36 @@ final class AppRouter {
 				)
 			);
 			\SpacePress\App::ensureFunction( (string) $layout['component'] );
-			$layoutFn    = '\\SpacePressApp\\' . $layout['component']; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
-			$html        = Html::component( $layoutFn( ... ), $layoutProps ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
+			$layoutFn = '\\SpacePressApp\\' . $layout['component']; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
+			$html     = Html::component( $layoutFn( ... ), $layoutProps ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
 		}
-		// Rendering runs every component now, so their reads happen inside the visitor binding.
-		$body = Html::child( $html );
-		return array( self::head( $metadata ), $body );
+		return $html;
+	}
+
+	/** Render the surrounding layout as the editor, without running the page or its metadata. */
+	public function editing_layout( string $path ): ?string {
+		$route  = $this->link_page( $path );
+		$viewer = CoreAccess::viewer();
+		if ( null === $route || null === $viewer?->user || ! $this->page_allowed( $route['guards'], $viewer ) ) {
+			return null;
+		}
+		$this->plugin->app();
+		$params = $this->match_path( $path )['params'];
+		$props  = new JsObject(
+			array(
+				'params' => new JsObject( array_map( static fn ( $v ) => is_array( $v ) ? new JsArray( $v ) : $v, $params ) ),
+				'user'   => self::user_prop( $viewer ),
+			)
+		);
+		$slot   = Html::raw( '<div data-sp-page-slot></div>' );
+		$body   = Seam::asViewer( $viewer, fn () => Html::child( $this->wrap_layouts( $slot, $this->layouts( $route ), $props ) ) );
+		if ( self::themed() ) {
+			$template = BlockTemplates::resolve( BlockTemplates::slug( $route['template'] ) );
+			if ( null !== $template ) {
+				$body = BlockTemplates::html( $template, $body ) ?? $body;
+			}
+		}
+		return $body;
 	}
 
 	/**

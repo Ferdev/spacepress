@@ -17,6 +17,14 @@ $site = wpSite(
 	array(
 		'wpContent' => $argv[1],
 		'users'     => array( 'chief' => 'editor' ),
+		'muPlugins' => array(
+			'gate' => <<<'PHP'
+<?php
+if ( isset( $_SERVER['HTTP_X_TEST_GATE'] ) ) {
+	add_filter( 'sp_prebuilt_serve', '__return_false' );
+}
+PHP,
+		),
 	)
 );
 wp_set_current_user( 1 );
@@ -191,10 +199,18 @@ clearstatcache();
 $out['too old'] = fetch( "$url/about/" )['prebuilt'];
 // `/index` is not the home page.
 $out['index'] = fetch( "$url/index" )['prebuilt'];
-// A gate (a private-site plugin) vetoes serving files; the request reaches WordPress.
-file_put_contents( $site->content . '/mu-plugins/gate.php', "<?php add_filter('sp_prebuilt_serve', '__return_false');" );
-$out['gated'] = fetch( "$url/notes/hello/" )['prebuilt'];
-unlink( $site->content . '/mu-plugins/gate.php' );
+// A gate vetoes an otherwise available file, without changing the plugin inventory.
+$out['gated'] = fetch( "$url/notes/hello/", array( 'X-Test-Gate: 1' ) )['prebuilt'];
+// Adding a must-use plugin selects another build. Removing it immediately restores the
+// existing files, even when both directory changes share the same timestamp.
+$plugin = $site->content . '/mu-plugins/temporary.php';
+file_put_contents( $plugin, '<?php // An additional must-use plugin.' );
+$added = fetch( "$url/tags/field/" );
+unlink( $plugin );
+$removed = fetch( "$url/tags/field/" );
+if ( 200 !== $added['status'] || $added['prebuilt'] || ! $removed['prebuilt'] ) {
+	throw new RuntimeException( 'Changing the must-use plugin list did not select the matching prebuilt files.' );
+}
 // An expired or reused-past-expiry token is an ordinary request.
 $expired = \SpacePress\Render\Prebuilt::token( '/live/', time() - 5 );
 // An expired token is no prerender: the ordinary page, at its one address.

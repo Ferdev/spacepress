@@ -13,6 +13,7 @@ import { addFilter, removeFilter } from '@wordpress/hooks';
 import { useMediaQuery, useMergeRefs, useRefEffect, usePrevious } from '@wordpress/compose';
 import '../media-modal';
 import './content-fields-panel';
+import { PageNavigation, usePageCanvas } from './page-canvas';
 import './style.scss';
 import { useNavigateToEntity } from './use-navigate-to-entity';
 import useIconLabelsPreference from './use-icon-labels-preference';
@@ -130,7 +131,10 @@ function SiteEditor( {
 		},
 		[ navigate, editLink, requestedEditLink ]
 	);
+	const { page, site, styleRef, focusRef, revisionsRef, styled, setStyled } = usePageCanvas( postType, postId, isPreview );
 	const contentRef = useMergeRefs( [
+		styleRef,
+		focusRef,
 		isPreview ? inertRef : null,
 		iframeBodyRef,
 	] );
@@ -207,7 +211,7 @@ function SiteEditor( {
 		return null;
 	}
 	return (
-		<div className="spacepress-admin-site-editor">
+		<div ref={ revisionsRef } className="spacepress-admin-site-editor">
 			<Editor
 				postType={ postType }
 				postId={ postId }
@@ -220,7 +224,9 @@ function SiteEditor( {
 			>
 				{ ! isPreview && (
 					<BackButton>
-						<EditorNavigation to={ backPath( postType, postId, editLink ) } />
+						<PageNavigation page={ page } site={ site } styled={ styled } setStyled={ setStyled }>
+							<EditorNavigation to={ backPath( postType, postId, editLink ) } />
+						</PageNavigation>
 					</BackButton>
 				) }
 				<PreferencesModal />

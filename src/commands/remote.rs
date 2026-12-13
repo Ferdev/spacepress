@@ -440,6 +440,10 @@ impl Api {
         Ok(Api::new(site, &rest, password))
     }
 
+    pub(crate) fn sync_client(&self) -> Result<crate::sync::client::Client, String> {
+        Ok(crate::sync::client::Client::new(&self.site, require(&self.site)?.credential)?.with_rest_root(&self.rest))
+    }
+
     /// `<rest>/spacepress-deploy/v1<path>` with query pairs, on either REST root form.
     fn url(&self, path: &str, query: &[(&str, &str)]) -> String {
         let mut url = format!("{}/{NAMESPACE}{path}", self.rest);

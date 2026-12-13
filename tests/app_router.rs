@@ -893,6 +893,21 @@ fn page_md_is_a_wordpress_page() {
         body.contains(r#"<pre class="spacepress-code language-sh"><code><span class="spacepress-code-line">spacepress build</span>"#),
         "{body}"
     );
+    assert_eq!(seen["upgrade source"], true);
+    assert_eq!(seen["copy denied"], 403);
+    assert_eq!(seen["copy protected"], 403);
+    assert_eq!(seen["copy collision"], 409);
+    assert_eq!(
+        seen["copy draft"],
+        serde_json::json!(["draft", "second-guide", true, false, 404])
+    );
+    assert_eq!(seen["copy original"], true);
+    let copy = &seen["copy public"];
+    assert_eq!(copy["status"], 200);
+    assert_eq!(copy["title"], "Second guide · Field Notes");
+    assert!(text(&copy["canonical"]).ends_with("/second-guide/"), "{copy}");
+    assert!(text(&copy["body"]).starts_with(r#"<div class="site"><nav>"#), "{copy}");
+    assert!(text(&copy["body"]).contains("My new guide."), "{copy}");
     let stored = &seen["guide stored"];
     assert_eq!(
         (
@@ -1047,6 +1062,12 @@ fn page_md_is_a_wordpress_page() {
     // and moving its file to another route group keeps the same Page.
     // The record keeps what the last applied file said, so the next file is compared with it.
     assert_eq!(seen["third record"], "draft");
+    let exports = seen["published draft"].as_array().expect("editor export");
+    assert_eq!(exports.len(), 1, "{exports:?}");
+    let published = spacepress::sync::front_matter::parse_document(&text(&exports[0]["source"])).unwrap();
+    assert_eq!(published.front["title"], "Field guide, revised");
+    assert!(!published.front.contains_key("status"));
+    assert!(published.body.contains("Edited in the block editor."));
     assert_eq!(seen["fourth guide"], 200);
     assert_eq!(seen["fourth guide stored"]["id"], seen["guide stored"]["id"]);
     assert_eq!(seen["fourth guide stored"]["status"], "publish");
@@ -5824,6 +5845,7 @@ fn app_pages_cache_and_purge_by_what_they_read() {
         .arg(root().join("tests/php/app_cache.php"))
         .arg(project.join("sp/dist/wp-content"))
         .env("SP_WP_THEMES", "1")
+        .env_remove("SP_APP_STALE_WHILE_REVALIDATE")
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&project);
@@ -5851,7 +5873,8 @@ fn app_pages_cache_and_purge_by_what_they_read() {
         seen["batcache served"],
         serde_json::json!({ "home": 300, "as editor": 0, "missing": 0 })
     );
-    let shared = "public, max-age=0, s-maxage=300, must-revalidate";
+    // The fixture registers the edge purge hook, so the default stale window is min(300, 60).
+    let shared = "public, max-age=0, stale-while-revalidate=60, s-maxage=300, must-revalidate";
     let private = "private, no-store, max-age=0";
     // WP Cloud's edge stores a PHP response only beside `A8C-Edge-Cache: cache`, and never one
     // marked `no-cache`: the header follows the policy on every answer.

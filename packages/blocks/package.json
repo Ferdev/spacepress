@@ -55,7 +55,8 @@
   },
   "dependencies": {
     "esbuild": "0.28.2",
-    "happy-dom": "21.0.4"
+    "happy-dom": "21.0.4",
+    "parse5": "8.1.1"
   },
   "peerDependencies": {
     "@wordpress/block-library": ">=10.0.0",

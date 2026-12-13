@@ -188,8 +188,97 @@ $out['llms']             = fetch( "$url/llms.txt" )['body'];
 $byId         = fetch( "$url/?page_id=" . $out['guide stored']['id'] );
 $out['by id'] = array( $byId['status'], $byId['headers']['location'][0] ?? null );
 
+// A copy is a native draft. Its layout follows the app, its body and permalink belong to the copy.
+$duplicate = static function ( string $user, int $id, string $slug ) use ( $site ): WP_REST_Response {
+	$site->actAs( $user );
+	$request = new WP_REST_Request( 'POST', "/spacepress-admin/v1/pages/$id/copy" );
+	$request->set_body_params( array( 'title' => 'Second guide', 'slug' => $slug, 'status' => 'publish' ) );
+	$response = rest_do_request( $request );
+	$site->actAs( null );
+	return $response;
+};
+$source = $out['guide stored'];
+$out['copy denied'] = $duplicate( 'reader', $source['id'], 'second-guide' )->get_status();
+$out['copy protected'] = $duplicate( 'chief', $out['terms stored']['id'], 'copied-terms' )->get_status();
+$out['copy collision'] = $duplicate( 'chief', $source['id'], 'notes' )->get_status();
+$draft = $duplicate( 'chief', $source['id'], 'second-guide' );
+if ( 201 !== $draft->get_status() ) {
+	throw new RuntimeException( wp_json_encode( $draft->get_data() ) );
+}
+$copy = get_post( $draft->get_data()['id'] );
+$out['copy draft'] = array(
+	$copy->post_status,
+	$copy->post_name,
+	$copy->post_content === $source['content'],
+	metadata_exists( 'post', $copy->ID, '_sp_route' ),
+	fetch( "$url/second-guide/" )['status'],
+);
+$edit( 'chief', array( 'ID' => $copy->ID, 'post_status' => 'publish', 'post_content' => '<!-- wp:paragraph --><p>My new guide.</p><!-- /wp:paragraph -->' ) );
+$out['copy public'] = page( fetch( "$url/second-guide/" ) );
+$out['copy original'] = $stored( '/guide' ) === $source;
+\SpacePress\Wp\Purges::flush();
+
+// Simulate a build recorded before page sync added file hashes, then upgrade unchanged.
+$legacy = get_option( 'sp_approuter_content' );
+$initial_hash = $legacy['pages']['/guide']['sourceHash'];
+unset( $legacy['pages']['/guide']['sourceHash'] );
+$legacy['builds'] = array();
+update_option( 'sp_approuter_content', $legacy );
+\SpacePress\Wp\ContentPages::install();
+$out['upgrade source'] = $initial_hash && $initial_hash === ( get_option( 'sp_approuter_content' )['pages']['/guide']['sourceHash'] ?? null );
+
 // ---- an editor changes the Page in wp-admin: the route shows it, and its cached copies are purged.
 $guide = (int) $out['guide stored']['id'];
+// The first autosave is a private working copy. It cannot replace the original in revision history.
+require_once ABSPATH . 'wp-admin/includes/post.php';
+$site->actAs( 'chief' );
+$autosave = wp_create_post_autosave(
+	array(
+		'post_ID'      => $guide,
+		'post_type'    => 'page',
+		'post_title'   => 'Field guide',
+		'post_content' => '<!-- wp:paragraph --><p>First autosave.</p><!-- /wp:paragraph -->',
+	)
+);
+if ( ! is_int( $autosave ) || wp_is_post_autosave( $autosave ) !== $guide ) {
+	throw new RuntimeException( 'The first edit did not autosave.' );
+}
+// Literal Markdown inside a serialized group would become a paragraph on the next build.
+$literal = "<!-- wp:group -->\n<div class=\"wp-block-group\">\n\n**Literal**\n\n</div>\n<!-- /wp:group -->";
+$edit( 'chief', array( 'ID' => $guide, 'post_content' => $literal ) );
+$originals = array_filter(
+	wp_get_post_revisions( $guide ),
+	static fn ( WP_Post $revision ): bool => ! wp_is_post_autosave( $revision ) && $revision->post_content === $source['content']
+);
+if ( 1 !== count( $originals ) ) {
+	throw new RuntimeException( 'The first save after an autosave must preserve the original document once.' );
+}
+$site->actAs( 'chief' );
+try {
+	\SpacePress\Wp\ContentPages::changes( array() );
+	throw new RuntimeException( 'Export accepted a group that would change on rebuild.' );
+} catch ( \SpacePress\HttpError $e ) {
+	if ( 422 !== $e->status || 'not_representable' !== $e->errorCode ) {
+		throw $e;
+	}
+}
+// A leading editor H1 equal to the Page title must survive title extraction, along with grid settings.
+$blocks = <<<'HTML'
+<!-- wp:heading {"level":1} --><h1 class="wp-block-heading">Field guide</h1><!-- /wp:heading -->
+
+<!-- wp:group {"layout":{"type":"grid","columnCount":3,"isManualPlacement":true}} -->
+<div class="wp-block-group"><!-- wp:paragraph --><p>Grid child</p><!-- /wp:paragraph --></div>
+<!-- /wp:group -->
+HTML;
+$edit( 'chief', array( 'ID' => $guide, 'post_content' => $blocks ) );
+$site->actAs( 'chief' );
+$exported = \SpacePress\Wp\ContentPages::changes( array() )['records'][0]['source'];
+$body     = explode( "\n---\n\n", $exported, 2 )[1];
+if ( str_starts_with( $body, '# ' ) || \SpacePress\Sync\Markdown::key( \SpacePress\Sync\Markdown::toBlocks( $body ) ) !== \SpacePress\Sync\Markdown::key( $blocks ) ) {
+	throw new RuntimeException( 'Export changed the leading heading or grid settings.' );
+}
+$site->actAs( null );
+\SpacePress\Wp\Purges::flush();
 delete_option( 'test_purges' );
 $edit(
 	'chief',
@@ -206,7 +295,6 @@ $out['purged']            = array_merge( ...get_option( 'test_purges', array() )
 $out['guide edited']      = page( fetch( "$url/guide/" ) );
 $out['guide edited twin'] = fetch( "$url/guide.md" )['body'];
 // Their unsaved changes show to them from the editor's Preview link, and to nobody else.
-require_once ABSPATH . 'wp-admin/includes/post.php'; // wp_create_post_autosave, as the editor's autosave calls it
 $site->actAs( 'chief' );
 wp_create_post_autosave(
 	array(
@@ -330,6 +418,8 @@ $edit(
 	)
 );
 wp_cache_flush();
+$export = fetch( "$url/wp-json/spacepress/v1/sync/pages/export", array( $cookie( 'chief' ), 'X-WP-Nonce: ' . $session( 'chief', 'wp_rest' ) ) );
+$out['published draft'] = json_decode( $export['body'], true )['data']['records'] ?? $export['status'];
 $out['third record'] = get_option( 'sp_approuter_content' )['pages']['/guide']['status'] ?? null;
 $install( $argv[4] );
 $site->startServer();
