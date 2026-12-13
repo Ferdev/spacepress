@@ -9111,3 +9111,427 @@ export default defineConfig({ name: "freshcheck" });
         "fresh object literal excess prop should be rejected: {report}"
     );
 }
+
+#[test]
+fn direct_async_lowering_elides_fibers_and_preserves_js_promise_semantics() {
+    // 1. Non-suspending async page + async server component + async helpers + sync DB calls:
+    //    must emit 0 JsJobs::async / 0 JsJobs::await / 0 JsJobs::run, and render identically in PHP.
+    let direct_tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(direct_tmp.path().join("sp/app")).unwrap();
+    std::fs::create_dir_all(direct_tmp.path().join("sp/components")).unwrap();
+    std::fs::write(
+        direct_tmp.path().join("spacepress.config.ts"),
+        r#"import { defineConfig, f, query, table } from "spacepress";
+
+export const posts = table({
+  title: f.text(),
+});
+
+async function formatTitle(raw: string): Promise<string> {
+  return raw.trim().toUpperCase();
+}
+
+async function fact(n: number): Promise<number> {
+  return n <= 1 ? 1 : n * (await fact(n - 1));
+}
+
+async function mayFail(boom: boolean): Promise<string> {
+  if (boom) throw new Error("direct-boom");
+  return "ok";
+}
+
+export const summary = query({ access: "anyone" }, async () => {
+  const formatted = await formatTitle("  hello world  ");
+  const nested = await formatTitle(await mayFail(false));
+  const f5 = await fact(5);
+  let caught = "none";
+  try {
+    await mayFail(true);
+  } catch (e) {
+    caught = e instanceof Error ? e.message : "other";
+  }
+  return { formatted, nested, f5, caught };
+});
+
+export default defineConfig({ name: "direct-async" });
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        direct_tmp.path().join("sp/components/Badge.tsx"),
+        r#"async function label(text: string): Promise<string> {
+  return `[${text}]`;
+}
+
+export async function Badge({ text }: { text: string }) {
+  const out = await label(text);
+  return <span className="badge">{out}</span>;
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        direct_tmp.path().join("sp/app/page.tsx"),
+        r#"import type { PageProps } from "spacepress/app";
+import { Badge } from "../components/Badge";
+
+async function heading(prefix: string): Promise<string> {
+  return `${prefix}: Home`;
+}
+
+export default async function HomePage({ db }: PageProps) {
+  const items = await db.posts.list({ columns: { id: true, title: true } });
+  const h = await heading("Site");
+  return (
+    <main>
+      <h1>{h}</h1>
+      <Badge text={`count=${items.length}`} />
+    </main>
+  );
+}
+"#,
+    )
+    .unwrap();
+
+    let direct_content = build_wp(direct_tmp.path());
+    let direct_app = direct_content.join("plugins/spacepress-app-direct-async/sp/app");
+    let mut direct_php = std::fs::read_to_string(direct_app.join("functions.php")).unwrap();
+    let direct_chunks = direct_app.join("chunks");
+    if direct_chunks.is_dir() {
+        for entry in std::fs::read_dir(&direct_chunks).unwrap() {
+            let p = entry.unwrap().path();
+            if p.extension().and_then(|e| e.to_str()) == Some("php") {
+                direct_php.push_str(&std::fs::read_to_string(p).unwrap());
+            }
+        }
+    }
+    assert!(
+        !direct_php.contains("JsJobs::async("),
+        "non-suspending async app must emit 0 JsJobs::async calls:\n{direct_php}"
+    );
+    assert!(
+        !direct_php.contains("JsJobs::await("),
+        "non-suspending async app must emit 0 JsJobs::await calls:\n{direct_php}"
+    );
+    assert!(
+        !direct_php.contains("JsJobs::run("),
+        "non-suspending async app must emit 0 JsJobs::run calls:\n{direct_php}"
+    );
+    assert!(
+        direct_php.contains("Html::syncComponent("),
+        "non-suspending async server component should lower to Html::syncComponent:\n{direct_php}"
+    );
+
+    let direct_actual = php(
+        r#"
+        require $argv[1];
+        $schema = require $argv[2] . '/schema.php';
+        require $argv[2] . '/functions.php';
+        $fn = '\\SpacePressApp\\' . $schema['actions']['summary']['handler'];
+        $summary = $fn(new \SpacePress\JsObject(), \SpacePress\Seam::ctx(['user' => null]));
+        $badge = '\\SpacePressApp\\' . $schema['components']['components/Badge.tsx#Badge'];
+        $html = \SpacePress\Html::child($badge(new \SpacePress\JsObject(['text' => 'hi'])));
+        echo \SpacePress\Js::jsonStringify(new \SpacePress\JsObject([
+            'summary' => $summary,
+            'badgeHtml' => $html,
+        ]));
+        "#,
+        &[
+            &direct_content.join("plugins/spacepress-runtime/sp/bootstrap.php"),
+            &direct_app,
+        ],
+    );
+    assert_eq!(
+        direct_actual,
+        json!({
+            "summary": {
+                "formatted": "HELLO WORLD",
+                "nested": "OK",
+                "f5": 120,
+                "caught": "direct-boom",
+            },
+            "badgeHtml": "<span class=\"badge\">[hi]</span>",
+        })
+    );
+
+    // 2. Mixed app:
+    //    - Non-suspending async helper without `await` called BOTH with `await` (from a direct caller)
+    //      AND without `await` (`const p = helper()`, `Promise.all`, `.then`, `instanceof Promise`,
+    //      and throwing helper caught via `.catch()`): uses zero-Fiber Promise wrapper (no JsJobs::async
+    //      on the helper) while preserving full Promise semantics!
+    //    - Suspending async function (new Promise, setTimeout, Promise.all, .js module):
+    //      still uses JsJobs::async / JsJobs::await / JsJobs::run and preserves exact microtask ordering!
+    let mixed_tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(mixed_tmp.path().join("sp")).unwrap();
+    std::fs::write(
+        mixed_tmp.path().join("sp/ext.js"),
+        "export async function fromJs(x) { return x + 1; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        mixed_tmp.path().join("spacepress.config.ts"),
+        r#"import { defineConfig, mutation } from "spacepress";
+import { fromJs } from "./sp/ext.js";
+
+async function pureAsync(n: number): Promise<number> {
+  return n * 3;
+}
+
+async function throwingPure(msg: string): Promise<string> {
+  throw new Error(msg);
+}
+
+async function helperWithAwait(log: string[]): Promise<string> {
+  log.push("before-await");
+  const v = await pureAsync(2);
+  log.push("after-await");
+  return `v=${v}`;
+}
+
+// Direct caller: immediately awaits pureAsync -> must stay 0-Fiber / 0-JsJobs.
+export const directCaller = mutation({}, async () => {
+  return await pureAsync(7);
+});
+
+// Promise-observing caller: calls pureAsync, throwingPure, & helperWithAwait WITHOUT immediate await.
+export const promiseCaller = mutation({}, async () => {
+  const p1 = pureAsync(10);
+  const isPromise = p1 instanceof Promise;
+  const viaThen = await p1.then((v) => v + 2);
+  const pair = await Promise.all([pureAsync(4), pureAsync(5)]);
+
+  // Throwing async helper called without await MUST return a rejected Promise (not throw sync).
+  const pErr = throwingPure("async-reject");
+  let syncAfterThrow = false;
+  syncAfterThrow = true;
+  const caughtMsg = await pErr.catch((e) => (e instanceof Error ? "caught:" + (e as Error).message : "unknown"));
+
+  // Async helper containing an `await` called without immediate await MUST yield at its await
+  // before running code after the await (ES2019 microtask interleaving).
+  const interleave: string[] = [];
+  const pInterleave = helperWithAwait(interleave);
+  interleave.push("after-call");
+  const interleaveVal = await pInterleave;
+
+  // Microtask ordering with setTimeout + new Promise + imported .js async module.
+  const order: string[] = [];
+  const pMicro = Promise.resolve().then(() => {
+    order.push("micro");
+  });
+  const timerVal = await new Promise<string>((resolve) => {
+    setTimeout(() => {
+      order.push("timer");
+      resolve("tick");
+    }, 1);
+  });
+  await pMicro;
+  const jsVal = await fromJs(41);
+
+  return {
+    isPromise,
+    viaThen,
+    pair,
+    syncAfterThrow,
+    caughtMsg,
+    interleave,
+    interleaveVal,
+    timerVal,
+    order,
+    jsVal,
+  };
+});
+
+export default defineConfig({ name: "mixed-async" });
+"#,
+    )
+    .unwrap();
+
+    let mixed_content = build_wp(mixed_tmp.path());
+    let mixed_app = mixed_content.join("plugins/spacepress-app-mixed-async/sp/app");
+    let mixed_php = std::fs::read_to_string(mixed_app.join("functions.php")).unwrap();
+
+    // `pure_async` and `throwing_pure` have no `await` so they use zero-Fiber try/catch wrappers
+    // (`pure_async__sync` / `throwing_pure__sync`), NOT `JsJobs::async`.
+    assert!(
+        mixed_php.contains("function pure_async__sync("),
+        "pureAsync should emit direct __sync body:\n{mixed_php}"
+    );
+    assert!(
+        !mixed_php.contains("pure_async__body"),
+        "pureAsync must not allocate a Fiber __body:\n{mixed_php}"
+    );
+    assert!(
+        !mixed_php.contains("throwing_pure__body"),
+        "throwingPure must not allocate a Fiber __body:\n{mixed_php}"
+    );
+    // `directCaller` calls `pure_async__sync` directly without JsJobs::run or JsJobs::async.
+    assert!(
+        !mixed_php.contains("action__direct_caller__root"),
+        "directCaller must not be wrapped in JsJobs::run:\n{mixed_php}"
+    );
+    assert!(
+        mixed_php.contains("\\SpacePressApp\\pure_async__sync( 7 )")
+            || mixed_php.contains("\\SpacePressApp\\pure_async__sync(7)"),
+        "directCaller should invoke pure_async__sync directly:\n{mixed_php}"
+    );
+    // `promiseCaller` DOES suspend and MUST keep JsJobs::run + JsJobs::async + JsJobs::await.
+    assert!(
+        mixed_php.contains("action__promise_caller__root"),
+        "promiseCaller must be wrapped in JsJobs::run:\n{mixed_php}"
+    );
+    assert!(
+        mixed_php.contains("JsJobs::async(") && mixed_php.contains("JsJobs::await("),
+        "suspending code must retain JsJobs::async and JsJobs::await:\n{mixed_php}"
+    );
+
+    let mixed_actual = php(
+        r#"
+        require $argv[1];
+        $schema = require $argv[2] . '/schema.php';
+        require $argv[2] . '/functions.php';
+        $direct = '\\SpacePressApp\\' . $schema['actions']['directCaller']['handler'];
+        $prom = '\\SpacePressApp\\' . $schema['actions']['promiseCaller']['handler'];
+        $ctx = \SpacePress\Seam::ctx(['user' => null]);
+        echo \SpacePress\Js::jsonStringify(new \SpacePress\JsObject([
+            'direct' => $direct(new \SpacePress\JsObject(), $ctx),
+            'promise' => $prom(new \SpacePress\JsObject(), $ctx),
+        ]));
+        "#,
+        &[
+            &mixed_content.join("plugins/spacepress-runtime/sp/bootstrap.php"),
+            &mixed_app,
+        ],
+    );
+    assert_eq!(
+        mixed_actual,
+        json!({
+            "direct": 21,
+            "promise": {
+                "isPromise": true,
+                "viaThen": 32,
+                "pair": [12, 15],
+                "syncAfterThrow": true,
+                "caughtMsg": "caught:async-reject",
+                "interleave": ["before-await", "after-call", "after-await"],
+                "interleaveVal": "v=6",
+                "timerVal": "tick",
+                "order": ["micro", "timer"],
+                "jsVal": 42,
+            }
+        })
+    );
+
+    // 3. Review-driven soundness regressions:
+    //    (a) User string literals and JSX text containing internal placeholder spellings
+    //        (`/*__SP_ASYNC_FN_0__*/`, `/*__SP_AWAIT_0__*/`, `/*__SP_JSX_COMP_0__*/`) must be
+    //        preserved verbatim with no corruption or recursive expansion.
+    //    (b) A suspending caller that ONLY `await`s a throwing no-`await` async helper must still
+    //        preserve ES2019 microtask order (`["fail", "micro", "caught"]`).
+    //    (c) A synchronous root calling an unawaited throwing `async` class method must still be
+    //        wrapped in `JsJobs::run` so the unhandled rejection is thrown rather than swallowed.
+    let edge_tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(edge_tmp.path().join("sp/components")).unwrap();
+    std::fs::write(
+        edge_tmp.path().join("sp/components/TokenEcho.tsx"),
+        r#"export async function TokenEcho({ note }: { note: string }) {
+  return <p>{"/*__SP_ASYNC_FN_0__*/ /*__SP_AWAIT_0__*/ /*__SP_JSX_COMP_0__*/"}|{note}</p>;
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        edge_tmp.path().join("spacepress.config.ts"),
+        r#"import { defineConfig, mutation, query } from "spacepress";
+
+async function echoToken(s: string): Promise<string> {
+  return `${s}|/*__SP_ASYNC_FN_0__*/ /*__SP_AWAIT_0__*/ /*__SP_JSX_COMP_0__*/\nline2`;
+}
+
+export const tokenLiteral = query({ access: "anyone" }, async () => {
+  const single = await echoToken("/*__SP_ASYNC_FN_0__*/ /*__SP_AWAIT_0__*/ /*__SP_JSX_COMP_0__*/");
+  return single;
+});
+
+async function failAwaitedOnly(log: string[]): Promise<string> {
+  log.push("fail");
+  throw new Error("sync-async-fail");
+}
+
+export const suspendingAwaitsThrowingHelper = mutation({}, async () => {
+  const log: string[] = [];
+  const p = Promise.resolve().then(() => {
+    log.push("micro");
+  });
+  try {
+    await failAwaitedOnly(log);
+  } catch {
+    log.push("caught");
+  }
+  await p;
+  return log;
+});
+
+class Box {
+  async fail(): Promise<void> {
+    throw new Error("class-unhandled");
+  }
+}
+
+export const unhandledClassMethod = mutation({}, () => {
+  const _p = new Box().fail();
+  return "swallowed";
+});
+
+export default defineConfig({ name: "async-edge-cases" });
+"#,
+    )
+    .unwrap();
+
+    let edge_content = build_wp(edge_tmp.path());
+    let edge_app = edge_content.join("plugins/spacepress-app-async-edge-cases/sp/app");
+    let edge_actual = php(
+        r#"
+        require $argv[1];
+        $schema = require $argv[2] . '/schema.php';
+        require $argv[2] . '/functions.php';
+        $ctx = \SpacePress\Seam::ctx(['user' => null]);
+
+        $tokenFn = '\\SpacePressApp\\' . $schema['actions']['tokenLiteral']['handler'];
+        $tokenOut = $tokenFn(new \SpacePress\JsObject(), $ctx);
+
+        $compFn = '\\SpacePressApp\\' . $schema['components']['components/TokenEcho.tsx#TokenEcho'];
+        $compHtml = \SpacePress\Html::child($compFn(new \SpacePress\JsObject(['note' => '/*__SP_AWAIT_0__*/'])));
+
+        $orderFn = '\\SpacePressApp\\' . $schema['actions']['suspendingAwaitsThrowingHelper']['handler'];
+        $orderOut = $orderFn(new \SpacePress\JsObject(), $ctx);
+
+        $classFn = '\\SpacePressApp\\' . $schema['actions']['unhandledClassMethod']['handler'];
+        $classErr = 'none';
+        try {
+            $classFn(new \SpacePress\JsObject(), $ctx);
+        } catch (\SpacePress\JsError $e) {
+            $classErr = $e->getMessage();
+        }
+
+        echo \SpacePress\Js::jsonStringify(new \SpacePress\JsObject([
+            'tokenOut' => $tokenOut,
+            'compHtml' => $compHtml,
+            'orderOut' => $orderOut,
+            'classErr' => $classErr,
+        ]));
+        "#,
+        &[
+            &edge_content.join("plugins/spacepress-runtime/sp/bootstrap.php"),
+            &edge_app,
+        ],
+    );
+    assert_eq!(
+        edge_actual,
+        json!({
+            "tokenOut": "/*__SP_ASYNC_FN_0__*/ /*__SP_AWAIT_0__*/ /*__SP_JSX_COMP_0__*/|/*__SP_ASYNC_FN_0__*/ /*__SP_AWAIT_0__*/ /*__SP_JSX_COMP_0__*/\nline2",
+            "compHtml": "<p>/*__SP_ASYNC_FN_0__*/ /*__SP_AWAIT_0__*/ /*__SP_JSX_COMP_0__*/|/*__SP_AWAIT_0__*/</p>",
+            "orderOut": ["fail", "micro", "caught"],
+            "classErr": "class-unhandled",
+        })
+    );
+}
