@@ -8,6 +8,7 @@
 
 mod annotations;
 mod app;
+mod async_lowering;
 mod content;
 pub use content::{CONTENT_EXPORTS, CONTENT_TYPES};
 mod classes;
@@ -333,6 +334,13 @@ struct Out {
     atomic: bool,
     /// Set when the value is a compiled helper: call it by name.
     helper: Option<String>,
+    /// Set when `helper` names a compiled function: `(php_name, is_direct_async_candidate)`.
+    helper_name: Option<(String, bool)>,
+    /// Set when this expression resolves to an immutable local synchronous closure.
+    is_local_sync_closure: bool,
+    /// Set when this expression is the immediate operand of `await` and can be lowered directly
+    /// when the enclosing function is provably non-suspending.
+    async_direct: Option<async_lowering::AsyncDirect>,
 }
 
 /// Writes keep their authored constraint even when flow changes the type read
@@ -392,6 +400,9 @@ impl Out {
             place: None,
             atomic: false,
             helper: None,
+            helper_name: None,
+            is_local_sync_closure: false,
+            async_direct: None,
         }
     }
 
@@ -402,6 +413,9 @@ impl Out {
             place: None,
             atomic: true,
             helper: None,
+            helper_name: None,
+            is_local_sync_closure: false,
+            async_direct: None,
         }
     }
 
@@ -444,6 +458,8 @@ struct Local {
     /// before the declaration assigns it. The type their reads see; `Unknown` when TypeScript
     /// gives none, which refuses the reference (docs/decisions/2026-11-09-self-referencing-bindings.md).
     self_closure: Option<Ty>,
+    /// True when this binding is a local synchronous function declaration or `const` arrow/function.
+    is_sync_closure: bool,
 }
 
 /// Binding reads may be widened by runtime effects independently of what the
@@ -625,6 +641,8 @@ pub struct Compiler<'a, 'p> {
     uses_jobs: bool,
     /// Functions (and `%classN` nodes) whose body queues/awaits jobs, creates Promises, or runs async.
     job_functions: HashSet<String>,
+    /// Effect-based direct-style async lowering state.
+    async_lowering: async_lowering::AsyncLowering,
     /// Every ability `abilities.call` may name, typed (src/abilities.rs).
     pub abilities: crate::wordpress::abilities::Catalog,
     /// What the compiled code uses from WordPress, in source order (see [`Compiler::use_wordpress`]).
@@ -780,6 +798,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
             named_callback: None,
             uses_jobs: false,
             job_functions: HashSet::new(),
+            async_lowering: async_lowering::AsyncLowering::default(),
             helpers: HashMap::new(),
             failed_helpers: HashMap::new(),
             helper_values: HashMap::new(),
@@ -1302,6 +1321,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
         if !errors.is_empty() {
             return Err(errors);
         }
+        self.finalize_async_lowering();
         if self.uses_jobs {
             self.wrap_roots_with_job_queue(&out);
         }
@@ -1992,8 +2012,11 @@ impl<'a, 'p> Compiler<'a, 'p> {
         }
         let saved = self.fx.replace(fx);
         // A function compiled while another is (a helper its caller needs first) is not inside
-        // the caller's `<form>`.
+        // the caller's `<form>`, `await`, or JSX component callee.
         let saved_form = self.form_scope.take();
+        let saved_immediate_await = self.async_lowering.immediate_await.take();
+        let saved_in_jsx = std::mem::replace(&mut self.async_lowering.in_jsx_component_callee, false);
+        let direct_async_candidate = f.is_async && !f.is_generator && !self.javascript_module(f.module);
         // A function compiled while compiling a class (a method, the constructor, an initializer)
         // runs when the class is used: the class reaches it in the call graph.
         if self.current.starts_with("%class") {
@@ -2001,6 +2024,9 @@ impl<'a, 'p> Compiler<'a, 'p> {
             self.calls.entry(class).or_default().insert(name.to_string());
         }
         let caller = std::mem::replace(&mut self.current, name.to_string());
+        if self.javascript_module(f.module) || f.is_generator {
+            self.mark_suspends();
+        }
         if self.schema.app.is_some() {
             if self.javascript_module(f.module) {
                 self.route_opaque("JavaScript module");
@@ -2020,6 +2046,8 @@ impl<'a, 'p> Compiler<'a, 'p> {
         }
         let result = self.compile_function_body(&f, name, &param_tys, slot);
         self.form_scope = saved_form;
+        self.async_lowering.immediate_await = saved_immediate_await;
+        self.async_lowering.in_jsx_component_callee = saved_in_jsx;
         self.current = caller;
         let fx = std::mem::replace(&mut self.fx, saved).expect("function context");
         let (params_php, body, mut parameter_docs) = result?;
@@ -2059,10 +2087,34 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 }),
             ),
         );
-        if self.suspends(&f) {
+        if direct_async_candidate {
+            let body_docs = php_function_doc(&summary, &parameter_docs, "mixed");
+            let wrapper_docs = php_function_doc(
+                "Start the compiled asynchronous or generator callback.",
+                " * @param mixed ...$args Arguments forwarded to the callback.\n",
+                "\\SpacePress\\JsPromise",
+            );
+            let placeholder = self.async_lowering.next_token("ASYNC_FN");
+            self.async_lowering.async_functions.insert(
+                name.to_string(),
+                async_lowering::AsyncFunctionInfo {
+                    name: name.to_string(),
+                    is_root: slot.is_some(),
+                    receives_this: receives_this(&f),
+                    params_php,
+                    body,
+                    docs,
+                    body_docs,
+                    wrapper_docs,
+                    placeholder: placeholder.clone(),
+                },
+            );
+            let _ = writeln!(self.output, "{placeholder}");
+        } else if self.suspends(&f) {
             if f.is_async {
                 self.uses_jobs = true;
                 self.job_functions.insert(name.to_string());
+                self.async_lowering.direct_suspends.insert(name.to_string());
             }
             let body_name = self.unique_name(&format!("{name}__body"));
             let wrapper = self.suspending_wrapper(&f, &format!("\\SpacePressApp\\{body_name}"));
@@ -2279,6 +2331,9 @@ impl<'a, 'p> Compiler<'a, 'p> {
             let fx = self.fx();
             (fx.is_async, fx.module)
         };
+        if is_async && !self.javascript_module(module) && async_lowering::may_be_promise(t) {
+            self.mark_job_suspends();
+        }
         let t = if is_async && !self.javascript_module(module) {
             self.unwrap_promise_checked(t, span)?
         } else {
@@ -2349,6 +2404,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 native_parameter: None,
                 initialized: true,
                 self_closure: None,
+                is_sync_closure: false,
             },
         );
         php
@@ -2571,6 +2627,13 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     None => self.closure_expr(f)?,
                 };
                 self.set_local_ty(&name, c.ty.clone());
+                if !f.is_async
+                    && !f.is_generator
+                    && !self.javascript_module(f.module)
+                    && let Some(l) = self.fx().scopes.last_mut().and_then(|s| s.get_mut(&name))
+                {
+                    l.is_sync_closure = true;
+                }
                 let _ = writeln!(out, "{}{php} = {};", pad(indent), c.php);
             }
         }
@@ -2710,6 +2773,15 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 match pat {
                     Pat::Id(n, _) => {
                         let php = self.declare_local(n, ty, mutable, pat.span());
+                        if !mutable
+                            && matches!(
+                                init.as_ref().map(|e| &e.kind),
+                                Some(ExprKind::Func(f)) if !f.is_async && !f.is_generator && !self.javascript_module(f.module)
+                            )
+                            && let Some(l) = self.fx().scopes.last_mut().and_then(|s| s.get_mut(n))
+                        {
+                            l.is_sync_closure = true;
+                        }
                         let v = value
                             .map(|v| v.php)
                             .unwrap_or_else(|| "\\SpacePress\\JsUndefined::Value".into());
@@ -2959,7 +3031,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 if protocol {
                     let open = if *is_await { "openAsync" } else { "open" };
                     if *is_await {
-                        self.mark_uses_jobs();
+                        self.mark_job_suspends();
                     }
                     let _ = writeln!(
                         out,
@@ -2982,7 +3054,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     let _ = writeln!(out, "{inner}{value} = {source}->a[{index}];");
                 }
                 if await_elements {
-                    self.mark_uses_jobs();
+                    self.mark_job_suspends();
                     let site = php_str(&crate::diag::site(*span));
                     let _ = writeln!(
                         out,
@@ -4227,6 +4299,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                         native_parameter: None,
                         initialized: true,
                         self_closure: None,
+                        is_sync_closure: false,
                     },
                 );
                 continue;
@@ -5412,6 +5485,9 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 place: Some(l.php),
                 atomic: true,
                 helper: None,
+                helper_name: None,
+                is_local_sync_closure: l.is_sync_closure && !self.effects.binding_reassigned(l.binding),
+                async_direct: None,
             }),
             Resolved::Value(v, b) => self.captured(n, v, &b, span),
             Resolved::ModuleBinding(cell) => Ok(self.module_binding_place(n, &cell, span)?.read),
@@ -5569,11 +5645,17 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 );
                 // A direct call skips the wrapper, so a helper that reads `this` receives undefined
                 // explicitly, as a plain call does in strict mode.
+                let is_direct_async = c.func.is_async && !c.func.is_generator && !self.javascript_module(c.func.module);
+                if !callee && !self.async_lowering.in_jsx_component_callee && is_direct_async {
+                    self.async_lowering.needs_promise_wrapper.insert(name.clone());
+                    self.mark_job_suspends();
+                }
                 out.helper = Some(if receives_this(&c.func) {
                     format!("\\SpacePressApp\\{name}(\\SpacePress\\JsUndefined::Value, ")
                 } else {
                     format!("\\SpacePressApp\\{name}(")
                 });
+                out.helper_name = Some((name, is_direct_async));
                 Ok(out)
             }
             Value::Collection(c) => {
@@ -6147,7 +6229,8 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     )));
                 } else {
                     this.home_receiver = Some(Rc::as_ptr(o) as usize);
-                    this.captured_use(&member_path, member, binding, span, true, true)
+                    let used = this
+                        .captured_use(&member_path, member, binding, span, true, true)
                         .map_err(|d| {
                             if d.help.is_some() {
                                 return d;
@@ -6156,8 +6239,12 @@ impl<'a, 'p> Compiler<'a, 'p> {
                                 "a method of `{path}` reads `this`, so the whole object is built in PHP; move `{key}` out of `{path}` or stop reading `this`"
                             );
                             d.help(help)
-                        })?
-                        .php
+                        })?;
+                    if let Some((callee_name, true)) = &used.helper_name {
+                        this.async_lowering.needs_promise_wrapper.insert(callee_name.clone());
+                        this.mark_job_suspends();
+                    }
+                    used.php
                 };
                 let _ = writeln!(body, "\t\t$value->p[{}] = {php};", php_str(&key));
             }
@@ -6331,7 +6418,9 @@ impl<'a, 'p> Compiler<'a, 'p> {
         let personal = std::mem::take(&mut self.personal);
         let job_functions = std::mem::take(&mut self.job_functions);
         let route_effects = std::mem::take(&mut self.route_effects);
+        let async_cp = self.async_lowering.checkpoint();
         let built = build(self);
+        self.async_lowering.restore_or_commit(async_cp, built.is_ok());
         for (graph, prior) in [(&mut self.calls, calls), (&mut self.ability_calls, ability_calls)] {
             let added = std::mem::replace(graph, prior);
             if built.is_ok() {
@@ -8022,6 +8111,9 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     place,
                     atomic: true,
                     helper: None,
+                    helper_name: None,
+                    is_local_sync_closure: false,
+                    async_direct: None,
                 }
             }
             (Ty::Unknown, _) => {
@@ -8111,6 +8203,9 @@ impl<'a, 'p> Compiler<'a, 'p> {
                         place,
                         atomic: true,
                         helper: None,
+                        helper_name: None,
+                        is_local_sync_closure: false,
+                        async_direct: None,
                     }
                 }
                 _ if i.ty.is_num() => Out::atom(
@@ -8197,7 +8292,10 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 if let Some(name) = self.ui_builtin(callee)? {
                     return self.ui_component(name, props_expr, span);
                 }
-                let f = self.expr(callee)?;
+                let prev_in_jsx = std::mem::replace(&mut self.async_lowering.in_jsx_component_callee, true);
+                let f = self.expr(callee);
+                self.async_lowering.in_jsx_component_callee = prev_in_jsx;
+                let f = f?;
                 let f = self.finish_value(f, callee.span)?;
                 let Ty::Fn(params, ret) = f.ty.clone() else {
                     return err_help(
@@ -8268,10 +8366,23 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     Some(key) => format!("[{}, {key}][0]", props.php),
                     None => props.php,
                 };
-                Ok(Out::atom(
-                    format!("\\SpacePress\\Html::component({}, {props})", checked_function(f).php),
-                    Ty::Html,
-                ))
+                let helper_name = f.helper_name.clone();
+                let checked = checked_function(f);
+                let fallback = format!("\\SpacePress\\Html::component({}, {props})", checked.php);
+                if let Some((callee_name, _)) = helper_name {
+                    let token = self.async_lowering.next_token("JSX_COMP");
+                    self.async_lowering
+                        .deferred_sites
+                        .push(async_lowering::DeferredSite::JsxComponent {
+                            token: token.clone(),
+                            callee: callee_name,
+                            value_fn_php: checked.php,
+                            props_php: props,
+                            fallback_php: fallback,
+                        });
+                    return Ok(Out::atom(token, Ty::Html));
+                }
+                Ok(Out::atom(fallback, Ty::Html))
             }
             JsxKind::Fragment => {
                 if self.client.is_none() {
@@ -9091,12 +9202,22 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 "mark the function `async`",
             );
         }
-        let v = self.expr(x)?;
+        if !self.current.is_empty() {
+            self.async_lowering.has_await.insert(self.current.clone());
+        }
         let module = self.fx().module;
+        let prev_immediate = if !self.javascript_module(module) {
+            self.async_lowering.immediate_await.replace(x.span)
+        } else {
+            self.async_lowering.immediate_await.take()
+        };
+        let v = self.expr(x);
+        self.async_lowering.immediate_await = prev_immediate;
+        let v = v?;
         let site = php_str(&crate::diag::site(span));
         if self.javascript_module(module) && !matches!(v.ty, Ty::Promise(_)) {
             let v = self.finish_value(v, x.span)?;
-            self.mark_uses_jobs();
+            self.mark_job_suspends();
             return Ok(Out::atom(
                 format!("\\SpacePress\\JsJobs::await({}, {site})", v.php),
                 Ty::Dynamic,
@@ -9114,14 +9235,37 @@ impl<'a, 'p> Compiler<'a, 'p> {
         match awaited_ty {
             Some(ty) => {
                 if !self.javascript_module(module)
+                    && matches!(v.ty, Ty::Promise(_))
+                    && let Some(direct) = v.async_direct
+                {
+                    let fallback_php = match &direct {
+                        async_lowering::AsyncDirect::SyncExpr(inner) => {
+                            format!("\\SpacePress\\JsJobs::await({inner}, {site})")
+                        }
+                        async_lowering::AsyncDirect::AsyncHelper { .. } => {
+                            format!("\\SpacePress\\JsJobs::await({}, {site})", v.php)
+                        }
+                    };
+                    let token = self.async_lowering.next_token("AWAIT");
+                    self.async_lowering
+                        .deferred_sites
+                        .push(async_lowering::DeferredSite::Await {
+                            token: token.clone(),
+                            owner: self.current.clone(),
+                            kind: direct,
+                            fallback_php,
+                        });
+                    return Ok(Out::atom(token, ty));
+                }
+                if !self.javascript_module(module)
                     && v.atomic
                     && matches!(v.ty, Ty::Promise(_))
                     && let Some(inner) = unwrap_settled_promise(&v.php)
                 {
-                    self.mark_uses_jobs();
+                    self.mark_job_suspends();
                     return Ok(Out::atom(format!("\\SpacePress\\JsJobs::await({inner}, {site})"), ty));
                 }
-                self.mark_uses_jobs();
+                self.mark_job_suspends();
                 Ok(Out::atom(format!("\\SpacePress\\JsJobs::await({}, {site})", v.php), ty))
             }
             None => err_help(
@@ -9288,7 +9432,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
             let reject_fn = Ty::Fn(vec![Ty::union([Ty::Unknown, Ty::Undefined])], Box::new(Ty::Undefined));
             let exec_expr = self.arg(args, 0, span, "an executor")?;
             let exec = self.callback(exec_expr, &[resolve_fn, reject_fn])?;
-            self.mark_uses_jobs();
+            self.mark_job_suspends();
             return Ok(Out::atom(
                 format!("\\SpacePress\\JsPromise::construct({})", exec.php),
                 Ty::Promise(Box::new(resolved_ty)),
@@ -9303,7 +9447,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
             && matches!(self.resolve(name, callee.span)?, Resolved::Global(_))
         {
             let argv = self.javascript_args(args)?;
-            self.mark_uses_jobs();
+            self.mark_job_suspends();
             return Ok(Out::atom(
                 format!("\\SpacePress\\Js::dynamicConstruct({}, {argv})", php_str(name)),
                 Ty::Dynamic,
@@ -10082,6 +10226,10 @@ impl<'a, 'p> Compiler<'a, 'p> {
                             self.home_receiver = Some(Rc::as_ptr(&o) as usize);
                         }
                         let f = self.captured_use(&path, value, &binding, callee.span, true, true)?;
+                        if let Some((callee_name, true)) = &f.helper_name {
+                            self.async_lowering.needs_promise_wrapper.insert(callee_name.clone());
+                            self.mark_job_suspends();
+                        }
                         // The namespace exists only at build time; the receiver is a run-time copy of
                         // it, built once per request, holding its data and its functions' values.
                         let recv = self.receiver_object(obj)?;
@@ -10114,6 +10262,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
             } => {
                 let recv = self.expr(obj)?;
                 if recv.ty == Ty::Dynamic || self.javascript_module(self.fx.as_ref().expect("fn").module) {
+                    self.mark_job_suspends();
                     let recv = self.finish_value(recv, obj.span)?;
                     let key = self.expr(index)?;
                     let argv = self.javascript_args(args)?;
@@ -10145,6 +10294,8 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 // evaluating arguments, just as for a direct data-property call.
                 f.php = format!("\\SpacePress\\Js::dataMethod({receiver}, {})", key.php);
                 f.helper = None;
+                f.helper_name = None;
+                f.is_local_sync_closure = false;
                 let mut out = self.call_value(f, args, span, callee.span)?;
                 if *opt && recv.ty.is_nullable() {
                     out.php = format!(
@@ -10346,9 +10497,10 @@ impl<'a, 'p> Compiler<'a, 'p> {
         }
         self.uses("mail", "send", span);
         self.writes(span, "sends an email");
-        Ok(self.settled_promise(
+        Ok(self.sync_promise(
             format!("\\SpacePress\\Mail::send({})", v.php),
             types::obj_pub(&[("id", Ty::Str)]),
+            span,
         ))
     }
 
@@ -10567,9 +10719,10 @@ impl<'a, 'p> Compiler<'a, 'p> {
         };
         self.uses("connectors", &cap, span);
         if !queued {
-            return Ok(self.settled_promise(
+            return Ok(self.sync_promise(
                 format!("\\SpacePress\\Connectors::call({role}, {tool}, {args_php})"),
                 Ty::Unknown,
+                span,
             ));
         }
         self.writes(span, "queues a connector call");
@@ -10597,9 +10750,10 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 v.php
             }
         };
-        Ok(self.settled_promise(
+        Ok(self.sync_promise(
             format!("\\SpacePress\\Connectors::enqueue({role}, {tool}, {args_php}, {opts})"),
             types::obj_pub(&[("id", Ty::Str)]),
+            span,
         ))
     }
 
@@ -10774,9 +10928,10 @@ impl<'a, 'p> Compiler<'a, 'p> {
         }
         self.route_opaque(format!("ability {ability}"));
         self.use_wordpress(WordPressKind::Ability, ability, name_expr.span);
-        Ok(self.settled_promise(
+        Ok(self.sync_promise(
             format!("\\SpacePress\\Wp\\Abilities\\Call::run({}, {input})", php_str(ability)),
             output_ty,
+            span,
         ))
     }
 
@@ -10886,7 +11041,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
             Ty::Promise(t) => *t,
             t => t,
         };
-        Ok(self.settled_promise(
+        Ok(self.suspending_promise(
             // Receipts are shared storage: each plugin keeps its own `once` keys.
             format!(
                 "\\SpacePress\\Jobs\\Receipts::once({}, {}, {})",
@@ -10972,14 +11127,16 @@ impl<'a, 'p> Compiler<'a, 'p> {
         };
         let mut result = IndexMap::new();
         result.insert("id".to_string(), (Ty::Str, false));
-        Ok(self.settled_promise(
+        Ok(self.sync_promise(
             format!("\\SpacePress\\Seam::enqueue({}, {}, {opts})", php_str(job), input.php),
             Ty::Obj(result),
+            span,
         ))
     }
 
     fn call_value(&mut self, f: Out, args: &[ArrEl], span: Span, callee_span: Span) -> Result<Out> {
         if f.ty == Ty::Dynamic {
+            self.mark_suspends();
             let argv = self.javascript_args(args)?;
             return Ok(Out::atom(
                 format!("\\SpacePress\\Js::dynamicCall({}, {argv})", f.php),
@@ -11029,6 +11186,13 @@ impl<'a, 'p> Compiler<'a, 'p> {
             argv.push(v.php);
         }
         let argv = argv.join(", ");
+        let helper_name = f.helper_name.clone();
+        let is_local_sync = f.is_local_sync_closure;
+        let has_helper = f.helper.is_some();
+        let receives_this_prefix = f
+            .helper
+            .as_deref()
+            .is_some_and(|open| open.contains("\\SpacePress\\JsUndefined::Value, "));
         let php = match &f.helper {
             // `helper` is the call's opening: the function name, plus a leading receiver.
             Some(open) => format!(
@@ -11041,13 +11205,39 @@ impl<'a, 'p> Compiler<'a, 'p> {
             ),
             None => format!("{}({argv})", checked_function(f).php),
         };
-        Ok(Out::new(
+        let mut out = Out::new(
             php,
             match *ret {
                 Ty::Predicate(..) => Ty::Bool,
                 ret => ret,
             },
-        ))
+        );
+        match helper_name {
+            Some((callee, true)) => {
+                if self.async_lowering.immediate_await == Some(span) {
+                    let args_php = if receives_this_prefix {
+                        if argv.is_empty() {
+                            "\\SpacePress\\JsUndefined::Value".to_string()
+                        } else {
+                            format!("\\SpacePress\\JsUndefined::Value, {argv}")
+                        }
+                    } else {
+                        argv
+                    };
+                    out.async_direct = Some(async_lowering::AsyncDirect::AsyncHelper { callee, args_php });
+                } else {
+                    self.async_lowering.needs_promise_wrapper.insert(callee);
+                    self.mark_job_suspends();
+                }
+            }
+            Some(_) => {}
+            None => {
+                if !has_helper && !is_local_sync {
+                    self.mark_suspends();
+                }
+            }
+        }
+        Ok(out)
     }
 
     fn builtin_args(&self, surface: &str, name: &str, args: &[ArrEl], span: Span) -> Result<()> {
@@ -11269,6 +11459,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
     /// `setTimeout(callback, delay?, ...args)` / `clearTimeout(id)`: a `SpacePress\\Timers` entry that runs
     /// only while the request waits. The site names the call in the handler-end refusal.
     fn timer_call(&mut self, g: &str, args: &[ArrEl], span: Span) -> Result<Out> {
+        self.mark_job_suspends();
         if g == "clearTimeout" {
             let argv = self.javascript_args(args)?;
             return Ok(Out::atom(
@@ -11377,6 +11568,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 let (ms, at) = &argv[0];
                 need(ms.ty.is_num(), *at, "a number of milliseconds")?;
                 self.uses("timers", "AbortSignal.timeout", span);
+                self.mark_job_suspends();
                 Out::atom(
                     format!("\\SpacePress\\JsAbortSignal::timeout({})", ms.php),
                     Ty::AbortSignal,
@@ -11430,8 +11622,30 @@ impl<'a, 'p> Compiler<'a, 'p> {
         }
     }
 
-    fn settled_promise(&mut self, php: String, inner: Ty) -> Out {
-        self.mark_uses_jobs();
+    /// A SpacePress runtime call that returns a synchronous PHP value directly (never a `JsPromise`,
+    /// never suspending). When directly awaited in TypeScript, the `JsPromise::from(...)` wrapper
+    /// and `JsJobs::await(...)` can be elided if the enclosing function is provably non-suspending.
+    fn sync_promise(&mut self, php: String, inner: Ty, span: Span) -> Out {
+        if self.async_lowering.immediate_await == Some(span)
+            && !self.javascript_module(self.fx.as_ref().expect("fn").module)
+        {
+            let mut out = Out::atom(
+                format!("\\SpacePress\\JsPromise::from({php})"),
+                Ty::Promise(Box::new(inner)),
+            );
+            out.async_direct = Some(async_lowering::AsyncDirect::SyncExpr(php));
+            return out;
+        }
+        self.mark_job_suspends();
+        Out::atom(
+            format!("\\SpacePress\\JsPromise::from({php})"),
+            Ty::Promise(Box::new(inner)),
+        )
+    }
+
+    /// A runtime call that may itself suspend or return a pending `JsPromise` (e.g. `once()`).
+    fn suspending_promise(&mut self, php: String, inner: Ty) -> Out {
+        self.mark_job_suspends();
         Out::atom(
             format!("\\SpacePress\\JsPromise::from({php})"),
             Ty::Promise(Box::new(inner)),
@@ -11493,7 +11707,7 @@ fn unwrap_settled_promise(php: &str) -> Option<&str> {
 
 impl<'a, 'p> Compiler<'a, 'p> {
     fn promise_static_call(&mut self, m: &str, args: &[ArrEl], type_args: &[TyAnn], span: Span) -> Result<Out> {
-        self.mark_uses_jobs();
+        self.mark_job_suspends();
         let module = self.fx().module;
         if self.javascript_module(module) {
             let argv = self.javascript_args(args)?;
@@ -11622,7 +11836,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
         span: Span,
         m_span: Span,
     ) -> Result<Out> {
-        self.mark_uses_jobs();
+        self.mark_job_suspends();
         if let Some(ArrEl::Spread(x)) = args.iter().find(|a| matches!(a, ArrEl::Spread(_))) {
             return err(x.span, "spread arguments aren't supported in this call");
         }
@@ -11784,6 +11998,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
         {
             if (g, m) == ("AbortSignal", "timeout") {
                 self.uses("timers", "AbortSignal.timeout", span);
+                self.mark_job_suspends();
             }
             let argv = self.javascript_args(args)?;
             return Ok(Out::atom(
@@ -12150,7 +12365,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     "access a collection or global on `db`, e.g. `await db.posts.list()` or `await db.settings.get()`",
                 );
             }
-            Ty::DbGlobal(name, cap) => return self.db_global_call(&name, cap, m, args, m_span),
+            Ty::DbGlobal(name, cap) => return self.db_global_call(&name, cap, m, args, span, m_span),
             Ty::Collection(table) => {
                 let key = &self.schema.collections[&table].key;
                 return err_help(
@@ -12222,6 +12437,11 @@ impl<'a, 'p> Compiler<'a, 'p> {
         // reads `this` is a receiver function at run time, so the checked dispatcher binds it.
         let function_receiver = matches!(recv.ty.non_null(), Ty::Fn(..)) && matches!(m, "call" | "apply");
         if recv.ty == Ty::Dynamic || javascript_instance || function_receiver {
+            if recv.ty == Ty::Dynamic || javascript_instance {
+                self.mark_job_suspends();
+            } else {
+                self.mark_suspends();
+            }
             let argv = self.javascript_args(args)?;
             let receiver = if optional { self.tmp_var() } else { recv.php.clone() };
             let call = format!(
@@ -12318,6 +12538,9 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 // Calling a function stored in an object field.
                 let mut f = self.member_of_out(&recv, m, m_span)?;
                 f.php = format!("\\SpacePress\\Js::dataMethod({}, {})", recv.php, php_str(m));
+                if matches!(m, "get" | "getAll" | "has" | "entries") && recv.ty == types::route_query() {
+                    f.is_local_sync_closure = true;
+                }
                 self.call_value(f, args, span, m_span)?
             }
             other => return err(m_span, format!("{} has no method `{m}`", other.describe())),
@@ -13333,7 +13556,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 )
             }
         };
-        Ok(self.settled_promise(php, ty))
+        Ok(self.sync_promise(php, ty, span))
     }
 
     /// `posts.revisions.{list,get,diff,restore}` (and `.system.revisions.*`): unified native revision API.
@@ -13482,7 +13705,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 )
             }
         };
-        Ok(self.settled_promise(php, ty))
+        Ok(self.sync_promise(php, ty, span))
     }
 
     /// The options of a kind's list/paginate/count/get: `where`, `orderBy`, `with`, `search`, `limit`,
@@ -14115,10 +14338,18 @@ impl<'a, 'p> Compiler<'a, 'p> {
             ),
             _ => unreachable!(),
         };
-        Ok(self.settled_promise(php, ty))
+        Ok(self.sync_promise(php, ty, span))
     }
 
-    fn db_global_call(&mut self, name: &str, cap: types::DbCap, m: &str, args: &[ArrEl], m_span: Span) -> Result<Out> {
+    fn db_global_call(
+        &mut self,
+        name: &str,
+        cap: types::DbCap,
+        m: &str,
+        args: &[ArrEl],
+        span: Span,
+        m_span: Span,
+    ) -> Result<Out> {
         if m == "update" && (!cap.allows_write() || !self.fx().db_mode.allows_write()) {
             let msg = if !self.fx().db_mode.allows_write() {
                 "access rules can't write to the database; put that in a hook or mutation"
@@ -14196,7 +14427,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 );
             }
         };
-        Ok(self.settled_promise(php, row))
+        Ok(self.sync_promise(php, row, span))
     }
 
     /// Insert values / update patch: literal objects are checked field by field.

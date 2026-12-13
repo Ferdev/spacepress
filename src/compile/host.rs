@@ -484,7 +484,10 @@ impl Compiler<'_, '_> {
             (BuiltinModule::Crypto, "randomUUID") => Ty::Str,
             (BuiltinModule::ServerBytes, "xxHash32") => Ty::Num,
             (BuiltinModule::Crypto, "timingSafeEqual") | (BuiltinModule::Buffer, "isUtf8" | "isAscii") => Ty::Bool,
-            _ => Ty::Dynamic,
+            _ => {
+                self.mark_suspends();
+                Ty::Dynamic
+            }
         };
         Ok(Out::atom(
             format!(
@@ -739,7 +742,7 @@ impl Compiler<'_, '_> {
                 }
                 let init = self.expr(init_expr)?;
                 let init = self.finish_value(init, init_expr.span)?;
-                self.mark_uses_jobs();
+                self.mark_job_suspends();
                 if init.ty == Ty::Dynamic {
                     // Checked JavaScript: SpacePress\Fetch::call refuses other keys and values at runtime.
                     return Ok(Out::atom(
@@ -766,7 +769,7 @@ impl Compiler<'_, '_> {
                 init.php
             }
         };
-        self.mark_uses_jobs();
+        self.mark_job_suspends();
         Ok(Out::atom(
             format!("\\SpacePress\\Fetch::call({url_php}, {init}{})", self.fetch_hosts()),
             Ty::Promise(Box::new(Ty::Host(HostTy::Response))),
@@ -879,7 +882,7 @@ impl Compiler<'_, '_> {
                 if !args.is_empty() {
                     return err(span, format!("{m}() takes no arguments"));
                 }
-                self.mark_uses_jobs();
+                self.mark_job_suspends();
                 call(
                     &[],
                     Ty::Promise(Box::new(if m == "text" { Ty::Str } else { Ty::Unknown })),
@@ -889,7 +892,7 @@ impl Compiler<'_, '_> {
                 if !args.is_empty() {
                     return err(span, format!("{m}() takes no arguments"));
                 }
-                self.mark_uses_jobs();
+                self.mark_job_suspends();
                 call(&[], Ty::Promise(Box::new(Ty::Dynamic)))
             }
             (HostTy::Response, "formData") => err_help(
