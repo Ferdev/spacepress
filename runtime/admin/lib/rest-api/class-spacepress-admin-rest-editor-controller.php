@@ -317,11 +317,9 @@ class SpacePress_Admin_REST_Editor_Controller extends WP_REST_Controller {
 
 			if ( isset( $wp_styles->registered[ $handle ] ) ) {
 				$style                  = $wp_styles->registered[ $handle ];
-				$styles_data[ $handle ] = array(
-					'src'     => $this->asset_url( $style->src, $wp_styles->base_url ),
-					'deps'    => $style->deps,
-					'version' => $style->ver,
-					'media'   => $style->args,
+				$styles_data[ $handle ] = $this->asset_source( $wp_styles, $handle ) + array(
+					'deps'  => $style->deps,
+					'media' => $style->args,
 				);
 
 				$inline_style = $wp_styles->get_data( $handle, 'after' );
@@ -350,10 +348,8 @@ class SpacePress_Admin_REST_Editor_Controller extends WP_REST_Controller {
 
 			if ( isset( $wp_scripts->registered[ $handle ] ) ) {
 				$script                  = $wp_scripts->registered[ $handle ];
-				$scripts_data[ $handle ] = array(
-					'src'       => $this->asset_url( $script->src, $wp_scripts->base_url ),
+				$scripts_data[ $handle ] = $this->asset_source( $wp_scripts, $handle ) + array(
 					'deps'      => $script->deps,
-					'version'   => $script->ver,
 					'in_footer' => isset( $script->extra['group'] ) && 1 === $script->extra['group'],
 				);
 
@@ -406,6 +402,35 @@ class SpacePress_Admin_REST_Editor_Controller extends WP_REST_Controller {
 			'styles'         => $styles_data,
 			'inline_scripts' => $inline_scripts,
 			'inline_styles'  => $inline_styles,
+		);
+	}
+
+	/**
+	 * Match the URLs WordPress 7.2 prints and prefetches, including loader filters.
+	 * The editor appends ?ver= itself. Keep that contract whenever it produces
+	 * the same URL, and send a complete URL otherwise.
+	 */
+	private function asset_source( $registry, $handle ) {
+		$asset  = $registry->registered[ $handle ];
+		$source = array(
+			'src'     => $this->asset_url( $asset->src, $registry->base_url ),
+			'version' => $asset->ver,
+		);
+		if ( ! $asset->src || ! method_exists( $registry, 'get_src' ) ) {
+			return $source;
+		}
+
+		$url = $registry->get_src( $handle );
+		if ( '' !== $url && $registry instanceof WP_Styles && 'replace' === $registry->get_data( $handle, 'rtl' ) ) {
+			$url = $registry->get_rtl_src( $handle ) ?? $url;
+		}
+		$url = esc_url_raw( $url );
+		if ( $url === $source['src'] . ( $asset->ver ? '?ver=' . $asset->ver : '' ) ) {
+			return $source;
+		}
+		return array(
+			'src'     => $url,
+			'version' => null,
 		);
 	}
 

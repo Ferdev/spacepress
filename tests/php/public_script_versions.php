@@ -58,11 +58,32 @@ add_filter('option_active_plugins', static fn (array $plugins): array => array_v
     $plugins, static fn (string $plugin): bool => !str_starts_with($plugin, 'spacepress-'),
 )));
 $root = %s;
-require $root . '/runtime/' . %s . '/spacepress-loader.php';
+$runtime = $root . '/runtime/' . %s;
+require $runtime . '/spacepress-loader.php';
+$compact = isset($_GET['compact']);
 \SpacePress\Loader\Loader::load($root, %s, [
     'url' => content_url('spacepress-assets'),
     'assetsDir' => WP_CONTENT_DIR . '/spacepress-assets',
+    'assetUrl' => $compact ? static function (string $short, string $store): ?string {
+        return str_ends_with($store, '/missing.js') ? null : '/static/' . $short;
+    } : null,
 ]);
+if ($compact) {
+    $app = \SpacePress\Loader\Loader::loaded()['manifest']['app'];
+    $plugin = $root . '/app/' . $app . '/plugins/spacepress-app-publicmodules/app.php';
+    $admin = realpath($runtime) . '/spacepress-admin/build/index.php';
+    echo json_encode([
+        plugin_dir_url($admin) . 'packages/private-apis/index.js',
+        plugins_url('sp/Render/client/router.js', $runtime . '/spacepress-runtime/spacepress-runtime.php'),
+        plugins_url('missing.js', $admin),
+        plugins_url('sp/app/assets/', $plugin),
+        plugins_url('sp/app/client/chunk.js', $plugin),
+        plugins_url('public/a%%20b.mjs?v=1&v=2#ready', $plugin),
+        plugins_url('public-other/file.js', $plugin),
+        plugins_url('other.js', WP_PLUGIN_DIR . '/unrelated/plugin.php'),
+    ], JSON_THROW_ON_ERROR);
+    exit;
+}
 header_register_callback(static function (): void {
     foreach (get_included_files() as $file) {
         if (str_ends_with($file, '/sp/app/functions.php')) {
@@ -85,8 +106,30 @@ $site     = wpSite(
 );
 $manifest = json_decode( (string) file_get_contents( $argv[2] . '/build/' . $argv[4] . '.json' ), true, 16, JSON_THROW_ON_ERROR );
 $mirror( $argv[2], $site->content . '/spacepress-assets', (string) $manifest['app'] );
+// A shared runtime lives outside the store. __FILE__ in its plugins is canonical.
+$tree = $argv[2] . '/runtime/' . $argv[3];
+$shared = dirname( $argv[2] ) . '/shared-runtime';
+rename( $tree, $shared );
+symlink( $shared, $tree );
 $site->startServer();
 $base = $site->url();
+
+$token = static fn ( string $hash ): string => strtr( base64_encode( substr( hex2bin( $hash ), 0, 12 ) ), '+/', '-_' );
+$runtime = $token( $argv[3] );
+$app = $token( $manifest['app'] );
+$urls = json_decode( moduleResponse( "$base/?compact=1", true )[2], true, 16, JSON_THROW_ON_ERROR );
+if ( $urls !== array(
+	"/static/r-$runtime/spacepress-admin/build/packages/private-apis/index.js",
+	"/static/r-$runtime/spacepress-runtime/sp/Render/client/router.js",
+	"$base/wp-content/spacepress-assets/runtime/$argv[3]/spacepress-admin/build/missing.js",
+	"/static/$app/assets/",
+	"/static/$app/client/chunk.js",
+	"/static/$app/public/a%20b.mjs?v=1&v=2#ready",
+	"$base/wp-content/spacepress-assets/app/{$manifest['app']}/plugins/spacepress-app-publicmodules/public-other/file.js",
+	"$base/wp-content/plugins/unrelated/other.js",
+) ) {
+	throw new RuntimeException( 'Unexpected plugin URLs: ' . json_encode( $urls, JSON_THROW_ON_ERROR ) );
+}
 
 $looseScripts   = metadataScripts( (string) file_get_contents( "$base/" ) );
 $managedPage    = moduleResponse( "$base/", true );

@@ -8,7 +8,7 @@ import { BlockTitle, store as blockEditorStore } from '@wordpress/block-editor';
 const POPOVER_PROPS = {
 	className: 'block-editor-block-settings-menu__popover',
 	placement: 'bottom-start',
-};
+} as const;
 
 export default function LeafMoreMenu( {
 	block,

@@ -987,6 +987,32 @@ fn page_md_is_a_wordpress_page() {
     assert_eq!(llms.matches("[Field guide](").count(), 1, "{llms}");
     assert!(llms.contains("/guide.md)"), "{llms}");
 
+    // The overlay shares the page export's visibility rules, without requiring Markdown export.
+    let empty_history = serde_json::json!({ "records": [], "next": null });
+    for key in ["history unchanged", "history locked", "history draft"] {
+        assert_eq!(seen[key], empty_history, "{key}");
+    }
+    assert_eq!(seen["history denied"], serde_json::json!([401, 403]));
+    assert_eq!(seen["history offset"], serde_json::json!([422, empty_history]));
+    let revisions = seen["history unsupported"]["records"][0]["revisions"]
+        .as_array()
+        .unwrap();
+    assert!(revisions.iter().any(|r| r["id"] == seen["history original"]));
+    assert!(!revisions.iter().any(|r| r["id"] == seen["history autosave"]));
+    assert_eq!(seen["history dates"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        seen["history saved"],
+        serde_json::json!({
+            "records": [{
+                "postId": stored["id"],
+                "title": "Field guide, revised",
+                "modifiedAt": seen["history modified"],
+                "revisions": seen["history dates"],
+            }],
+            "next": null,
+        })
+    );
+
     // An editor's change in wp-admin is what the route and its twin show, and it purges the URL.
     let edited = &seen["guide edited"];
     assert_eq!(edited["title"], "Field guide, revised · Field Notes");

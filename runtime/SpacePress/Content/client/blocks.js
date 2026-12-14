@@ -43,7 +43,7 @@
 				return el(
 					BaseControl,
 					{ key, label, id: 'sp-' + key },
-					value ? el('img', { src: value, alt: '', style: { display: 'block', maxWidth: '100%', maxHeight: 120, marginBottom: 8 } }) : null,
+					value ? el('img', { src: value, alt: '', style: { display: 'block', maxWidth: '100%', maxHeight: 120, marginBottom: 8, background: 'repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 16px 16px' } }) : null,
 					el(MediaUploadCheck, null, el(MediaUpload, { allowedTypes: ['image'], onSelect: (media) => onChange(media.url), render: ({ open }) => el(Button, { variant: 'secondary', onClick: open }, value ? __('Replace') : __('Choose image')) })),
 					el(TextControl, { label: __('URL'), hideLabelFromVision: true, value: value ?? '', onChange: (v) => onChange(v === '' ? empty : v) })
 				);
@@ -81,6 +81,10 @@
 		}
 	}
 
+	function blockTitle(tag) {
+		return tag.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2');
+	}
+
 	// A React preview and its server fallback edit the same props. Keep the
 	// toolbar and inspector in agreement about which choices can be cleared.
 	function settings(spec, attributes, setAttributes) {
@@ -116,7 +120,7 @@
 			Fragment,
 			null,
 			toolbar.length ? el(BlockControls, null, el(ToolbarGroup, null, toolbar)) : null,
-			el(InspectorControls, null, el(PanelBody, { title: spec.tag }, el(VStack, { spacing: 4 }, controls)))
+			el(InspectorControls, null, el(PanelBody, { title: blockTitle(spec.tag) }, el(VStack, { spacing: 4 }, controls)))
 		);
 	}
 
@@ -204,7 +208,7 @@
 				setLink((current) => (current && node.querySelector('[data-sp-edit-url="' + current.path + '"]') ? { path: current.path, anchor: node.querySelector('[data-sp-edit-url="' + current.path + '"]') } : null));
 			}, [preview.html]);
 
-			function startText(target) {
+			function startText(target, pointer) {
 				const path = target.getAttribute('data-sp-edit');
 				if (target.isContentEditable) {
 					return;
@@ -215,6 +219,18 @@
 				}
 				setEditing(path);
 				target.focus();
+				// The field only became editable on click, after the browser's
+				// normal pointer selection. Hit-test in the canvas document.
+				if (pointer?.detail) {
+					const doc = target.ownerDocument;
+					const { clientX: x, clientY: y } = pointer;
+					const caret = doc.caretPositionFromPoint?.(x, y);
+					const range = caret ? null : doc.caretRangeFromPoint?.(x, y);
+					const node = caret?.offsetNode ?? range?.startContainer;
+					if (node && target.contains(node)) {
+						doc.getSelection()?.collapse(node, caret?.offset ?? range.startOffset);
+					}
+				}
 				// Only typing changes the prop: focusing and leaving it stores nothing, so a preview
 				// that shows the text differently from the stored value can never overwrite it.
 				// Once typed, every change is stored, typing back to the start included.
@@ -238,7 +254,8 @@
 				};
 				const key = (event) => {
 					// One prop is one line of text: Enter and Escape finish the edit.
-					if (event.key === 'Enter' || event.key === 'Escape') {
+					if (!event.isComposing && (event.key === 'Enter' || event.key === 'Escape')) {
+						event.stopPropagation();
 						event.preventDefault();
 						target.blur();
 					}
@@ -270,7 +287,7 @@
 				}
 				const text = target.closest('[data-sp-edit]');
 				if (text) {
-					startText(text);
+					startText(text, event);
 				}
 			}
 
@@ -459,7 +476,13 @@
 		}
 		registerBlockType(name, {
 			apiVersion: 3,
-			title: spec.tag,
+			title: blockTitle(spec.tag),
+			// Give different instances meaningful names in Gutenberg's List View.
+			__experimentalLabel(attributes, { context }) {
+				if (context !== 'list-view' && context !== 'accessibility') return;
+				return [attributes.slideName, attributes.title, attributes.heading, attributes.headline, attributes.text]
+					.find((value) => typeof value === 'string' && value.trim());
+			},
 			category: 'design',
 			attributes: spec.attributes,
 			edit: spec.reactIsland ? reactEdit(name, spec) : edit(name, spec),

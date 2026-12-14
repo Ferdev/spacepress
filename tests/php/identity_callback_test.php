@@ -148,6 +148,15 @@ function authorize( string $location ): array {
 }
 
 $prefix = '/__spacefast/auth';
+require_once ABSPATH . 'wp-admin/includes/admin.php';
+wp_set_current_user( 1 );
+do_action( 'admin_menu', '' );
+ob_start();
+do_action( 'toplevel_page_spacepress-identity' );
+$identity_admin = ob_get_clean();
+wp_set_current_user( 0 );
+check( 'the account portal link uses the configured prefix', str_contains( $identity_admin, 'data-portal="' . esc_url( "$url$prefix" ) . '"' ) );
+
 eq(
 	'the issuer and its callbacks live under SP_AUTH_PREFIX',
 	array( \SpacePress\Identity\Plugin::basePath(), \SpacePress\Identity\Providers::callbackUrl( 'spacefast' ), \SpacePress\Identity\Providers::callbackUrl( 'generic' ) ),

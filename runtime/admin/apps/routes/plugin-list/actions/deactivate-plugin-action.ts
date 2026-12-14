@@ -1,6 +1,6 @@
 import type { Plugin } from '@wordpress/core-data';
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { cancelCircleFilled } from '@wordpress/icons';
+import { close } from '@wordpress/icons';
 import type { Action } from '@spacepress-admin/dataviews';
 import usePluginService from '../hooks/use-plugin-service';
 import { bulkAction } from './helpers/bulk-runner';
@@ -17,7 +17,7 @@ export const useDeactivatePluginAction = (): Action< Plugin > => {
 		id: 'deactivate-plugin',
 		label: __( 'Deactivate', 'spacepress-admin' ),
 		isPrimary: true,
-		icon: cancelCircleFilled,
+		icon: close,
 		callback: async ( plugins: Plugin[] ) => {
 			const eligible = plugins.filter( isEligibleForDeactivate );
 			await bulkAction(
