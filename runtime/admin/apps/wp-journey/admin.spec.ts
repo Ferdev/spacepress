@@ -969,6 +969,7 @@ test('an editor sees a byline fallback for a draft whose writer is no longer ass
 });
 
 test('editing a page from its layout preview shows the document and preserves the preview preference', async ({ page, request }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
     const headers = { Authorization: `Basic ${Buffer.from(`admin:${harness.users.admin.appPassword}`).toString('base64')}` };
     const title = `Journal page ${Date.now()}`;
     const body = 'The harbor at sunrise';
@@ -979,7 +980,21 @@ test('editing a page from its layout preview shows the document and preserves th
     const { id } = await created.json();
     await login(page, 'admin');
     await page.goto(`${site}/wp-admin/new/types/page/list/all`);
+    const status = page.getByRole('combobox', { name: 'Filter view' });
+    await expect(status).toHaveText('All');
+    const header = page.locator('header').filter({ has: status });
+    await expect.poll(() => header.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    await status.press('Enter');
+    await expect(page.getByRole('option', { name: 'Trash', exact: true })).toBeVisible();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(adminAt(site, '/types/page/list/trash'));
+    await expect(status).toHaveText('Trash');
+    await status.click();
+    await page.getByRole('option', { name: 'All', exact: true }).click();
+    await expect(page).toHaveURL(adminAt(site, '/types/page/list/all'));
     await page.getByRole('button', { name: title, exact: true }).click();
+    await expect(page.getByRole('row').filter({ hasText: title }).locator('.dataviews-view-list__media-wrapper')).toBeHidden();
     const canvas = page.frameLocator('iframe[name="editor-canvas"]');
     const paragraph = canvas.locator('[data-type="core/paragraph"]').filter({ hasText: body });
     await expect(paragraph).toBeVisible();
@@ -998,6 +1013,19 @@ test('editing a page from its layout preview shows the document and preserves th
     await expect(paragraph).toBeVisible();
     await page.getByRole('link', { name: 'Go back', exact: true }).click();
     await expect.poll(mode).toBe('template-locked');
+
+    await page.goto(`${site}/wp-admin/new/types/post/list/all`);
+    const published = page.getByRole('tab', { name: 'Published', exact: true });
+    await expect(published).toBeVisible();
+    await page.setViewportSize({ width: 800, height: 800 });
+    await expect(published).toBeHidden();
+    await expect(status).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize({ width: 320, height: 800 });
+    await status.click();
+    await page.getByRole('option', { name: 'Scheduled', exact: true }).click();
+    await expect(status).toHaveText('Scheduled');
+    await expect(status).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('button', { name: 'Add Post', exact: true })).toBeInViewport({ ratio: 1 });
 });
 
 test('restored native WordPress routes persist settings and published content and keep classic pages reachable in SpacePress Admin', async ({ page, request }) => {
