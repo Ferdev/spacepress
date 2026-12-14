@@ -42,6 +42,42 @@ fn entries(dir: &Path) -> Vec<String> {
 }
 
 #[test]
+fn rebuilding_a_page_with_images_keeps_its_public_asset_urls() {
+    let work = tempfile::tempdir().unwrap();
+    let project = work.path().join("gallery");
+    let app = project.join("sp/app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(
+        project.join("spacepress.config.ts"),
+        r#"import { defineConfig } from "spacepress"; export default defineConfig({ name: "gallery" });"#,
+    )
+    .unwrap();
+    let mut imports = String::new();
+    let mut images = String::new();
+    for i in 1..=8 {
+        fs::write(
+            app.join(format!("icon{i}.svg")),
+            format!(r#"<svg viewBox="0 0 {i} {i}"></svg>"#),
+        )
+        .unwrap();
+        imports.push_str(&format!("import icon{i} from './icon{i}.svg';\n"));
+        images.push_str(&format!("<img src={{icon{i}}} alt='' />"));
+    }
+    fs::write(
+        app.join("page.tsx"),
+        format!("{imports}export default function Page() {{ return <main>{images}</main>; }}"),
+    )
+    .unwrap();
+
+    let sources = work.path().join("sources");
+    let store = work.path().join("store");
+    spacepress::host::sources(&project, &sources).unwrap();
+    let first = spacepress::host::compile_to_store(&sources, &store, &sources, None).unwrap();
+    let rebuilt = spacepress::host::compile_to_store(&sources, &store, &sources, Some(&first.build_id)).unwrap();
+    assert_eq!(first.app_hash, rebuilt.app_hash);
+}
+
+#[test]
 fn two_builds_share_one_runtime_tree_and_collect_only_unreferenced_trees() {
     let work = tempfile::tempdir().unwrap();
     let root = work.path().join("store");
