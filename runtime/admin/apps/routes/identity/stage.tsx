@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import apiFetch from '@wordpress/api-fetch';
 import {
 	Button,
@@ -8,6 +8,9 @@ import {
 } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
 import { Page } from '@spacepress-admin/admin-toolkit';
+import { PeopleView } from '@spacepress/admin-ui';
+import '@spacepress/admin-ui/styles.css';
+import { PersonActions, useIdentityPeople } from './people';
 import './style.scss';
 
 type TabKey =
@@ -109,12 +112,23 @@ export default function IdentityStage() {
 	const [ appOrigin, setAppOrigin ] = useState( '' );
 	const [ createdSecret, setCreatedSecret ] = useState< string | null >( null );
 
-	const reload = useCallback( () => setRevision( ( r ) => r + 1 ), [] );
+	const people = useIdentityPeople( tab === 'people' );
+	const reload = () => {
+		if ( tab === 'people' ) {
+			people.refresh();
+		} else {
+			setRevision( ( r ) => r + 1 );
+		}
+	};
 
 	useEffect( () => {
+		setError( '' );
+		if ( tab === 'people' ) {
+			setLoaded( null );
+			return;
+		}
 		let active = true;
 		setLoading( true );
-		setError( '' );
 		setLoaded( ( prev ) => ( prev?.tab === tab ? prev : null ) );
 		identityRequest( tab )
 			.then( ( res ) => {
@@ -154,6 +168,21 @@ export default function IdentityStage() {
 	};
 
 	const renderBody = () => {
+		if ( tab === 'people' ) {
+			return (
+				<PeopleView
+					{ ...people.view }
+					renderActions={ ( person ) => (
+						<PersonActions
+							user={ people.users.get( person.id ) }
+							currentId={ people.currentId }
+							busy={ busy || people.view.loading }
+							run={ runMutation }
+						/>
+					) }
+				/>
+			);
+		}
 		if ( loading ) {
 			return (
 				<div className="sp-identity-loading">
@@ -166,102 +195,6 @@ export default function IdentityStage() {
 			return null;
 		}
 		const data = loaded.value;
-
-		if ( tab === 'people' ) {
-			const rows = Array.isArray( data ) ? ( data as Row[] ) : [];
-			return (
-				<div className="sp-identity-table-wrap">
-					<table className="sp-identity-table">
-						<thead>
-							<tr>
-								<th>{ __( 'Person', 'spacepress-admin' ) }</th>
-								<th>{ __( 'Email', 'spacepress-admin' ) }</th>
-								<th>{ __( 'Status', 'spacepress-admin' ) }</th>
-								<th>{ __( 'MFA', 'spacepress-admin' ) }</th>
-								<th>{ __( 'Actions', 'spacepress-admin' ) }</th>
-							</tr>
-						</thead>
-						<tbody>
-							{ rows.length === 0 ? (
-								<tr>
-									<td colSpan={ 5 } className="sp-identity-muted">
-										{ __( 'No accounts found.', 'spacepress-admin' ) }
-									</td>
-								</tr>
-							) : (
-								rows.map( ( person ) => {
-									const id = String( person.id ?? person.wp_user_id ?? '' );
-									const suspended =
-										person.status === 'suspended' ||
-										person.suspended === true;
-									return (
-										<tr key={ id }>
-											<td>
-												<strong>
-													{ String(
-														person.display_name ??
-															person.name ??
-															`#${ id }`
-													) }
-												</strong>
-											</td>
-											<td>{ String( person.email ?? '—' ) }</td>
-											<td>
-												<span
-													className={ `sp-identity-badge ${
-														suspended ? 'is-error' : 'is-success'
-													}` }
-												>
-													{ String(
-														person.status ??
-															( suspended ? 'suspended' : 'active' )
-													) }
-												</span>
-											</td>
-											<td>
-												<span
-													className={ `sp-identity-badge ${
-														person.mfa_enabled ? 'is-success' : ''
-													}` }
-												>
-													{ person.mfa_enabled
-														? __( 'Enabled', 'spacepress-admin' )
-														: __( 'Off', 'spacepress-admin' ) }
-												</span>
-											</td>
-											<td>
-												<Button
-													variant="secondary"
-													size="small"
-													disabled={ busy }
-													onClick={ () =>
-														void runMutation(
-															() =>
-																identityRequest(
-																	'people/suspend',
-																	'POST',
-																	{ id, suspended: ! suspended }
-																),
-															suspended
-																? __( 'Account reactivated.', 'spacepress-admin' )
-																: __( 'Account suspended.', 'spacepress-admin' )
-														)
-													}
-												>
-													{ suspended
-														? __( 'Reactivate', 'spacepress-admin' )
-														: __( 'Suspend', 'spacepress-admin' ) }
-												</Button>
-											</td>
-										</tr>
-									);
-								} )
-							) }
-						</tbody>
-					</table>
-				</div>
-			);
-		}
 
 		if ( tab === 'organizations' ) {
 			const rows = Array.isArray( data ) ? ( data as Row[] ) : [];

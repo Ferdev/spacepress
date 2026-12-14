@@ -1705,15 +1705,33 @@ importers:
       '@spacepress-admin/admin-toolkit':
         specifier: workspace:*
         version: link:../../packages/admin-toolkit
+      '@spacepress/admin-ui':
+        specifier: workspace:*
+        version: link:../../../../../packages/admin-ui
       '@wordpress/api-fetch':
         specifier: 7.54.0
         version: 7.54.0
       '@wordpress/components':
         specifier: 40.0.0
-        version: 40.0.0(@emotion/is-prop-valid@1.4.0)(@types/react-dom@18.3.7(@types/react@18.3.27))(@types/react@18.3.27)(esbuild@0.25.12)(postcss@8.5.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        version: 40.0.0(@date-fns/tz@1.5.0)(@emotion/is-prop-valid@1.4.0)(@types/react-dom@18.3.7(@types/react@18.3.27))(@types/react@18.3.27)(esbuild@0.25.12)(postcss@8.5.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@wordpress/compose':
+        specifier: 8.7.0
+        version: 8.7.0(@types/react-dom@18.3.7(@types/react@18.3.27))(@types/react@18.3.27)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@wordpress/core-data':
+        specifier: 7.54.0
+        version: 7.54.0(@date-fns/tz@1.5.0)(@emotion/is-prop-valid@1.4.0)(@types/react-dom@18.3.7(@types/react@18.3.27))(@types/react@18.3.27)(esbuild@0.25.12)(postcss@8.5.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@wordpress/data':
+        specifier: 10.54.0
+        version: 10.54.0(@types/react-dom@18.3.7(@types/react@18.3.27))(@types/react@18.3.27)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@wordpress/html-entities':
+        specifier: 4.54.0
+        version: 4.54.0
       '@wordpress/i18n':
         specifier: 6.27.0
         version: 6.27.0
+      '@wordpress/ui':
+        specifier: 0.21.0
+        version: 0.21.0(@date-fns/tz@1.5.0)(@types/react-dom@18.3.7(@types/react@18.3.27))(@types/react@18.3.27)(esbuild@0.25.12)(postcss@8.5.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       react:
         specifier: 'catalog:'
         version: 18.3.1
