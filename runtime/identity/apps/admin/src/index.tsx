@@ -1,19 +1,27 @@
 import { createRoot } from "react-dom/client";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ThemeProvider } from "@wordpress/theme";
+import { useMediaQuery } from "@wordpress/compose";
+import { Button, InputControl } from "@wordpress/ui";
 import * as z from "zod";
 import {
   DataViews,
   DataForm,
   filterSortAndPaginate,
   type View,
+  type ViewTable,
   type Field,
 } from "./ciab/dataviews.js";
+import { buttonProps } from "../../../../../packages/admin-ui/src/components/buttonProps.js";
+import "../../../../../packages/admin-ui/src/styles/admin-ui.css";
 import "./style.css";
 const root = document.getElementById("identity-admin");
 if (!root?.dataset.api || !root.dataset.nonce)
   throw new Error("Admin configuration missing");
 const api = root.dataset.api,
   nonce = root.dataset.nonce,
+  dashboard = root.dataset.dashboard || "index.php",
+  portal = root.dataset.portal || "/identity",
   site = root.dataset.site?.trim() || "Identity";
 const rowSchema = z.record(z.string(), z.unknown());
 type Row = z.infer<typeof rowSchema>;
@@ -69,139 +77,79 @@ const viewSchema = z.object({
   page: z.number(),
   perPage: z.number(),
   fields: z.array(z.string()),
+  showTitle: z.boolean().optional(),
   search: z.string().optional(),
+  layout: z
+    .object({
+      density: z.enum(["compact", "balanced", "comfortable"]).optional(),
+    })
+    .optional(),
   sort: z
     .object({ field: z.string(), direction: z.enum(["asc", "desc"]) })
     .optional(),
 });
-function Admin() {
-  const [path, setPath] = useState(location.hash.slice(1) || "people");
-  const [rows, setRows] = useState<Row[]>([]);
+const emptyApplication = { name: "", redirect_uri: "", origin: "" };
+
+function useApplicationDraft() {
+  const [form, setForm] = useState(emptyApplication);
+  const [open, setOpen] = useState(false);
+  const attempts = useRef(new Map<string, string>());
+  const [revision, setRevision] = useState(0);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
-  const [requestKey, setRequestKey] = useState(() => crypto.randomUUID());
-  const [form, setForm] = useState({ name: "", redirect_uri: "", origin: "" });
-  const [view, setView] = useState<View>({
-    type: "table",
-    page: 1,
-    perPage: 20,
-    fields: [],
-  });
-  const section = sections.find((s) => s.path === path) ?? sections[0];
-  async function load() {
-    setLoading(true);
+
+  async function register() {
+    if (saving) return false;
+    setSaving(true);
     setError("");
     try {
-      const data = await request(section.path);
-      setRows(
-        Array.isArray(data)
-          ? z.array(rowSchema).parse(data)
-          : [rowSchema.parse(data)],
-      );
+      // A lost response can leave the application registered. Retry only
+      // identical submissions under the same key.
+      const fields = {
+        name: form.name.trim(),
+        redirect_uri: form.redirect_uri.trim(),
+        origin: form.origin.trim(),
+      };
+      const payload = JSON.stringify(fields);
+      const key = attempts.current.get(payload) ?? crypto.randomUUID();
+      attempts.current.set(payload, key);
+      await request("applications", {
+        ...fields,
+        idempotency_key: key,
+      });
+      attempts.current.clear();
+      setOpen(false);
+      setForm(emptyApplication);
+      setRevision((value) => value + 1);
+      return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Unable to load");
+      setError(e instanceof Error ? e.message : "Registration failed");
+      return false;
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   }
-  useEffect(() => {
-    void load();
-    const saved = localStorage.getItem("zi.admin.view." + path);
-    if (saved) {
-      try {
-        const parsed = viewSchema.safeParse(JSON.parse(saved));
-        if (parsed.success) setView(parsed.data);
-      } catch {
-        localStorage.removeItem("zi.admin.view." + path);
-      }
-    } else setView({ type: "table", page: 1, perPage: 20, fields: [] });
-  }, [path]);
+  return { form, setForm, open, setOpen, revision, saving, error, register };
+}
+
+function Admin() {
+  const [path, setPath] = useState(location.hash.slice(1) || "people");
+  // Keep the draft for this admin page only, across section changes.
+  const application = useApplicationDraft();
   useEffect(() => {
     const change = () => setPath(location.hash.slice(1) || "people");
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
-  const keys =
-    section.path === "people"
-      ? ["id", "name", "status", "emails"]
-      : section.path === "sessions"
-        ? ["id", "wp_user_id", "label", "created_at", "revoked_at"]
-        : section.path === "security-events"
-          ? ["id", "type", "wp_user_id", "created_at"]
-          : section.path === "applications"
-            ? ["id", "name", "redirects", "enabled"]
-            : section.path === "organizations"
-              ? ["id", "name", "created_at"]
-              : ["providers", "keys", "email"];
-  const fields: Field<Row>[] = keys.map((key) => ({
-    id: key,
-    label: key.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase()),
-    enableSorting: true,
-    enableGlobalSearch: true,
-    getValue: ({ item }) =>
-      typeof item[key] === "string"
-        ? item[key]
-        : JSON.stringify(item[key] ?? ""),
-    render: ({ item }) => {
-      const value = item[key];
-      if (key === "emails") {
-        const parsed = z
-          .array(z.object({ email: z.string(), primary: z.boolean() }))
-          .safeParse(value);
-        return (
-          <span>
-            {parsed.success
-              ? parsed.data
-                  .filter((e) => e.primary)
-                  .map((e) => e.email)
-                  .join(", ")
-              : ""}
-          </span>
-        );
-      }
-      if (key.endsWith("_at") && value)
-        return <span>{new Date(Number(value) * 1000).toLocaleString()}</span>;
-      return (
-        <span className="zi-cell">
-          {typeof value === "string" ? value : JSON.stringify(value ?? "")}
-        </span>
-      );
-    },
-  }));
-  const current = { ...view, fields: view.fields?.length ? view.fields : keys };
-  const filtered = filterSortAndPaginate(rows, current, fields);
-  async function action(path: string, body: unknown, message: string) {
-    try {
-      await request(path, body);
-      setNotice(message);
-      await load();
-      return true;
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Action failed");
-      return false;
-    }
-  }
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    const saved=await action(
-      "applications",
-      { ...form, idempotency_key: requestKey },
-      "Application registered. Copy its client ID from the table.",
-    );
-    if(saved){setShowForm(false);setRequestKey(crypto.randomUUID());}
-  }
+  const section = sections.find((s) => s.path === path) ?? sections[0];
   return (
     <div className="zi-admin">
       <aside>
-        <a href="#people" className="zi-logo">
-          <span>
-            {site} <small>Identity</small>
-          </span>
+        <a className="zi-dashboard-link" href={dashboard}>
+          <span aria-hidden="true">←</span> Dashboard
         </a>
-        <span className="zi-nav-label">WORKSPACE</span>
-        <nav>
+        <div className="zi-name">{site}</div>
+        <nav aria-label="Identity">
           {sections.map((s) => (
             <a
               key={s.path}
@@ -214,248 +162,446 @@ function Admin() {
         </nav>
         <a
           className="zi-public-link"
-          href="/identity"
+          href={portal}
           target="_blank"
           rel="noreferrer"
         >
           Open account portal ↗
         </a>
-        <a className="zi-wordpress-link" href="/wp-admin/index.php">WordPress admin ↗</a><div className="zi-version">{site}</div>
       </aside>
-      <main>
-        <header>
-          <div>
-            <div className="zi-breadcrumb">Identity / {section.label}</div>
-            <h1>{section.label}</h1>
-            <p>{section.description}</p>
-          </div>
-          <div>
-            {section.path === "applications" && (
-              <button
-                className="zi-primary"
-                onClick={() => setShowForm(!showForm)}
-              >
-                + Register application
-              </button>
-            )}
-            {section.path === "authentication" && (
-              <button
-                onClick={() =>
-                  void action(
-                    "keys/rotate",
-                    {},
-                    "Signing key rotated. Previous keys overlap for ten minutes.",
-                  )
-                }
-              >
-                Rotate signing key
-              </button>
-            )}
-          </div>
-        </header>
-        {error && (
-          <div role="alert" className="zi-error">
-            {error}
-          </div>
+      <AdminSection
+        key={section.path}
+        section={section}
+        application={section.path === "applications" ? application : undefined}
+      />
+    </div>
+  );
+}
+
+function fieldLabel(key: string) {
+  if (key === "id") return "ID";
+  if (key === "wp_user_id") return "User ID";
+  if (key === "redirects") return "Callback URLs";
+  if (key === "enabled") return "Status";
+  return key.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
+}
+
+// The applications API returns a JSON-encoded list and a database flag.
+// Present the same values to search, the table and mobile cards, while
+// keeping the original flag for the access action.
+function fieldText(key: string, value: unknown, primaryOnly = false) {
+  if (key === "enabled") return Number(value) === 1 ? "Enabled" : "Disabled";
+  if (key === "redirects") {
+    try {
+      const urls = z
+        .array(z.string())
+        .parse(typeof value === "string" ? JSON.parse(value) : value);
+      return urls.join(", ") || "None";
+    } catch {
+      return "Unavailable";
+    }
+  }
+  if (key === "emails") {
+    const emails = z
+      .array(z.object({ email: z.string(), primary: z.boolean() }))
+      .safeParse(value);
+    return emails.success
+      ? emails.data
+          .filter((e) => !primaryOnly || e.primary)
+          .map((e) => e.email)
+          .join(", ")
+      : "";
+  }
+  return String(value ?? "");
+}
+
+const dateFormatter = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+function cellText(key: string, value: unknown, primaryOnly = false) {
+  if (key.endsWith("_at") && value) {
+    const date = new Date(Number(value) * 1000);
+    if (!Number.isNaN(date.getTime())) return dateFormatter.format(date);
+  }
+  return fieldText(key, value, primaryOnly) || "—";
+}
+
+function initialView(path: string): ViewTable {
+  try {
+    const saved = localStorage.getItem("zi.admin.view." + path);
+    if (saved) {
+      const parsed = viewSchema.safeParse(JSON.parse(saved));
+      if (parsed.success) return parsed.data;
+    }
+  } catch {
+    // Missing storage permission and malformed preferences both use defaults.
+  }
+  return { type: "table", page: 1, perPage: 20, fields: [] };
+}
+
+function AdminSection({
+  section,
+  application,
+}: {
+  section: (typeof sections)[number];
+  application?: ReturnType<typeof useApplicationDraft>;
+}) {
+  const path = section.path;
+  const [rows, setRows] = useState<Row[]>([]);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [loading, setLoading] = useState(true);
+  const registerButton = useRef<HTMLButtonElement>(null);
+  const loadVersion = useRef(0);
+  const [view, setView] = useState<ViewTable>(() => initialView(path));
+  const narrow = useMediaQuery("(max-width: 600px)");
+  async function load() {
+    const version = ++loadVersion.current;
+    setLoading(true);
+    setError("");
+    try {
+      const data = await request(section.path);
+      if (version !== loadVersion.current) return;
+      setRows(
+        Array.isArray(data)
+          ? z.array(rowSchema).parse(data)
+          : [rowSchema.parse(data)],
+      );
+    } catch (e) {
+      if (version === loadVersion.current)
+        setError(e instanceof Error ? e.message : "Unable to load");
+    } finally {
+      if (version === loadVersion.current) setLoading(false);
+    }
+  }
+  useEffect(() => {
+    // A registration can finish after leaving and returning to Applications.
+    void load();
+  }, [path, application?.revision]);
+  const keys =
+    section.path === "people"
+      ? ["name", "id", "status", "emails"]
+      : section.path === "sessions"
+        ? ["id", "wp_user_id", "label", "created_at", "revoked_at"]
+        : section.path === "security-events"
+          ? ["id", "type", "wp_user_id", "created_at"]
+          : section.path === "applications"
+            ? ["name", "id", "enabled", "redirects"]
+            : section.path === "organizations"
+              ? ["name", "id", "created_at"]
+              : ["providers", "keys", "email"];
+  const visible = view.fields?.length ? view.fields : keys;
+  const titleField = visible.includes("name") ? "name" : visible[0];
+  const dates = keys.filter((key) => key.endsWith("_at"));
+  const fields: Field<Row>[] = keys.map((key) => ({
+    id: key,
+    label: fieldLabel(key),
+    enableSorting: true,
+    enableGlobalSearch: !dates.includes(key),
+    getValue: ({ item }) =>
+      dates.includes(key) ? Number(item[key]) : fieldText(key, item[key]),
+    render: ({ item }) => (
+      <span className="zi-cell">
+        {narrow && key !== titleField && (
+          <span className="zi-field-label" aria-hidden="true">
+            {fieldLabel(key)}
+          </span>
         )}
-        {notice && (
-          <div role="status" className="zi-notice">
-            {notice}
-          </div>
-        )}
-        {showForm && (
-          <form className="zi-form" onSubmit={submit}>
-            <h2>Register an application</h2>
-            <p>Use the application's exact callback URL and origin.</p>
-            <DataForm
-              data={form}
-              fields={[
-                { id: "name", label: "Application name", type: "text" },
-                { id: "redirect_uri", label: "Callback URL", type: "text" },
-                { id: "origin", label: "Application origin", type: "text" },
-              ]}
-              form={{
-                layout: { type: "regular" },
-                fields: ["name", "redirect_uri", "origin"],
-              }}
-              onChange={(changes) => setForm({ ...form, ...changes })}
-            />
-            <button className="zi-primary">Register</button>
-          </form>
-        )}
-        {section.path === "authentication" ? (
-          <AuthenticationPanel />
-        ) : (
-          <div className="zi-table">
-            <DataViews
-              data={filtered.data}
-              fields={fields}
-              view={current}
-              onChangeView={(next) => {
-                setView(next);
+        {cellText(key, item[key], !narrow)}
+      </span>
+    ),
+  }));
+  // Keep one set of actions, search and pagination across screen sizes.
+  const current: View = narrow
+    ? {
+        ...view,
+        type: "list",
+        titleField,
+        showTitle: visible.length === 1 || view.showTitle !== false,
+        fields: visible.filter((key) => key !== titleField),
+        layout: { density: view.layout?.density },
+      }
+    : {
+        ...view,
+        type: "table",
+        fields: visible,
+        layout: {
+          density: view.layout?.density,
+          styles: {
+            name: { width: "24%" },
+            id: { width: path === "people" ? "12%" : "25%" },
+            enabled: { minWidth: "12ch" },
+          },
+        },
+      };
+  // DataViews searches and sorts getValue. Sort timestamps as numbers and
+  // search the same localized labels people see, without a new column.
+  const queryFields = [...fields];
+  if (current.search && dates.length) {
+    queryFields.push({
+      id: "localized-dates",
+      enableGlobalSearch: true,
+      getValue: ({ item }) => dates.map((key) => cellText(key, item[key])),
+    });
+  }
+  const filtered = filterSortAndPaginate(rows, current, queryFields);
+  async function action(path: string, body: unknown, message: string) {
+    try {
+      await request(path, body);
+      setNotice(message);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Action failed");
+    }
+  }
+  return (
+    <main>
+      <header>
+        <div>
+          <div className="zi-breadcrumb">Identity / {section.label}</div>
+          <h1 className="sp-ui-title">{section.label}</h1>
+          <p>{section.description}</p>
+        </div>
+        <div>
+          {application && (
+            <Button
+              {...buttonProps(application.open ? "secondary" : "primary")}
+              ref={registerButton}
+              aria-expanded={application.open}
+              aria-controls={application.open ? "zi-register" : undefined}
+              onClick={() => application.setOpen(!application.open)}
+            >
+              {application.open ? "Close form" : "Register application"}
+            </Button>
+          )}
+          {section.path === "authentication" && (
+            <Button
+              {...buttonProps("secondary")}
+              onClick={() =>
+                void action(
+                  "keys/rotate",
+                  {},
+                  "Signing key rotated. Previous keys overlap for ten minutes.",
+                )
+              }
+            >
+              Rotate signing key
+            </Button>
+          )}
+        </div>
+      </header>
+      {error && (
+        <div role="alert" className="zi-error">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div role="status" className="zi-notice">
+          {notice}
+        </div>
+      )}
+      {application?.open && (
+        <form
+          id="zi-register"
+          className="zi-form"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            setNotice("");
+            if (await application.register()) {
+              setNotice(
+                "Application registered. Copy its client ID from the table.",
+              );
+              registerButton.current?.focus();
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !event.defaultPrevented) {
+              application.setOpen(false);
+              registerButton.current?.focus();
+            }
+          }}
+        >
+          <h2>Register an application</h2>
+          <p>Use the application's exact callback URL and origin.</p>
+          {application.error && (
+            <div role="alert" className="zi-error">
+              {application.error}
+            </div>
+          )}
+          <DataForm
+            data={application.form}
+            fields={[
+              {
+                id: "name",
+                label: "Application name",
+                type: "text",
+                isDisabled: application.saving,
+              },
+              {
+                id: "redirect_uri",
+                label: "Callback URL",
+                type: "text",
+                isDisabled: application.saving,
+              },
+              {
+                id: "origin",
+                label: "Application origin",
+                type: "text",
+                isDisabled: application.saving,
+              },
+            ]}
+            form={{
+              layout: { type: "regular" },
+              fields: ["name", "redirect_uri", "origin"],
+            }}
+            onChange={(changes) =>
+              application.setForm((form) => ({ ...form, ...changes }))
+            }
+          />
+          <Button
+            type="submit"
+            {...buttonProps("primary")}
+            disabled={application.saving}
+          >
+            Register
+          </Button>
+        </form>
+      )}
+      {section.path === "authentication" ? (
+        <AuthenticationPanel />
+      ) : (
+        <div className="zi-table">
+          <DataViews
+            data={filtered.data}
+            fields={fields}
+            view={current}
+            onChangeView={(next) => {
+              if (next.type !== "list" && next.type !== "table") return;
+              const saved: ViewTable =
+                next.type === "list"
+                  ? {
+                      ...view,
+                      page: next.page,
+                      perPage: next.perPage,
+                      search: next.search,
+                      sort: next.sort,
+                      layout: next.layout,
+                      // The list separates its title from the regular fields.
+                      // Hiding it must not remove the corresponding table column.
+                      showTitle: next.showTitle,
+                      fields: [titleField, ...(next.fields ?? [])],
+                    }
+                  : next;
+              setView(saved);
+              try {
                 localStorage.setItem(
                   "zi.admin.view." + path,
-                  JSON.stringify(next),
+                  JSON.stringify(saved),
                 );
-              }}
-              defaultLayouts={{ table: {} }}
-              paginationInfo={filtered.paginationInfo}
-              isLoading={loading}
-              getItemId={(item) => String(item.id ?? section.path)}
-              actions={
-                section.path === "people"
+              } catch {
+                // The in-memory view still works when storage is disabled.
+              }
+            }}
+            defaultLayouts={narrow ? { list: {} } : { table: {} }}
+            paginationInfo={filtered.paginationInfo}
+            isLoading={loading}
+            getItemId={(item) => String(item.id ?? section.path)}
+            actions={
+              section.path === "people"
+                ? [
+                    {
+                      id: "erase",
+                      label: "Complete requested erasure",
+                      isEligible: (item) =>
+                        item.status === "deletion_requested",
+                      callback: (items) => {
+                        const item = items[0];
+                        if (item)
+                          void action(
+                            "people/erase",
+                            { id: String(item.id) },
+                            "Identity data erased.",
+                          );
+                      },
+                    },
+                    {
+                      id: "suspend",
+                      label: "Toggle suspension",
+                      isPrimary: false,
+                      callback: (items) => {
+                        const item = items[0];
+                        if (item)
+                          void action(
+                            "people/suspend",
+                            {
+                              id: String(item.id),
+                              suspended: item.status === "active",
+                            },
+                            "Account updated.",
+                          );
+                      },
+                    },
+                  ]
+                : section.path === "applications"
                   ? [
                       {
-                        id: "erase",
-                        label: "Complete requested erasure",
-                        isEligible: (item) =>
-                          item.status === "deletion_requested",
-                        callback: (items) => {
-                          const item = items[0];
-                          if (item)
-                            void action(
-                              "people/erase",
-                              { id: String(item.id) },
-                              "Identity data erased.",
-                            );
-                        },
-                      },
-                      {
-                        id: "suspend",
-                        label: "Toggle suspension",
+                        id: "status",
+                        label: (items) =>
+                          Number(items[0]?.enabled) === 1
+                            ? "Disable application"
+                            : "Enable application",
                         isPrimary: false,
                         callback: (items) => {
                           const item = items[0];
                           if (item)
                             void action(
-                              "people/suspend",
+                              "applications/status",
                               {
                                 id: String(item.id),
-                                suspended: item.status === "active",
+                                enabled: Number(item.enabled) !== 1,
                               },
-                              "Account updated.",
+                              "Application updated.",
                             );
                         },
                       },
                     ]
-                  : section.path === "applications"
+                  : section.path === "sessions"
                     ? [
                         {
-                          id: "status",
-                          label: "Toggle application access",
+                          id: "revoke",
+                          label: "Revoke session",
                           isPrimary: false,
                           callback: (items) => {
                             const item = items[0];
                             if (item)
                               void action(
-                                "applications/status",
+                                "sessions/revoke",
                                 {
                                   id: String(item.id),
-                                  enabled: Number(item.enabled) !== 1,
+                                  user_id: String(item.wp_user_id),
                                 },
-                                "Application updated.",
+                                "Session revoked.",
                               );
                           },
                         },
                       ]
-                    : section.path === "sessions"
-                      ? [
-                          {
-                            id: "revoke",
-                            label: "Revoke session",
-                            isPrimary: false,
-                            callback: (items) => {
-                              const item = items[0];
-                              if (item)
-                                void action(
-                                  "sessions/revoke",
-                                  {
-                                    id: String(item.id),
-                                    user_id: String(item.wp_user_id),
-                                  },
-                                  "Session revoked.",
-                                );
-                            },
-                          },
-                        ]
-                      : []
-              }
-            />
-          </div>
-        )}
-        {section.path !== "authentication" && (
-          <div className="zi-mobile-records">
-            <input
-              aria-label="Search records"
-              type="search"
-              placeholder="Search records"
-              value={view.search ?? ""}
-              onChange={(e) =>
-                setView({ ...view, search: e.target.value, page: 1 })
-              }
-            />
-            {filtered.data.map((item) => (
-              <article key={String(item.id ?? section.path)}>
-                {keys.map((key) => (
-                  <div key={key}>
-                    <small>{key.replaceAll("_", " ")}</small>
-                    <p>
-                      {key === "emails"
-                        ? z
-                            .array(z.object({ email: z.string() }))
-                            .parse(item[key])
-                            .map((e) => e.email)
-                            .join(", ")
-                        : typeof item[key] === "string"
-                          ? item[key]
-                          : JSON.stringify(item[key] ?? "")}
-                    </p>
-                  </div>
-                ))}
-                {section.path === "people" && (
-                  <button
-                    onClick={() =>
-                      void action(
-                        "people/suspend",
-                        {
-                          id: String(item.id),
-                          suspended: item.status === "active",
-                        },
-                        "Account updated.",
-                      )
-                    }
-                  >
-                    {item.status === "active"
-                      ? "Suspend account"
-                      : "Restore account"}
-                  </button>
-                )}
-                {section.path === "sessions" && (
-                  <button
-                    onClick={() =>
-                      void action(
-                        "sessions/revoke",
-                        {
-                          id: String(item.id),
-                          user_id: String(item.wp_user_id),
-                        },
-                        "Session revoked.",
-                      )
-                    }
-                  >
-                    Revoke session
-                  </button>
-                )}
-              </article>
-            ))}
-          </div>
-        )}
-        <div className="zi-table-foot">
-          {rows.length} records · Live account data{" "}
-          <button onClick={() => void load()}>Refresh</button>
+                    : []
+            }
+          />
         </div>
-      </main>
-    </div>
+      )}
+      <div className="zi-table-foot">
+        {rows.length} records · Live account data{" "}
+        <Button
+          {...buttonProps("ghost", "compact")}
+          onClick={() => void load()}
+        >
+          Refresh
+        </Button>
+      </div>
+    </main>
   );
 }
 
@@ -514,11 +660,10 @@ function AuthenticationPanel() {
         </p>
         <p>
           External providers: {data?.providers.join(", ") || "None configured"}.
-          Set SP_IDENTITY_GOOGLE_CLIENT_ID and
-          SP_IDENTITY_GOOGLE_CLIENT_SECRET to enable Google, or
-          SP_IDENTITY_OIDC_ISSUER, SP_IDENTITY_OIDC_CLIENT_ID,
-          SP_IDENTITY_OIDC_CLIENT_SECRET and SP_IDENTITY_OIDC_NAME for another
-          OpenID Connect provider.
+          Set SP_IDENTITY_GOOGLE_CLIENT_ID and SP_IDENTITY_GOOGLE_CLIENT_SECRET
+          to enable Google, or SP_IDENTITY_OIDC_ISSUER,
+          SP_IDENTITY_OIDC_CLIENT_ID, SP_IDENTITY_OIDC_CLIENT_SECRET and
+          SP_IDENTITY_OIDC_NAME for another OpenID Connect provider.
         </p>
         <p>
           Email transport: {data?.email.transport}. {data?.email.diagnostics}
@@ -533,7 +678,8 @@ function AuthenticationPanel() {
         {hooks.map((h) => (
           <div key={h.id}>
             <strong>{h.url}</strong>
-            <button
+            <Button
+              {...buttonProps("danger")}
               onClick={() =>
                 void request("webhooks/remove", { id: h.id })
                   .then(load)
@@ -543,7 +689,7 @@ function AuthenticationPanel() {
               }
             >
               Remove webhook
-            </button>
+            </Button>
             <p>{h.deliveries.length} recent deliveries</p>
             {h.deliveries.slice(0, 5).map((d) => (
               <p key={String(d.id)}>
@@ -570,26 +716,35 @@ function AuthenticationPanel() {
               );
           }}
         >
-          <label>
-            Endpoint URL
-            <input
-              name="url"
-              type="url"
-              placeholder="https://app.example/webhooks/identity"
-              required
-            />
-          </label>
-          <button className="zi-primary">Register webhook</button>
+          <InputControl
+            label="Endpoint URL"
+            name="url"
+            type="url"
+            placeholder="https://app.example/webhooks/identity"
+            required
+          />
+          <Button type="submit" {...buttonProps("primary")}>
+            Register webhook
+          </Button>
         </form>
         {secret && (
           <div>
             <p>Copy this signing secret now. It will not be displayed again.</p>
             <code>{secret}</code>
-            <button onClick={() => setSecret("")}>I saved the secret</button>
+            <Button {...buttonProps("secondary")} onClick={() => setSecret("")}>
+              I saved the secret
+            </Button>
           </div>
         )}
       </section>
     </>
   );
 }
-createRoot(root).render(<Admin />);
+// DataViews mounts its menus next to the app. Scope the shared roles to
+// this standalone screen so its portals pick up the same color scheme.
+document.body.classList.add("sp-ui-root");
+createRoot(root).render(
+  <ThemeProvider cornerRadius="moderate">
+    <Admin />
+  </ThemeProvider>,
+);

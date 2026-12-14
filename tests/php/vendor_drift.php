@@ -23,6 +23,10 @@ if ( is_dir( $apps ) ) {
 	foreach ( $files as $file ) {
 		$lines[ substr( $file->getPathname(), strlen( $apps ) + 1 ) ] = hash_file( 'sha256', $file->getPathname() );
 	}
+	foreach ( array( 'components/buttonProps.ts', 'styles/admin-ui.css' ) as $source ) {
+		$path           = '../../../packages/admin-ui/src/' . $source;
+		$lines[ $path ] = hash_file( 'sha256', "$apps/$path" );
+	}
 	ksort( $lines, SORT_STRING );
 	$digest = hash( 'sha256', implode( '', array_map( static fn ( $path, $hash ) => "$hash  $path\n", array_keys( $lines ), $lines ) ) );
 	$built  = json_decode( file_get_contents( __DIR__ . '/../../runtime/identity/build/.manifest.json' ), true, 512, JSON_THROW_ON_ERROR );

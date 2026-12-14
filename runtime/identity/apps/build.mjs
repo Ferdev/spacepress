@@ -1,8 +1,7 @@
 // Builds the hosted (/identity) and admin screens of spacepress-identity into
 // ../build. Output is deterministic: the same sources and lockfile produce
 // byte-identical files. build/.manifest.json records a hash of every source
-// file under apps/ (node_modules excluded) so a check can tell whether the
-// committed build is stale.
+// file under apps/ (node_modules excluded) and the shared admin UI inputs.
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -101,7 +100,7 @@ await writeFile(
 );
 
 // sources = sha256 of "<sha256 hex>  <path>\n" lines (sha256sum format),
-// one per file under apps/ except node_modules, sorted by POSIX path.
+// one per source file, sorted by POSIX path.
 async function files(dir) {
   const found = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -114,7 +113,12 @@ async function files(dir) {
 }
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 const lines = [];
-for (const path of await files(apps)) {
+const sourcesToHash = await files(apps);
+sourcesToHash.push(
+  resolve(apps, "../../../packages/admin-ui/src/components/buttonProps.ts"),
+  resolve(apps, "../../../packages/admin-ui/src/styles/admin-ui.css"),
+);
+for (const path of sourcesToHash) {
   lines.push([
     relative(apps, path).split(sep).join("/"),
     sha256(await readFile(path)),

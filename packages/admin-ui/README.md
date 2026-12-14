@@ -19,7 +19,27 @@ Each item has a `label`, a mount-relative `path`, and a `section` of `content`, 
 
 The WordPress build compiles the home layout, sections, and links to a PHP template. WordPress supplies authorized items and escapes titles and site URLs at request time. The interactive router takes over on boot. Collection lists and document forms use `AdminClientProvider` with a host transport. Gutenberg and plugin screens run in WordPress.
 
-The WordPress Design System controls inherit Spacefast colors and typography. On a host wrapper, set `--sp-admin-primary`, `--sp-admin-primary-foreground`, `--sp-admin-font`, `--sp-admin-radius`, `--sp-admin-width` and `--sp-admin-padding`. Use `--sp-admin-control-height`, `--sp-admin-button-height`, `--sp-admin-button-compact-height` and `--sp-admin-button-radius` for control sizing. Use `buttonProps` for a shared action treatment. Place the `wp-ui` cascade layer after the host reset and before component and utility layers. Put overrides on the document root when they should apply to portaled popups too. Use `data-theme="light"` or `data-theme="dark"` to override the system color scheme.
+Use `buttonProps` for shared actions. Place the `wp-ui` cascade layer after the host reset and before component and utility layers. The shared stylesheet maps Spacefast roles to WordPress Design System controls on `.sp-ui-root`, including popup roots and nested theme providers. WordPress also applies the mapping to the standalone admin document. The Gutenberg canvas keeps its own styles.
 
+Set overrides on the document root so menus and dialogs rendered in portals also inherit them. A local wrapper limits the change to its descendants. Each color reads the `--sp-admin-` override first, then the matching host role (for example `--primary`), then its standalone light or dark default. Use `data-theme="light"` or `data-theme="dark"` on the host to override the system color scheme.
+
+```css
+:root {
+  --sp-admin-primary: #124578;
+  --sp-admin-primary-foreground: white;
+  --sp-admin-button-radius: 8px;
+  --sp-admin-button-height: 40px;
+}
+```
+
+The `--sp-admin-` prefix accepts these roles.
+
+| Purpose | Suffixes |
+| --- | --- |
+| Surfaces and text | `background`, `foreground`, `muted`, `muted-hover`, `muted-foreground`, `card`, `popover` |
+| Fields and focus | `field`, `border`, `input`, `ring` |
+| Actions | `primary`, `primary-foreground`, `destructive`, `destructive-foreground`, `destructive-text`, `destructive-soft` |
+| Typography and sizing | `font`, `radius`, `control-height`, `button-height`, `button-compact-height`, `button-radius` |
+| Home layout | `width`, `padding` |
 
 Set the client's `publicUrl` to the published origin to request a local `viewPath` with individual post reads and saves. The runtime verifies the viewer and the page that owns the saved record. The editor omits View for drafts and older responses without a path. A host can provide `renderViewLink` to open that destination with its own account context. WordPress's native transport already supplies the published permalink.

@@ -363,7 +363,9 @@ $sp_admin_render_home = ! $sp_admin_context['embed']
 	&& is_readable( SP_ADMIN_PLUGIN_DIR . 'build/home.php' )
 	&& is_readable( SP_ADMIN_PLUGIN_DIR . 'build/home.css' );
 if ( $sp_admin_render_home ) {
-	wp_enqueue_style( 'spacepress-admin-home', SP_ADMIN_PLUGIN_URL . 'build/home.css', array(), SP_ADMIN_VERSION );
+	$sp_admin_manifest = SP_ADMIN_PLUGIN_DIR . 'build/.manifest.json';
+	$sp_admin_version  = is_readable( $sp_admin_manifest ) ? wp_json_file_decode( $sp_admin_manifest )->sources ?? SP_ADMIN_VERSION : SP_ADMIN_VERSION;
+	wp_enqueue_style( 'spacepress-admin-home', SP_ADMIN_PLUGIN_URL . 'build/home.css', array(), $sp_admin_version );
 }
 
 // Enqueue the SpacePress Admin SPA itself.
@@ -387,8 +389,10 @@ wp_enqueue_script_module( 'spacepress-admin-boot' );
 		}
 
 		html {
-			background: #f1f1f1;
-			color: #444;
+			/* Match the editor before the application stylesheet loads. */
+			color-scheme: light dark;
+			background: var(--sp-admin-background, light-dark(#fff, #141414));
+			color: var(--sp-admin-foreground, light-dark(#141414, #fff));
 			font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
 			font-size: 13px;
 			line-height: 1.4em;
@@ -398,12 +402,8 @@ wp_enqueue_script_module( 'spacepress-admin-boot' );
 			margin: 0;
 		}
 
-		/* Embed mode in the host's dark theme: no light flash before the app paints. */
-		html.sp-admin-theme-dark {
-			background: #1e1e1e;
-			color: #f0f0f0;
-			color-scheme: dark;
-		}
+		html.sp-admin-theme-dark { color-scheme: dark; }
+		html.sp-admin-theme-light { color-scheme: light; }
 	</style>
 <?php
 

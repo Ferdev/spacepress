@@ -60,23 +60,23 @@ $header-height: variables.$header-height;
 .spacepress-section-focus {
 	display: flex;
 	align-items: center;
-	border-inline: 1px solid var( --sp-shell-line );
+	border-inline: 1px solid var( --sp-border );
 	padding-inline: 4px;
 
 	&:dir(rtl) svg { transform: scaleX(-1); }
 }
 
 .spacepress-section-focus__position {
-	font: 500 13px/32px var( --sp-shell-font );
+	font: var( --wpds-typography-font-weight-emphasis ) 13px/32px var( --sp-font-sans );
 	font-variant-numeric: tabular-nums;
 	background: transparent;
-	color: var( --sp-shell-fg );
+	color: var( --sp-fg );
 	border: none;
-	border-radius: 6px;
+	border-radius: var( --sp-radius-md );
 	padding-inline: 6px;
 	cursor: pointer;
 
-	&:hover, &[aria-pressed="true"] { background: var( --sp-shell-hover ); }
+	&:hover, &[aria-pressed="true"] { background: var( --sp-muted-hover ); }
 }
 
 // Give the page controls their own row before they crowd out Save.

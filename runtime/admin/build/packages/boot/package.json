@@ -19,6 +19,7 @@
 		"@spacepress-admin/lazy-editor": "workspace:*",
 		"@wordpress/theme": "catalog:",
 		"@spacepress-admin/dataviews": "workspace:*",
+		"@spacepress/admin-ui": "workspace:*",
 		"@tanstack/history": "^1.120.17",
 		"@wordpress/a11y": "catalog:",
 		"@wordpress/admin-ui": "catalog:",
