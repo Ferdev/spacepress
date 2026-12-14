@@ -108,6 +108,11 @@ name = "spacepress"
 required-features = ["cli"]
 
 [[example]]
+name = "www-sync"
+path = "tools/www-sync/main.rs"
+required-features = ["cli"]
+
+[[example]]
 name = "php-standards"
 path = "tools/php-standards/main.rs"
 

@@ -1,4 +1,5 @@
 ---
+uid: zr_9d24b40254b01bf6ed82
 title: Host Contract
 description: Everything a hosting platform may rely on when compiling and mounting SpacePress apps into WordPress.
 order: 1

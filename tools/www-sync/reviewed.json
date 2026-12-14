@@ -1,0 +1,159 @@
+{
+  "content/docs/core/actions-jobs-routes.md": {
+    "uid": "zr_cafaa9320a72607c6f4f",
+    "before": "sha256:616772b5931760b9119318467f1f19bfac526c7770effaac2017ffb9c77759f3",
+    "after": "sha256:ae382a01ad0ddc0bf27283708a9cfc242e14ff1ca2759ef27431864223bd8234",
+    "source": "sha256:c36aaefda95cbbe973673219bbe7102a2a46bbbe324953e0429cc03b1873d77b"
+  },
+  "content/docs/core/index.md": {
+    "uid": "zr_d0b2392cf818d42828f0",
+    "before": "sha256:00c09d8feb566906958d05585b6e1a850ff6a844d6db84a90d398a26989abd13",
+    "after": "sha256:c72f1786343a2fdf10926dc01716b9a13bab17804f7735bb289a2a51edae5457",
+    "source": "sha256:1bc6d2ccee612659bee04eba6b40a38e2ac4823bf1c4646df4891f31982d6283"
+  },
+  "content/docs/core/pages-and-islands.md": {
+    "uid": "zr_8ef18da62562fe42af48",
+    "before": "sha256:536ea0f643dc05774af912bff6b355e44cd4a83928a8b9c0fd705f0d12dab833",
+    "after": "sha256:7d326a1f05798f1d844d9da82ab4bd4cb1b8dcd0771819d526d867f4bddcc506",
+    "source": "sha256:d2ee8b8356b058e85488da7561b0c4851b0cd436888e921951319dde27fd9325"
+  },
+  "content/docs/core/queries-and-access.md": {
+    "uid": "zr_863af58e96e756fc5907",
+    "before": "sha256:99a63b487bdeafa29f99072100aebe28a89b8b7e586ab2c5f428bf4e5e2b2c2a",
+    "after": "sha256:fd75f885d190e566e4d77bd1887536b11b57284ac60184bece21a0fff11f7e52",
+    "source": "sha256:80ee4180d58cd9ca0a4329a31e8e7da4cb02c95b37709153c47e3a90eb158b5c"
+  },
+  "content/docs/core/schema-and-storage.md": {
+    "uid": "zr_79c58e3d26cdbacc20be",
+    "before": "sha256:ce351c36e457245dff1e6497828ad5b72f4aec17b5343915eb50f11e79aae9ea",
+    "after": "sha256:edc028fa891b8dc954abc0a772348b0c2b7966db2371bf2d1d767dee52107388",
+    "source": "sha256:3197c40965367382e7e79ccea379105f4390f98a6c196fad414af8ce99c2ba0b"
+  },
+  "content/docs/getting-started/index.md": {
+    "uid": "zr_cee836123fa953ed9100",
+    "before": "sha256:a3aa8736e6726389cf28b708b0168f3068a27e6d8eccdcaec10898e1ff25e0a6",
+    "after": "sha256:774a2a5e28857e54d0d770aed535186bc179a339b87c5efa7ff6cfb0f18d19d6",
+    "source": "sha256:809c7b120821b24f8518c87e357c4b99a0e375b5a1bfe150fd0e3dc692a6778e"
+  },
+  "content/docs/getting-started/installation.md": {
+    "uid": "zr_7920cac7a56f3e471e53",
+    "before": "sha256:c2b862241b160df12ee7348f60d196163c3b2fa105af8a42cd3e4325b4b765bd",
+    "after": "sha256:a13a8685bebd872c26b33bf4a66587d81012c590fabf51ea33555388ec02ccb3",
+    "source": "sha256:38d1d031d0be6d83f1f9c3ddbb631fae099cd58e523a7e73ca838e5e6bbcf39c"
+  },
+  "content/docs/getting-started/project-structure.md": {
+    "uid": "zr_e76e7a887030c99a122b",
+    "before": "sha256:08d819ec9dbd563c474f63c32ae7b7f0896f7efdc25fb8e2a944c722db8d1fa9",
+    "after": "sha256:3b586a2f30bb7e606a7c5f72209a903ec29740aa23eea1cd07a295c046a60470",
+    "source": "sha256:e5196bad8d6af0b23f6a9db3dfd0912325c1bb75d0c1ca7e128e29520939c120"
+  },
+  "content/docs/integrations/astro-and-clients.md": {
+    "uid": "zr_989fad54379af473492f",
+    "before": "sha256:8d08395791a3663e44b7a16f9ea636cd1c2c13a20d1c3dd84b2865d09ec4021b",
+    "after": "sha256:cf597bb48bd9cd13f1fb427a9ce60534021343ea41a123a7eb4015c080303a58",
+    "source": "sha256:730baa28da2a0956a1e5fc299894bfdc12328d3e5959eb2b4d7fff5967b2f4cf"
+  },
+  "content/docs/integrations/docs-package.md": {
+    "uid": "zr_6b4be474d059a9533797",
+    "before": "sha256:f5db3cccbdfd583a2e538529b1f4ea0ab975425d93cc77123fb58be2dfd2c995",
+    "after": "sha256:1c1743a5fd59d03221aa544baadba718c50fc8d2171710d9feac1eabf0a7b82c",
+    "source": "sha256:e126cdc754bc724708ee4d12bc489f48675368cbec18dcd6a03853e1cd253df9"
+  },
+  "content/docs/integrations/index.md": {
+    "uid": "zr_4e2087ae3b5b429ccc1b",
+    "before": "sha256:150ba8eaaf4bd6448270be83dd7cf6accd11e334cabdfc78bc4c71aa0e7ce32f",
+    "after": "sha256:257b014450ee784c01c3f82cc9b9dc6d94128dd107d41ecc634e8e3d83428620",
+    "source": "sha256:6b1b09f232be47cabaef6f6e0b6fdb44b7abdc8f2b644dad729b701266f2c65f"
+  },
+  "content/docs/integrations/markdown-sync.md": {
+    "uid": "zr_b52abeed3074aa6e7cf3",
+    "before": "sha256:538202f3bb9e42dc257baa66c78481567891d92c1a0b6080161882ebeab846c2",
+    "after": "sha256:fa223e85e53defbfb12e959cbc460ea19cb80181f9c142ff9911d0a9b4c640f4",
+    "source": "sha256:b6cdc40d5b9d554fe12a30000dea40c890e7d9c578f9379e0938aac53eea0a53"
+  },
+  "content/docs/integrations/react-email.md": {
+    "uid": "zr_b8218b94d9e38e5891cc",
+    "before": "sha256:8e569a01a129a2f263802169cc3ae3c58ed26d7f5b1d5f84d35a30bbb404435c",
+    "after": "sha256:cfd9db968a59531bc9b53490de5f2ec1a391c6e176fef768f938927be90cc69d",
+    "source": "sha256:28e40d4d02aded13e02edd3cae407a2e20477517c3b0ebcfa031afee50b384ec"
+  },
+  "content/docs/integrations/woocommerce.md": {
+    "uid": "zr_9ea0ec70d2a7500a544d",
+    "before": "sha256:51f62a39e4448371033e31c1cf1ce7864199167703c5c1b78a64840bf797f7aa",
+    "after": "sha256:96b952b96fb5984f1a15caa2005015accd70abc7c14a4c1ea9d3804e42a331c5",
+    "source": "sha256:9be385dd3b5ef06e9e83f1fcbd1ca74cd8a884a580097c0038f8d0fea834746e"
+  },
+  "content/docs/operations/admin.md": {
+    "uid": "zr_626d1bb925432e521de2",
+    "before": "sha256:76814d4cc1ea83b10050fcc9e0c366f3254bfd37186ed370abd3ca8ab8987eef",
+    "after": "sha256:cde5152c1681f609897601cc216af32238fb607c6c2f9910341db65eb62736fe",
+    "source": "sha256:6d23c6b88f1672ceffdf7eb16dc0200e3157b70a86d25a23e9528c6483cd48d2"
+  },
+  "content/docs/operations/cli-and-deploy.md": {
+    "uid": "zr_3f4039830d3c09ef98d3",
+    "before": "sha256:b56ff8bdec8c15334e05f1fd6edec3e00bc7f57444882c9e96a176a9cd8a2bd6",
+    "after": "sha256:8c77e5f19e7ab6aad4289d6de77b36cff6616c49b4f2382649be9730b4ce51e2",
+    "source": "sha256:d71d7f5a68a64fbbb8b1a3a7aae3c63bb6764b8898179bd86d1d3f9c54581a8a"
+  },
+  "content/docs/operations/deploy-self-hosted.md": {
+    "uid": "zr_41c9d0b1a28e7f34c004",
+    "before": "sha256:69e88ea68ad5209f85a496bf5febd8aa9540a3d6d1d41ca6960837f7efb73b03",
+    "after": "sha256:aee5ee09ddb10527f6f90e53c017b83451f4983917562a566b3ba7033b0d6338",
+    "source": "sha256:397e9f8fbd9b776e152bcc4aa3dab1678d94df683209b380859c0bfdf7d69f88"
+  },
+  "content/docs/operations/deploy-spacefast.md": {
+    "uid": "zr_41c9d0b1a28e7f34c001",
+    "before": "sha256:4a30f0e48d28fe2165d3cd2108acb201b3885ba039955522d43363a04825082d",
+    "after": "sha256:14889291dbceebc553a77139e4da538ee5c095d67e090891a793c0d7532449d6",
+    "source": "sha256:99585efa7da90a37d718031d0500592c9099282d1b4e0a69b99d377fdc17502d"
+  },
+  "content/docs/operations/deploy-wp-cloud.md": {
+    "uid": "zr_41c9d0b1a28e7f34c005",
+    "before": "sha256:1240da23534a5326abce79617c09c41793f601517ef0b4e3a5fb98f8dc148658",
+    "after": "sha256:fec7fcae41d50fe8bfd6faa05c3afa69f3ca5c34829fb3e8aa7606a7c16c39b0",
+    "source": "sha256:eebc2ee52f4b7fe1c440923fb0cd8c7f2f5e40591ab8a66d7e379669433095aa"
+  },
+  "content/docs/operations/index.md": {
+    "uid": "zr_a7d6c52b331334a07c9f",
+    "before": "sha256:9f8d5f79745a78eb5068ffe2a1a9d8a27daf3b53b20453e45bfdd49a9faa660b",
+    "after": "sha256:136b03d15d801ee8e59a72c8d2eaded99c0799ec1476187d74fd1d55c58fa462",
+    "source": "sha256:66f6a505731f9ea88ae2ac158c8f27f77a7316bd27aff0e44a461c8afc000f14"
+  },
+  "content/docs/operations/mcp-and-agents.md": {
+    "uid": "zr_4adbd715279f7cefffe5",
+    "before": "sha256:01dd8c143b527cc9c92c9f735575dc56dc4e57d10348d6e0f85a6297fe4be166",
+    "after": "sha256:8f2723f0714944894ae9db5308c88e143d71a4dcaef914c8aa420749bd096ab7",
+    "source": "sha256:b8b4e0a972eddf30e4c14fb633ddf68dc5d8ddc69649ea4adba8e06d34b6fa2d"
+  },
+  "content/docs/reference/host-contract.md": {
+    "uid": "zr_9d24b40254b01bf6ed82",
+    "before": "sha256:d1f370fff96a5671ca28f8db835921b39515cf80fc8b0dfb47507306609cee95",
+    "after": "sha256:01cfe6c6d04b880c762dfbfce896634bb541aec642ce1cc4ce131691f1b5c165",
+    "source": "sha256:23ad80733f3473a921414bf105fc8fa7118c2a19764463b58b9283bb0ae605a8"
+  },
+  "content/docs/reference/index.md": {
+    "uid": "zr_97e3f4a3a8fc2466e9dc",
+    "before": "sha256:6a8d4265ab922f161291e34ef60abf9ce1dacb88e8fe67774063cc376d4b29ac",
+    "after": "sha256:18d866d9e82cc5ffb5c0a97a5d704de1f1963d18bc867e0b46a418bf44779756",
+    "source": "sha256:4407e2134bc803f441c33d5b57e03b9a7869d74a535c8647cb116ca9fef9884c"
+  },
+  "content/docs/reference/language-support.md": {
+    "uid": "zr_c6c11b99cba5510e6b91",
+    "before": "sha256:c17cb3c40926f88112f8872b18326b2d24114c92ac99755fbf285eb4a54b5c5b",
+    "after": "sha256:014dd7610b79dd300f3bbdfa58cf8939855f1c86402c1814e022c5267087112b",
+    "source": "sha256:6198eadbda3279b5ddeb252e75e43c167e9b2d4b658975fb2c7db644596b9420"
+  },
+  "content/docs/reference/storage-migrations-revisions.md": {
+    "uid": "zr_c0f65a9c5941e13d8ec8",
+    "before": "sha256:ca68fc9c941da30b9f67c7d3fd6ac45b4874ea5feed2f0dbde7a5d35e64b55dd",
+    "after": "sha256:f1feeafbcf81a0cabd67334460f2a7edca6a9dc0dd66935e66d4f2d7372ca48a",
+    "source": "sha256:cc1646f5dc97f827d653bccfcc484291a2658ddcc1eefd59ed34f6b8165dd8bc",
+    "allow_create": true
+  },
+  "content/posts/introducing-spacepress.md": {
+    "uid": "zr_3cf401278d74432f5345",
+    "before": "sha256:6825ee386a18af32b3150c3a9e73150df872ff6bdcb9ebb0cf75eba50659a1e4",
+    "after": "sha256:d30f7550f9003063d53ad4f7366fbf5633bc75a00df462fe96c1726520614b3e",
+    "source": "sha256:0ee223bec3a035b19c72135b4c5b753e4d39c2a1494810dec895b35db2853efa"
+  }
+}

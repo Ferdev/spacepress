@@ -1,4 +1,5 @@
 ---
+uid: zr_c6c11b99cba5510e6b91
 title: Tested Compiler Compatibility
 description: Find the TypeScript features SpacePress supports, differences from JavaScript and compiler diagnostics.
 order: 2
