@@ -539,7 +539,7 @@ function ServerSlot({ html, slot }) {
   });
   if (slot) {
     // WordPress can keep editing the original slot across history navigation.
-    return createElement("div", { style: { display: "contents" }, ref });
+    return createElement("sp-slot-host", { style: { display: "contents" }, ref });
   }
   return createElement("sp-slot", {
     style: { display: "contents" },

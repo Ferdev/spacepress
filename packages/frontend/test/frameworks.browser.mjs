@@ -133,7 +133,7 @@ test('React islands reuse their root across router updates and release it on rem
       }, []);
       return <section>
         <button onClick={() => setCount(count + 1)}>{title} {count}</button>
-        {open && createPortal(<dialog open>{title}{children}</dialog>, document.body)}
+        {open && createPortal(<dialog open><p>{title}{children}</p></dialog>, document.body)}
       </section>;
     }
   `);
@@ -201,6 +201,9 @@ test('React islands reuse their root across router updates and release it on rem
   // A closed drawer has no mounted slot while props change. Its original content
   // must still be there when it opens, until the server explicitly clears it.
   assert.deepEqual(await dialogs.allTextContents(), ['LogbookNotes']);
+  // The host must also be valid phrasing content around an inline slot.
+  assert.equal(await dialogs.locator('p div').count(), 0);
+  assert.equal(await dialogs.locator('p sp-slot strong').textContent(), 'Notes');
   const host = page.locator('main [data-sp-react-island]');
   await host.evaluate((el) => el.removeAttribute('data-sp-has-children'));
   await dialogs.locator('sp-slot').waitFor({ state: 'detached' });
