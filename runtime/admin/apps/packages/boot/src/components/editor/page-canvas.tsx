@@ -177,7 +177,7 @@ export function PageNavigation( { page, site, styled, setStyled, body, deck, can
 				<IconButton variant="minimal" tone="neutral" icon={ arrowLeft }
 					label={ __( 'Back to page', 'spacepress-admin' ) } onClick={ leave } />
 			) : children }
-			{ body && ( page || site ) && <ModePicker { ...canvas } /> }
+			{ body && <ModePicker { ...canvas } /> }
 			{ ( site?.layout || site?.styles.length || page?.styles.length ) ? (
 				<IconButton variant="minimal" tone="neutral" icon={ styles }
 					label={ __( 'Use page styles', 'spacepress-admin' ) }

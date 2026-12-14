@@ -74,6 +74,12 @@ try {
     form: { log: "admin", pwd: "spacepress-test-admin" },
     maxRedirects: 0,
   });
+  // The mode picker must work even while the optional layout is loading.
+  const layout = Promise.withResolvers();
+  await editor.route((url) => url.pathname.endsWith("/page-canvas/1"), async (route) => {
+    await layout.promise;
+    await route.continue();
+  });
   await editor.goto(`${url}/wp-admin/new/types/post/edit/1`);
   await editor.waitForFunction(() => window.wp?.data?.select("core/editor")?.getCurrentPostId?.() && wp.blocks.getBlockType("islands/guest-counter"));
   await editor.evaluate(() => {
@@ -84,8 +90,23 @@ try {
   });
   const canvas = editor.frameLocator('iframe[name="editor-canvas"]');
   const counter = (name) => canvas.getByRole("button", { name, exact: true });
-  await counter("Guests: 0").click();
-  await counter("Guests: 1").waitFor();
+  // Editing selects the block without running its handler. Interact runs it
+  // on the same React instance, including after reloading the saved block.
+  async function increment(label) {
+    const initial = counter(`${label}: 0`);
+    await initial.click();
+    if (!(await initial.isVisible())) throw new Error("Editing triggered the React handler");
+    await editor.getByRole("button", { name: "Editing mode", exact: true }).click();
+    await editor.getByRole("menuitemradio", { name: "Interact", exact: true }).click();
+    const back = editor.getByRole("button", { name: "Back to editing", exact: true });
+    await back.waitFor();
+    await initial.click();
+    await counter(`${label}: 1`).waitFor();
+    await back.click();
+    await counter(`${label}: 1`).waitFor();
+  }
+  await increment("Guests");
+  layout.resolve();
   await editor.getByRole("textbox", { name: "Label", exact: true }).fill("Visitors");
   await counter("Visitors: 1").waitFor();
   const saved = editor.waitForResponse((response) =>
@@ -109,8 +130,7 @@ try {
   }
   await editor.unroute(adapter);
   await retry.click();
-  await counter("Visitors: 0").click();
-  await counter("Visitors: 1").waitFor();
+  await increment("Visitors");
   result.savedBlock = await editor.evaluate(() => {
     const block = wp.data.select("core/block-editor").getBlocks().find((item) => item.name === "islands/guest-counter");
     return { label: block.attributes.label, valid: block.isValid };
