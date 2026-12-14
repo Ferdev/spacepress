@@ -5,7 +5,7 @@ import { buttonProps } from "./buttonProps.js";
 import { formatErrorMessage } from "../client.js";
 import { EditingObjects, type Collection, type Columns, type Row } from "../model.js";
 import { instant } from "./DateTimeField.js";
-import { Fields, useFieldDrafts } from "./Fields.js";
+import { Fields, useFieldDrafts, type FieldGroup } from "./Fields.js";
 import { useAdminClient } from "./context.js";
 
 // Block navigation before the browser paints an edited value.
@@ -59,7 +59,7 @@ export type DocumentFormProps = {
   collection?: Pick<Collection, "title" | "slug">;
   kindType?: Collection["kindType"];
   header?: DocumentHeaderProps;
-  group?: { legend: string; keys: readonly string[] };
+  group?: FieldGroup;
   notice?: ReactNode;
   initial: Row;
   editing: boolean;

@@ -452,6 +452,44 @@ describe("@spacepress/admin-ui components", () => {
     ]));
   });
 
+  test("Publishing shows the saved author without sending a name or ID on edits", async () => {
+    const collection = {
+      ...NOTES,
+      columns: { ...NOTES.columns, ...columns({ author: { type: "integer", system: true, readOnly: true } }) },
+    };
+    const row = { id: 1, title: "First", author: 27, status: "published", publishedAt: null };
+    const sent: unknown[] = [];
+    const client = makeClient(({ path, method, body }) => {
+      if (path === "/wp/v2/users/27?context=view&_fields=id,name") {
+        return { status: 200, headers: {}, body: { id: 27, name: "System" } };
+      }
+      if (path === "/wp/v2/users/28?context=view&_fields=id,name") {
+        return { status: 403, headers: {}, body: { message: "Private user" } };
+      }
+      if (method === "PATCH") sent.push(body);
+      const data = path.endsWith("/2") ? { ...row, id: 2, title: "Next", author: 28 } : row;
+      return { status: 200, headers: {}, body: { data } };
+    });
+    const note = (id: string) => (
+      <AdminClientProvider client={client}>
+        <EditDocumentView collection={collection} id={id} />
+      </AdminClientProvider>
+    );
+    const user = userEvent.setup();
+    const { rerender } = render(note("1"));
+    const publishing = within(await screen.findByRole("group", { name: "Publishing" }));
+    expect(await publishing.findByText("System")).toBeVisible();
+    expect(publishing.getByText("Author")).toBeVisible();
+    await user.type(screen.getByRole("textbox", { name: "Title" }), " draft");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(sent).toEqual([{ title: "First draft" }]));
+    rerender(note("2"));
+    expect(await screen.findByDisplayValue("Next")).toBeEnabled();
+    expect(screen.queryByText("System")).not.toBeInTheDocument();
+    expect(screen.queryByText("Private user")).not.toBeInTheDocument();
+    expect(screen.queryByText("Author")).not.toBeInTheDocument();
+  });
+
   test("a late save from the previous note cannot revert the current View link", async () => {
     let finishFirst: () => void;
     const firstSave = new Promise<void>((resolve) => { finishFirst = resolve; });

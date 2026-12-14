@@ -13,7 +13,7 @@ import {
   Textarea,
   TextareaControl,
 } from "@wordpress/ui";
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { buttonProps } from "./buttonProps.js";
 import { formatErrorMessage } from "../client.js";
@@ -992,6 +992,8 @@ function FieldInput({
   );
 }
 
+export type FieldGroup = { legend: string; keys: readonly string[]; footer?: ReactNode };
+
 export function Fields({
   fields,
   collection,
@@ -1009,7 +1011,7 @@ export function Fields({
 }: {
   fields: Columns;
   collection?: Pick<Collection, "title" | "slug">;
-  group?: { legend: string; keys: readonly string[] };
+  group?: FieldGroup;
   values: Row;
   onChange: (key: string, value: unknown) => void;
   editing?: boolean;
@@ -1046,7 +1048,7 @@ export function Fields({
     if (!c.source || !entries.some(([key]) => key === c.source)) return;
     return { label: fields[c.source].label, value: scalar(values[c.source]) };
   };
-  const controls = (items: typeof entries) => (
+  const controls = (items: typeof entries, footer?: ReactNode) => (
     <div className="sp-ui-fields">
       {items.map(([key, c]) => (
         <FieldInput
@@ -1067,6 +1069,7 @@ export function Fields({
           role={state.role}
         />
       ))}
+      {footer}
     </div>
   );
   // Group only fields visible on this record. Both sides share the same drafts
@@ -1077,11 +1080,11 @@ export function Fields({
     <EditingState.Provider value={state}>
       {group ? (
         <div className={split ? "sp-ui-field-columns" : "sp-ui-field-single"}>
-          {controls(split ? entries.filter(([key]) => !group.keys.includes(key)) : entries)}
+          {controls(split ? entries.filter(([key]) => !group.keys.includes(key)) : entries, split ? undefined : group.footer)}
           {split && (
             <Fieldset.Root className="sp-ui-field-group">
               <Fieldset.Legend className="sp-ui-group-title">{group.legend}</Fieldset.Legend>
-              {controls(grouped)}
+              {controls(grouped, group.footer)}
             </Fieldset.Root>
           )}
         </div>
