@@ -21,13 +21,13 @@
   --sp-primary: var(--sp-admin-primary, var(--primary, #1efe57));
   --sp-primary-fg: var(--sp-admin-primary-foreground, var(--primary-foreground, #141414));
   --sp-primary-hover: color-mix(in srgb, var(--sp-primary) 92%, black);
-  --sp-error: var(--destructive, #eb0e00);
-  --sp-destructive: var(--sp-admin-destructive, var(--sp-error));
+  --sp-destructive: var(--sp-admin-destructive, var(--destructive, #eb0e00));
   --sp-destructive-fg: var(--sp-admin-destructive-foreground, var(--destructive-foreground, #fff));
   /* A button fill isn't necessarily readable as text on a tinted notice. */
   --sp-error-text: light-dark(#c21712, #ffb4a9);
-  --sp-error-soft: light-dark(color-mix(in oklch, var(--sp-error) 12%, var(--sp-bg)),
-    color-mix(in oklch, var(--sp-error) 18%, var(--sp-bg)));
+  /* Mix in sRGB so even a black fill keeps the light notice readable. */
+  --sp-error-soft: light-dark(color-mix(in srgb, var(--sp-destructive) 12%, var(--sp-bg)),
+    color-mix(in srgb, var(--sp-destructive) 18%, var(--sp-bg)));
   --sp-destructive-text: var(--sp-admin-destructive-text, var(--destructive-text, var(--sp-error-text)));
   --sp-destructive-soft: var(--sp-admin-destructive-soft, var(--destructive-soft, var(--sp-error-soft)));
   --sp-success-text: var(--success-text, light-dark(#007d26, #8be583));
