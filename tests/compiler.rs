@@ -2950,6 +2950,28 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
+/// In a large app, functions.php loads the compiled functions from sibling chunks.
+fn generated_functions(app: &Path) -> (Vec<PathBuf>, String) {
+    let dir = app.join("sp/app");
+    let mut files = vec![dir.join("functions.php")];
+    let chunks = dir.join("chunks");
+    if chunks.is_dir() {
+        files.extend(
+            std::fs::read_dir(chunks)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "php")),
+        );
+        files.sort();
+    }
+    let source = files
+        .iter()
+        .map(|path| std::fs::read_to_string(path).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    (files, source)
+}
+
 /// Every action, access rule, and validator in tests/differential/cases.ts runs under
 /// Node and as compiled PHP; the results must be identical. This is what "supported" means.
 #[test]
@@ -3020,12 +3042,12 @@ fn compiled_php_matches_node_on_every_differential_case() {
         .expect("the app plugin");
     let runtime = plugins.join("spacepress-runtime");
 
-    let functions = std::fs::read_to_string(app.join("sp/app/functions.php")).unwrap();
+    let (files, functions) = generated_functions(&app);
     // Every PHP built-in the compiler emits is called by its full name (`\\count`), so PHP doesn't
     // look it up in `namespace SpacePressApp` first.
     let unqualified = Command::new("php")
         .arg(root().join("tests/php/unqualified_calls.php"))
-        .arg(app.join("sp/app/functions.php"))
+        .args(&files)
         .output()
         .unwrap();
     assert!(
@@ -3353,7 +3375,7 @@ fn compiled_tsx_renders_the_html_react_renders() {
     assert_eq!(rendered["1"]["error"], "a void element's child ran", "{rendered}");
     // Literal JSX is folded into markup at build time; what folding leaves to the runtime still
     // calls `Html::element` (src/compile/html.rs).
-    let functions = std::fs::read_to_string(app.join("sp/app/functions.php")).unwrap();
+    let (_, functions) = generated_functions(&app);
     let body = |name: &str| {
         functions
             .split(&format!(
@@ -3362,7 +3384,7 @@ fn compiled_tsx_renders_the_html_react_renders() {
             ))
             .nth(1)
             .and_then(|rest| rest.split("\n}\n").next())
-            .unwrap_or_else(|| panic!("no {name} in functions.php"))
+            .unwrap_or_else(|| panic!("no {name} in compiled functions"))
             .to_string()
     };
     // Layout may wrap calls, but the first argument must still name the tag.
@@ -5611,8 +5633,26 @@ fn a_many_ref_gets_a_join_table_and_relations_both_ways() {
     assert_eq!(dirs.len(), 1, "{dirs:?}");
     let migration = std::fs::read_to_string(dirs[0].join("migration.sql")).unwrap();
     // Both sides custom tables: constraints cascade. A post-backed side: no constraint.
-    assert!(migration.contains("CREATE TABLE `{prefix}sp__join_notes_tags` (\n\t`owner_id` BIGINT UNSIGNED NOT NULL,\n\t`target_id` BIGINT UNSIGNED NOT NULL,\n\t`position` BIGINT NOT NULL,\n\tPRIMARY KEY (`owner_id`, `target_id`),\n\tKEY `target_id` (`target_id`),\n\tCONSTRAINT `sp_notes_tags_owner_id_fk` FOREIGN KEY (`owner_id`) REFERENCES `{prefix}sp_notes` (`id`) ON DELETE CASCADE,\n\tCONSTRAINT `sp_notes_tags_target_id_fk` FOREIGN KEY (`target_id`) REFERENCES `{prefix}sp_tags` (`id`) ON DELETE CASCADE\n)"), "{migration}");
-    assert!(migration.contains("CREATE TABLE `{prefix}sp__join_posts_tags` (\n\t`owner_id` BIGINT UNSIGNED NOT NULL,\n\t`target_id` BIGINT UNSIGNED NOT NULL,\n\t`position` BIGINT NOT NULL,\n\tPRIMARY KEY (`owner_id`, `target_id`),\n\tKEY `target_id` (`target_id`)\n)"), "{migration}");
+    let columns = "`owner_id` BIGINT UNSIGNED NOT NULL,\n\t\
+                   `target_id` BIGINT UNSIGNED NOT NULL,\n\t\
+                   `position` BIGINT NOT NULL,\n\t\
+                   PRIMARY KEY (`owner_id`, `target_id`),\n\t\
+                   KEY `owner_position` (`owner_id`, `position`, `target_id`),\n\t\
+                   KEY `target_id` (`target_id`, `owner_id`, `position`)";
+    assert!(
+        migration.contains(&format!(
+            "CREATE TABLE `{{prefix}}sp__join_notes_tags` (\n\t{columns},\n\t\
+             CONSTRAINT `sp_notes_tags_owner_id_fk` FOREIGN KEY (`owner_id`) REFERENCES `{{prefix}}sp_notes` (`id`) ON DELETE CASCADE,\n\t\
+             CONSTRAINT `sp_notes_tags_target_id_fk` FOREIGN KEY (`target_id`) REFERENCES `{{prefix}}sp_tags` (`id`) ON DELETE CASCADE\n)"
+        )),
+        "{migration}"
+    );
+    assert!(
+        migration.contains(&format!(
+            "CREATE TABLE `{{prefix}}sp__join_posts_tags` (\n\t{columns}\n)"
+        )),
+        "{migration}"
+    );
     assert!(
         !migration.contains("ADD COLUMN `tags`") && !migration.contains("`tags` LONGTEXT"),
         "{migration}"

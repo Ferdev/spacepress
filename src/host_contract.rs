@@ -185,6 +185,19 @@ pub const MOUNT: &[(&str, &str)] = &[
     ),
 ];
 
+/// Browser file resolution for hosts that publish compact asset paths.
+const BROWSER_ASSETS: &str =
+    "Pass `url` to `Loader::load` for the store's browser files. A host that publishes shorter paths can use
+`Loader::asset_paths($manifest)` to map store directories to compact directories. The runtime and app
+take separate URL-safe prefixes from the first 12 bytes of their SHA-256 digests. Preserve the paths
+beneath each directory for imports and stylesheets. Publish only browser files allowed by the host.
+
+The optional `assetUrl` callback receives the compact path and the original store path, both relative.
+Return a URL only when the host can serve it for this request. Return `null` to use the ordinary
+`url` plus the store path. WordPress may ask for a directory before a plugin appends a filename.
+Only select a static directory after publishing all its browser files. Keep restricted assets behind
+the host's access checks.";
+
 /// Frontend ownership (`ownsFrontend` in the hosted manifest).
 pub const OWNS_FRONTEND: &str = "Every hosted manifest carries a boolean `ownsFrontend`. It is `true` when the build owns the public frontend (no external or disabled `frontend` mode, and `sp/app/` defines at least one page or `not-found.tsx`, or any collection defines a frontend `url` pattern), so a host can route pages, 404s and WordPress paths to WordPress. It is `false` for headless builds (no pages, no `not-found.tsx`, no kind frontend URLs, or `frontend: false` / an external `frontend` URL) that serve only APIs, actions or `route.ts` handlers alongside an external frontend.";
 
@@ -232,6 +245,7 @@ pub fn render_doc() -> String {
     for (call, when) in MOUNT {
         out.push_str(&format!("| `{call}` | {when} |\n"));
     }
+    out.push_str(&format!("\n### Browser assets\n\n{BROWSER_ASSETS}\n"));
     out.push_str("\n### Hooks a host implements or listens to\n\n| Hook | Kind | What |\n|---|---|---|\n");
     for (name, kind, what) in HOOKS {
         out.push_str(&format!("| `{name}` | {kind} | {what} |\n"));
