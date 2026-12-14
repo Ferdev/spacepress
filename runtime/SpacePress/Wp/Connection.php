@@ -149,7 +149,7 @@ final class Connection {
 		if ( $this->inTxControl ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
 			return;
 		}
-		if ( preg_match( '/^\s*(?:CREATE|ALTER|DROP|RENAME|TRUNCATE|USE)\b/i', $sql ) === 1 ) {
+		if ( self::invalidates_sql_cache( $sql ) ) {
 			$this->invalidateSchemaCache();
 			$this->clearStatementCache();
 		} elseif ( stripos( $sql, 'sp__migrations' ) !== false && preg_match( '/^\s*(?:INSERT|UPDATE|DELETE|REPLACE)\b/i', $sql ) === 1 ) {
@@ -389,8 +389,8 @@ final class Connection {
 			$this->assertLeases();
 		}
 		$this->before_statement( $sql );
-		$is_ddl = preg_match( '/^\s*(?:CREATE|ALTER|DROP|RENAME|TRUNCATE|USE)\b/i', $sql ) === 1;
-		if ( $is_ddl ) {
+		$invalidates_cache = self::invalidates_sql_cache( $sql );
+		if ( $invalidates_cache ) {
 			$this->invalidateSchemaCache();
 		} elseif ( ! self::plain_read( $sql ) && stripos( $sql, 'sp__migrations' ) !== false ) {
 			$this->migration_cache = array();
@@ -428,11 +428,17 @@ final class Connection {
 			$mysqli = $this->resolve_mysqli( $force_primary ? $hint_sql : $sql, $force_primary );
 		}
 		$this->lastMysqli = $mysqli; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Preserve the existing PHP property name.
-		if ( $is_ddl ) {
+		if ( $invalidates_cache ) {
 			$this->clearStatementCache( $mysqli );
 		}
 
-		return $this->run_mysqli( $mysqli, $sql, $values, ! $is_ddl && self::cacheable_statement( $sql ) );
+		return $this->run_mysqli( $mysqli, $sql, $values, ! $invalidates_cache && self::cacheable_statement( $sql ) );
+	}
+
+	/** DDL changes table metadata. SET and USE can change how the same SQL is parsed or resolved. */
+	private static function invalidates_sql_cache( string $sql ): bool {
+		// Treat leading comments conservatively: they can prefix or contain a session change.
+		return preg_match( '/^\s*(?:(?:CREATE|ALTER|DROP|RENAME|TRUNCATE|USE|SET)\b|\/\*|--|#)/i', $sql ) === 1;
 	}
 
 	/** Only DML/SELECT statements are eligible for mysqli prepared-statement reuse. */
