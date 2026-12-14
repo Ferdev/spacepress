@@ -11,7 +11,7 @@ import {
 	viewToQuery,
 } from '@spacepress-admin/admin-toolkit';
 // eslint-disable-next-line @spacepress-admin/design-system/use-new-components -- See: ARC-1359
-import { Tabs } from '@spacepress-admin/design-system';
+import { Select, Tabs } from '@spacepress-admin/design-system';
 import { useView, DataViews } from '@spacepress-admin/views';
 import { filterSortAndPaginate } from '@spacepress-admin/dataviews';
 import type { View, Action } from '@spacepress-admin/dataviews';
@@ -310,6 +310,11 @@ function PostList() {
 		return null;
 	}
 
+	const items = ( postTypeObject.views ?? [] ).map( ( { slug: value, label } ) => ( {
+		value,
+		label,
+	} ) );
+
 	const selection = searchParams.postIds ?? [];
 
 	// Auto-select first post in list view if none selected
@@ -326,7 +331,31 @@ function PostList() {
 		<Page
 			title={ postTypeObject.labels?.name }
 			subTitle={ postTypeObject.labels?.description }
-			className={ `${ postTypeObject.name.toLowerCase() }-page` }
+			badges={
+				items.length > 1 && (
+					<Select.Root
+						items={ items }
+						value={ slug }
+						onValueChange={ ( value ) => {
+							if ( value !== null ) handleTabChange( value );
+						} }
+					>
+						<Select.Trigger
+							className="post-list__view-select"
+							size="compact"
+							aria-label={ __( 'Filter view', 'spacepress-admin' ) }
+						/>
+						<Select.Popup>
+							{ items.map( ( { value, label } ) => (
+								<Select.Item key={ value } value={ value } size="compact">
+									{ label }
+								</Select.Item>
+							) ) }
+						</Select.Popup>
+					</Select.Root>
+				)
+			}
+			className={ `post-list ${ postTypeObject.name.toLowerCase() }-page` }
 			actions={
 				( labels?.add_new_item &&
 					canCreateRecord &&
@@ -415,26 +444,18 @@ function PostList() {
 					/>
 				) }
 				tabs={
-					!! postTypeObject.views?.length &&
-					postTypeObject.views?.length > 1 && (
+					items.length > 1 && (
 						<Tabs.Root
+							className="post-list__view-tabs"
 							onValueChange={ handleTabChange }
-							value={ slug ?? null }
+							value={ slug }
 						>
 							<Tabs.List density="compact">
-								{ postTypeObject.views.map(
-									( filter: {
-										slug: string;
-										label: string;
-									} ) => (
-										<Tabs.Tab
-											value={ filter.slug }
-											key={ filter.slug }
-										>
-											{ filter.label }
-										</Tabs.Tab>
-									)
-								) }
+								{ items.map( ( { value, label } ) => (
+									<Tabs.Tab value={ value } key={ value }>
+										{ label }
+									</Tabs.Tab>
+								) ) }
 							</Tabs.List>
 						</Tabs.Root>
 					)
