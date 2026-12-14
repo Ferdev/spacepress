@@ -90,11 +90,16 @@ final class VerifiedDownload {
 			$suffix = (int) $parts[2];
 			return 0 === $suffix || 0 === $size ? false : array( max( 0, $size - $suffix ), $size - 1 );
 		}
+		// Compare normalized decimal bounds before PHP saturates large integers.
+		if ( '' !== $parts[2] ) {
+			$first = ltrim( $parts[1], '0' );
+			$last  = ltrim( $parts[2], '0' );
+			if ( strlen( $last ) < strlen( $first ) || ( strlen( $last ) === strlen( $first ) && strcmp( $last, $first ) < 0 ) ) {
+				return null;
+			}
+		}
 		$start = (int) $parts[1];
 		$end   = '' === $parts[2] ? $size - 1 : (int) $parts[2];
-		if ( '' !== $parts[2] && $end < $start ) {
-			return null;
-		}
 		return $start >= $size ? false : array( $start, min( $end, $size - 1 ) );
 	}
 

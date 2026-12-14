@@ -7,6 +7,8 @@ namespace SpacePress\Media;
 /**
  * An optional digest index inside one private bucket. Each file keeps its own
  * path. Neither reads nor restores depend on the index or on hardlink support.
+ * Retirement retains both links for revision restores. A future hard purge
+ * must also reclaim index links left without any file paths.
  */
 final class LocalBlobs {
 
@@ -28,7 +30,8 @@ final class LocalBlobs {
 				@unlink( $source );
 				return null;
 			}
-			// A corrupt cache entry cannot replace the upload or rewrite older revisions.
+			// Evict only the damaged index link. The verified upload repopulates it after commit.
+			self::evict_corrupt( $dest, $index, $sha256 );
 			@unlink( $dest );
 		}
 
@@ -58,6 +61,34 @@ final class LocalBlobs {
 			}
 			self::link( $dest, $index );
 		};
+	}
+
+	/** Serialize recovery on the pinned inode. A concurrent replacement must survive. */
+	private static function evict_corrupt( string $path, string $index, string $sha256 ): void {
+		$file = @fopen( $path, 'rb' );
+		if ( false === $file ) {
+			return;
+		}
+		try {
+			if ( ! flock( $file, LOCK_EX | LOCK_NB ) ) {
+				return;
+			}
+			$pinned = fstat( $file );
+			clearstatcache( true, $index );
+			$current = @lstat( $index );
+			if ( ! $pinned || ! $current || $pinned['dev'] !== $current['dev'] || $pinned['ino'] !== $current['ino'] ) {
+				return;
+			}
+			// A read failure alone does not establish corruption.
+			$hash   = hash_init( 'sha256' );
+			$read   = hash_update_stream( $hash, $file );
+			$digest = hash_final( $hash );
+			if ( $read === $pinned['size'] && $sha256 !== $digest ) {
+				@unlink( $index );
+			}
+		} finally {
+			fclose( $file );
+		}
 	}
 
 	private static function link( string $source, string $dest ): bool {

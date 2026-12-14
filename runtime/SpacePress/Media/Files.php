@@ -113,14 +113,21 @@ final class Files {
 
 	// ================================================================ rows
 
+	/** Check the same backend before granting an upload and again when storing it. */
+	public static function upload_storage(): FileStorage {
+		$storage = self::storage();
+		$why     = $storage->unavailable();
+		if ( null !== $why ) {
+			throw new HttpError( 503, 'files_unavailable', $why );
+		}
+		return $storage;
+	}
+
 	/** A signed PUT gets only an upload receipt, never the download grant of an ordinary upload. */
 	public static function upload( string $name, string $tmpPath, string $filename, ?Viewer $viewer, ?string $expected_sha256 = null, bool $receipt_only = false ): array { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing parameter.
 		$bucket = self::bucket( $name );
 		self::require( $bucket, $name, 'create', $viewer, null );
-		$storage = self::storage();
-		if ( ( $why = $storage->unavailable() ) !== null ) { // phpcs:ignore Generic.CodeAnalysis.AssignmentInCondition.Found, Squiz.PHP.DisallowMultipleAssignments.FoundInControlStructure -- Keep the assignment and its test together.
-			throw new HttpError( 503, 'files_unavailable', $why );
-		}
+		$storage = self::upload_storage();
 		if ( ! is_file( $tmpPath ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
 			throw HttpError::invalidInput( 'No file was uploaded', '/file' );
 		}

@@ -29,6 +29,7 @@ final class SignedUpload {
 		if ( $creator->user !== $viewer->user ) {
 			Files::require( $bucket, $name, 'create', $creator, null );
 		}
+		$storage = Files::upload_storage();
 		try {
 			$input = json_decode( $body, true, 8, JSON_THROW_ON_ERROR );
 		} catch ( \JsonException ) {
@@ -54,7 +55,7 @@ final class SignedUpload {
 		$claims = array( $id, $filename, $size, $sha256, $exp, bin2hex( random_bytes( 16 ) ) );
 		$grant  = rtrim( strtr( base64_encode( json_encode( $claims, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE ) ), '+/', '-_' ), '=' );
 		$sig    = Files::signer()->sign( self::message( $name, $grant ) );
-		$url    = Files::storage()->apiUrl( '/files/' . rawurlencode( $name ) . '/upload' );
+		$url    = $storage->apiUrl( '/files/' . rawurlencode( $name ) . '/upload' );
 		return Response::json(
 			array(
 				'method'    => 'PUT',
@@ -95,9 +96,6 @@ final class SignedUpload {
 			throw $deny;
 		}
 		$creator = self::creator( $id );
-		if ( strlen( $body ) !== $size ) {
-			throw HttpError::invalidInput( 'The request length does not match the grant', '/size' );
-		}
 
 		// Never sign in the bearer. Run only the file operation with the grant creator's
 		// explicit viewer, rechecking access even on a replay. Ignore client-supplied keys.
@@ -105,6 +103,9 @@ final class SignedUpload {
 		db()->setActor( $creator->user );
 		try {
 			Files::require( Files::bucket( $name ), $name, 'create', $creator, null );
+			if ( strlen( $body ) !== $size ) {
+				throw HttpError::invalidInput( 'The request length does not match the grant', '/size' );
+			}
 			return Receipts::around(
 				'files:put',
 				array(),

@@ -143,14 +143,15 @@ fn access(rule: &Access) -> (Value, String) {
     }
 }
 
-/// Whether the rule lets a request through without signing in. A coded rule may, so it counts.
-fn open(rule: &Access) -> bool {
-    match rule {
-        Access::Allow(allowed) => *allowed,
-        Access::Role(role) => role == "anyone",
-        Access::Fn(_) => true,
-        Access::Owner | Access::Self_ => false,
-    }
+/// A coded rule may allow a guest, but only these rules always do.
+fn anyone(rule: &Access) -> bool {
+    matches!(rule, Access::Allow(true)) || matches!(rule, Access::Role(role) if role == "anyone")
+}
+
+enum SignIn {
+    ByRule,
+    Required,
+    Unused,
 }
 
 fn security(anonymous: bool) -> Value {
@@ -182,8 +183,7 @@ struct Op {
     rule: Option<Access>,
     /// Extra sentences after the access note.
     notes: Vec<String>,
-    /// No sign-in is read at all (a signed webhook, a signed download link).
-    unauthenticated: bool,
+    sign_in: SignIn,
 }
 
 impl Op {
@@ -200,7 +200,7 @@ impl Op {
             statuses: Vec::new(),
             rule: None,
             notes: Vec::new(),
-            unauthenticated: false,
+            sign_in: SignIn::ByRule,
         }
     }
 
@@ -229,6 +229,17 @@ impl Op {
         self
     }
 
+    /// The caller must sign in before the app evaluates its rule.
+    fn signed_in_rule(mut self, rule: &Access) -> Op {
+        self.sign_in = SignIn::Required;
+        self.rule = Some(if anyone(rule) {
+            Access::Role("authenticated".into())
+        } else {
+            rule.clone()
+        });
+        self
+    }
+
     fn note(mut self, note: impl Into<String>) -> Op {
         self.notes.push(note.into());
         self
@@ -240,7 +251,7 @@ impl Op {
     }
 
     fn unauthenticated(mut self) -> Op {
-        self.unauthenticated = true;
+        self.sign_in = SignIn::Unused;
         self
     }
 
@@ -253,14 +264,14 @@ impl Op {
                 let (name, sentence) = access(rule);
                 description.push(format!("Access: {sentence}"));
                 out["x-spacepress-access"] = name;
-                if !matches!(rule, Access::Allow(true)) && !matches!(rule, Access::Role(r) if r == "anyone") {
+                if !anyone(rule) {
                     statuses.extend([401, 403]);
                 }
-                if open(rule) {
+                if matches!(self.sign_in, SignIn::ByRule) && (anyone(rule) || matches!(rule, Access::Fn(_))) {
                     out["security"] = security(true);
                 }
             }
-            None if self.unauthenticated => out["security"] = json!([]),
+            None if matches!(self.sign_in, SignIn::Unused) => out["security"] = json!([]),
             None => {
                 description.push("Access: WordPress core's own rules for this route decide.".into());
                 out["security"] = security(true);
@@ -1201,7 +1212,7 @@ impl Builder<'_> {
             .rule(create)
             .body(upload("The file, as the multipart field `file`.", json!({})))
             .ok(201, envelope("The stored file, with a signed link.", file.clone()))
-            .errors(&[413]),
+            .errors(&[413, 503]),
         );
         let upload_path = format!("{base}/upload");
         let digest = json!({ "type": "string", "pattern": "^[a-f0-9]{64}$" });
@@ -1216,7 +1227,7 @@ impl Builder<'_> {
                 format!("Sign an upload to {name}"),
                 format!("Requires a WordPress site account with a role and create access to this bucket. The URL grants PUT of exactly the named file until it expires.{accept}"),
             )
-            .rule(if open(create) { &signed_in } else { create })
+            .signed_in_rule(create)
             .body(body("The expected file.", json!({
                 "type": "object", "required": ["filename", "size", "sha256"],
                 "properties": { "filename": filename, "size": size, "sha256": digest }
@@ -1226,7 +1237,7 @@ impl Builder<'_> {
                 "properties": { "method": { "const": "PUT" }, "url": { "type": "string" },
                     "expiresAt": { "type": "string", "format": "date-time" } }
             })))
-            .errors(&[413]),
+            .errors(&[413, 503]),
         );
         let signed_query = |key: &str, description: &str| json!({ "name": key, "in": "query", "required": true, "description": description, "schema": { "type": "string" } });
         let signature = signed_query("sig", "The link's signature.");
@@ -1248,7 +1259,7 @@ impl Builder<'_> {
                 "properties": { "id": { "type": "integer" }, "bucket": { "const": name },
                     "filename": filename, "size": size, "sha256": digest, "mime": { "type": "string" } }
             })))
-            .errors(&[403, 409, 413]),
+            .errors(&[403, 409, 413, 503]),
         );
         self.paths.add(
             &format!("{base}/{{id}}"),
@@ -2136,6 +2147,27 @@ mod tests {
             doc["paths"]["/posts"]
         );
         assert_eq!(doc["paths"]["/posts/{id}"]["get"]["operationId"], "posts.get");
+    }
+
+    #[test]
+    fn signing_requires_a_user_and_preserves_the_bucket_rule() {
+        let doc = document(
+            r#"import { files } from "spacepress";
+            export const decks = files({ accept: ["text/plain"], maxBytes: 100, access: { create: ctx => ctx.user !== null } });
+            export const inbox = files({ accept: ["text/plain"], maxBytes: 100, access: { create: "anyone" } });"#,
+        );
+        let paths = &doc["paths"];
+        let multipart = &paths["/files/decks"]["post"];
+        assert_eq!(multipart["x-spacepress-access"], "rule");
+        assert!(multipart["security"].as_array().unwrap().contains(&json!({})));
+        assert_eq!(paths["/files/inbox"]["post"]["x-spacepress-access"], "anyone");
+        for (bucket, access) in [("decks", "rule"), ("inbox", "authenticated")] {
+            let sign = &paths[format!("/files/{bucket}/upload")]["post"];
+            assert_eq!(sign["x-spacepress-access"], access);
+            assert_eq!(sign["responses"]["503"]["$ref"], "#/components/responses/Problem");
+            let security = sign.get("security").unwrap_or(&doc["security"]).as_array().unwrap();
+            assert!(!security.is_empty() && !security.contains(&json!({})));
+        }
     }
 
     #[test]

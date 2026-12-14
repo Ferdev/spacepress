@@ -15,7 +15,15 @@ require __DIR__ . '/harness.php';
 $wp        = wpSite(
 	'media',
 	array(
-		'schema' => array(
+		// Both the in-process client and the WordPress REST server use the same local S3 fixture.
+		'muPlugins' => array(
+			'storage' => <<<'PHP'
+<?php
+add_filter( 'sp_fetch_resolve', static fn ( $answer, $host ) => 'storage.test' === $host ? array( '127.0.0.1' ) : $answer, 10, 2 );
+add_filter( 'sp_fetch_allow_address', static fn ( $open, $address, $host ) => $open || ( 'storage.test' === $host && '127.0.0.1' === $address ), 10, 3 );
+PHP
+		),
+		'schema'    => array(
 			'name'        => 'sized',
 			'collections' => array(),
 			'media'       => array(
@@ -402,7 +410,16 @@ while ($conn = stream_socket_accept(STDIN, -1)) {
         $status = (int) (@file_get_contents("$dir/status") ?: 200);
         $location = @file_get_contents("$dir/location");
         $keep = is_file("$dir/keepalive");
-        $body = 'stored-bytes';
+        [$method, $path] = explode(' ', $head, 3);
+        $object = "$dir/object-" . hash('sha256', $path);
+        $body = is_file($object) ? file_get_contents($object) : 'stored-bytes';
+        if ($method === 'PUT' && preg_match('/^Content-Length:\s*(\d+)/mi', $head, $length)) {
+            if (stripos($head, 'Expect: 100-continue') !== false) {
+                fwrite($conn, "HTTP/1.1 100 Continue\r\n\r\n");
+            }
+            file_put_contents($object, stream_get_contents($conn, (int) $length[1]));
+            $body = '';
+        }
         fwrite($conn, "HTTP/1.1 $status X\r\n" . ($location ? "Location: $location\r\n" : '') . "Content-Type: text/plain\r\nContent-Length: " . strlen($body) . "\r\nConnection: " . ($keep ? 'keep-alive' : 'close') . "\r\n\r\n$body");
     } while ($keep);
     fclose($conn);
@@ -427,17 +444,17 @@ $serve   = static function ( string $address ) use ( $store ): int {
 $port    = $serve( '127.0.0.1' );
 register_shutdown_function( static fn () => exec( 'rm -rf ' . escapeshellarg( $store ) ) );
 $requests = static fn (): array => is_file( "$store/log" ) ? file( "$store/log", FILE_IGNORE_NEW_LINES ) : array();
-$s3       = static fn ( string $endpoint ): \SpacePress\Media\S3 => new \SpacePress\Media\S3(
-	array(
-		'bucket'      => 'bucket',
-		'endpoint'    => $endpoint,
-		'pathStyle'   => true,
-		'credentials' => array(
-			'accessKeyId'     => 'test-key',
-			'secretAccessKey' => 'test-secret',
-		),
-	)
+$config   = static fn ( string $endpoint ): array => array(
+	'backend'     => 's3',
+	'bucket'      => 'bucket',
+	'endpoint'    => $endpoint,
+	'pathStyle'   => true,
+	'credentials' => array(
+		'accessKeyId'     => 'test-key',
+		'secretAccessKey' => 'test-secret',
+	),
 );
+$s3       = static fn ( string $endpoint ): \SpacePress\Media\S3 => new \SpacePress\Media\S3( $config( $endpoint ) );
 $read     = static function ( \SpacePress\Media\S3 $client, string $key ): string {
 	try {
 		ob_start();
@@ -463,8 +480,6 @@ eq( '…before any request reaches it', $requests(), array() );
 
 // A site plugin opens one named store, as for fetch(): `storage.test` has no DNS answer, so a
 // successful read proves the client connected to the checked address it was pinned to.
-add_filter( 'sp_fetch_resolve', static fn ( $answer, $host ) => 'storage.test' === $host ? array( '127.0.0.1' ) : $answer, 10, 2 );
-add_filter( 'sp_fetch_allow_address', static fn ( $open, $address, $host ) => $open || ( 'storage.test' === $host && '127.0.0.1' === $address ), 10, 3 );
 eq( 'a permitted S3 endpoint streams the object', $read( $s3( "http://storage.test:$port" ), 'k' ), 'stored-bytes' );
 eq( '…through one pinned GET', $requests(), array( 'GET /bucket/k HTTP/1.1' ) );
 file_put_contents( "$store/status", '302' );
@@ -496,6 +511,58 @@ try {
 	eq( 'S3 rejects a mismatched object before returning the emitter', $e->errorCode, 'download_unavailable' );
 }
 unset( $client );
+unlink( "$store/log" );
+
+// Only the HTTP server loads this S3-backed app update. Send binary bytes over real WP REST.
+$schema                      = $wp->plugin()->schema->raw();
+$schema['files']['archives'] = array(
+	'accept'   => array( 'application/octet-stream' ),
+	'maxBytes' => 64,
+	'access'   => array(
+		'create' => array( 'role' => 'author' ),
+		'read'   => array( 'owner' => true ),
+	),
+);
+$schema['uploads'] = $config( "http://storage.test:$port" );
+$wp->writeSchema( array( 'uploads' => array( 'bucket' => '' ) + $schema['uploads'] ) + $schema );
+$wp->startServer();
+$binary = "\x00\x01\xff\x00archive\x00";
+$spec   = array(
+	'filename' => 'payload.bin',
+	'size'     => strlen( $binary ),
+	'sha256'   => hash( 'sha256', $binary ),
+);
+$auth  = array( 'Authorization' => 'Basic ' . base64_encode( $wp->appPassword( 'author' ) ) );
+$issue = static fn () => wp_remote_post(
+	\SpacePress\Wp\Facade::url( '/files/archives/upload' ),
+	array(
+		'headers' => $auth + array( 'Content-Type' => 'application/json' ),
+		'body'    => json_encode( $spec ),
+	)
+);
+$denied = $issue();
+eq( 'misconfigured S3 refuses a grant before PUT', array( wp_remote_retrieve_response_code( $denied ), json_decode( wp_remote_retrieve_body( $denied ), true )['code'] ?? null ), array( 503, 'uploads_unavailable' ) );
+$wp->writeSchema( $schema );
+$issued = $issue();
+$ticket = json_decode( wp_remote_retrieve_body( $issued ), true )['data'] ?? array();
+eq( 'a configured S3 bucket issues a PUT grant', array( wp_remote_retrieve_response_code( $issued ), $ticket['method'] ?? null ), array( 200, 'PUT' ) );
+$put = static fn () => wp_remote_request(
+	$ticket['url'],
+	array(
+		'method'  => 'PUT',
+		'headers' => array( 'Content-Type' => 'application/octet-stream' ),
+		'body'    => $binary,
+	)
+);
+$sent    = $put();
+$receipt = json_decode( wp_remote_retrieve_body( $sent ), true )['data'] ?? array();
+eq( 'the S3 receipt describes the complete binary body', array( wp_remote_retrieve_response_code( $sent ), $receipt['size'] ?? null, $receipt['sha256'] ?? null ), array( 201, $spec['size'], $spec['sha256'] ) );
+$retry = $put();
+eq( 'a replay returns the same receipt and leaves one stored object', array( wp_remote_retrieve_response_code( $retry ), json_decode( wp_remote_retrieve_body( $retry ), true )['data'] ?? null, count( glob( "$store/object-*" ) ) ), array( 201, $receipt, 1 ) );
+$meta = wp_remote_get( \SpacePress\Wp\Facade::url( '/files/archives/' . $receipt['id'] ), array( 'headers' => $auth ) );
+$file = wp_remote_get( json_decode( wp_remote_retrieve_body( $meta ), true )['data']['url'] );
+eq( 'the owner downloads exactly the bytes persisted to S3, including NULs', array( wp_remote_retrieve_response_code( $file ), wp_remote_retrieve_body( $file ) ), array( 200, $binary ) );
+$wp->stopServer();
 unlink( "$store/log" );
 
 // One client keeps its connection to the store open across requests, as S3 does. Its host is

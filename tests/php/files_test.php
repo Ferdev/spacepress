@@ -334,6 +334,20 @@ isProblem( 'the filename must already be canonical', call( 'POST', $issue, 'alic
 isProblem( 'over-limit grant', call( 'POST', $issue, 'alice', array( 'size' => 65 ) + $spec ), 413, 'payload_too_large', '/size' );
 isProblem( 'missing digest', call( 'POST', $issue, 'alice', array( 'sha256' => null ) + $spec ), 422, 'invalid_input', '/sha256' );
 
+$binary = " ÿ archive ";
+$binary_spec = array( 'filename' => 'report.txt', 'size' => strlen( $binary ), 'sha256' => hash( 'sha256', $binary ) );
+[, $binary_ticket] = call( 'POST', $issue, 'alice', $binary_spec );
+parse_str( parse_url( $binary_ticket['url'], PHP_URL_QUERY ), $binary_grant );
+$state = static fn () => array(
+	glob( "$private/*" ),
+	glob( "$private/.blobs/*/*" ),
+	$wp->scalar( 'SELECT COUNT(*) FROM {prefix}sp__files' ),
+	$wp->scalar( 'SELECT COUNT(*) FROM {prefix}sp__receipts' ),
+);
+$before_rejection = $state();
+isProblem( 'matching size and digest still require an accepted MIME type', call( 'PUT', $issue, null, $binary, $binary_grant ), 422, 'invalid_input', '/file' );
+eq( 'MIME rejection leaves no file, digest link, row or receipt', $state(), $before_rejection );
+
 // Exercise the actual WP REST handler, with the application password only on POST.
 $issued = wp_remote_post(
 	\SpacePress\Wp\Facade::url( $issue ),
@@ -382,6 +396,7 @@ eq( 'only the grant owner gets a fresh read URL from the bucket', array( $upload
 isProblem( 'changed input cannot retrieve the receipt', call( 'PUT', $issue, null, str_rot13( $raw ), $grant ), 409, 'idempotency_mismatch' );
 $issuer = get_userdata( $wp->userId( 'alice' ) );
 $issuer->set_role( 'subscriber' );
+isProblem( 'revoked create permission takes precedence over byte count', call( 'PUT', $issue, null, $raw . '!', $grant ), 403, 'forbidden' );
 isProblem( 'permission revocation applies to replays too', call( 'PUT', $issue, null, $raw, $grant ), 403, 'forbidden' );
 $issuer->set_role( 'author' );
 \SpacePress\Identity\Plugin::$accounts->suspend( $issuer->ID, true );
@@ -448,6 +463,12 @@ eq(
 );
 $head = wp_remote_head( $url );
 eq( 'HEAD opts into the same cache with an empty body', array( wp_remote_retrieve_response_code( $head ), wp_remote_retrieve_header( $head, 'a8c-edge-cache' ), wp_remote_retrieve_body( $head ) ), array( 200, 'cache', '' ) );
+$ranged_head = wp_remote_head( $url, array( 'headers' => array( 'Range' => 'bytes=1-3' ) ) );
+eq(
+	'HEAD ignores Range and describes the complete file',
+	array( wp_remote_retrieve_response_code( $ranged_head ), wp_remote_retrieve_header( $ranged_head, 'content-length' ), wp_remote_retrieve_header( $ranged_head, 'accept-ranges' ), wp_remote_retrieve_header( $ranged_head, 'content-range' ), wp_remote_retrieve_body( $ranged_head ) ),
+	array( 200, '8', 'bytes', '', '' )
+);
 $conditional = wp_remote_get( $url, array( 'headers' => array( 'If-None-Match' => $headers['ETag'] ) ) );
 eq(
 	'an unchanged download has no body and cannot be cached at the edge',
@@ -469,6 +490,21 @@ eq( 'oversized suffix', $range( 'bytes=-999999999999999999999' ), array( 206, 'e
 eq( 'past the end', $range( 'bytes=8-' ), array( 416, '', 'bytes */8', 'no-cache' ) );
 eq( 'multi-range falls back to one full response', $range( 'bytes=0-1,4-5' ), array( 200, 'everyone', '', 'cache' ) );
 eq( 'If-Range needs a strong match', $range( 'bytes=-2', array( 'If-Range' => 'W/' . $headers['ETag'] ) ), array( 200, 'everyone', '', 'cache' ) );
+eq( 'a different strong validator falls back to the full file', $range( 'bytes=1-3', array( 'If-Range' => '"other"' ) ), array( 200, 'everyone', '', 'cache' ) );
+eq( 'reversed bounds beyond integer precision are ignored', $range( 'bytes=999999999999999999999-999999999999999999998' ), array( 200, 'everyone', '', 'cache' ) );
+eq( 'ordered large bounds are unsatisfiable', $range( 'bytes=0999999999999999999998-999999999999999999999' ), array( 416, '', 'bytes */8', 'no-cache' ) );
+foreach ( array( 'bytes=0-', 'bytes=-1' ) as $empty_range ) {
+	$empty = \SpacePress\Media\VerifiedDownload::response(
+		static fn () => throw new \LogicException( 'Cannot stream a range of an empty file' ),
+		'GET',
+		array( 'range' => $empty_range ),
+		array( 'Content-Length' => '0' )
+	);
+	[$empty_status, $empty_headers, $empty_body] = $empty->http();
+	ob_start();
+	\SpacePress\Response::emit( $empty_body );
+	eq( "empty download rejects $empty_range", array( $empty_status, $empty_headers['Content-Range'], $empty_headers['Content-Length'], ob_get_clean() ), array( 416, 'bytes */0', '0', '' ) );
+}
 eq( 'conditional requests take priority over Range', $range( 'bytes=-2', array( 'If-None-Match' => $headers['ETag'] ) ), array( 304, '', '', 'no-cache' ) );
 $private_get = wp_remote_get( $url, array( 'headers' => array( 'Cookie' => 'session=private' ) ) );
 eq(
@@ -506,6 +542,9 @@ chmod( $shared_file, 0600 ); // Simulate out-of-band corruption of a sealed file
 file_put_contents( $shared_file, 'tampered' );
 [, $replacement] = $upload( 'shared', 'everyone', 'again.txt', 'bob' );
 eq( 'a corrupt digest index does not poison a fresh upload or overwrite history', array( $download( $replacement['url'] )[2], file_get_contents( $shared_file ) ), array( 'everyone', 'tampered' ) );
+[, $next_copy] = $upload( 'shared', 'everyone', 'next.txt', 'alice' );
+$stored_path = static fn ( array $file ): string => WpFiles::root() . '/talks/' . $wp->scalar( 'SELECT path FROM {prefix}sp__files WHERE id = ?', array( $file['id'] ) );
+eq( 'the next upload reuses the repaired index', array( $download( $next_copy['url'] )[2], fileinode( $stored_path( $next_copy ) ) ), array( 'everyone', fileinode( $stored_path( $replacement ) ) ) );
 [$status, $headers, $failure] = $serve( $asset );
 eq( 'even same-size storage corruption fails before cacheable headers', array( $status, $headers['Cache-Control'], json_decode( $failure, true )['code'] ), array( 502, 'private, no-store', 'download_unavailable' ) );
 $failed_get = wp_remote_get( $url );
@@ -728,6 +767,8 @@ $hostDirFilter = static fn () => $hostDir;
 $relDirFilter  = static fn () => 'relative/private';
 update_option( WpFiles::OK, '0', true );
 eq( 'a failed probe closes uploads', is_string( ( new WpFiles( $wp->connection(), 'talks' ) )->unavailable() ), true );
+isProblem( 'a failed protection probe blocks grant issuance', call( 'POST', $issue, 'alice', $spec ), 503, 'files_unavailable' );
+isProblem( 'a denied caller still receives the permission error', call( 'POST', $issue, 'sub', $spec ), 403, 'forbidden' );
 add_filter( 'sp_private_dir', $relDirFilter );
 eq( 'a relative host directory is ignored', is_string( ( new WpFiles( $wp->connection(), 'talks' ) )->unavailable() ), true );
 remove_filter( 'sp_private_dir', $relDirFilter );
