@@ -124,6 +124,18 @@ export function text(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+export function hasPostAuthor(c: Collection) {
+  return c.kindType === "post" && c.columns.author?.system && c.columns.author.generated;
+}
+
+export function isAuthorId(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+export function authorDisplayName(name: unknown): string | undefined {
+  return typeof name === "string" ? decodeHtmlEntities(name).trim() || undefined : undefined;
+}
+
 /**
  * Return a safe URL string for `href` attributes: either a root-relative path
  * starting with a single `/` (never protocol-relative `//` or `/\`), or an

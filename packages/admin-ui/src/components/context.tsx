@@ -11,10 +11,15 @@ export type LoadState<T> =
 export function useAsyncLoad<T>(
   load: (signal: AbortSignal) => Promise<T>,
   deps: readonly unknown[],
+  enabled = true,
 ): LoadState<T> {
-  const request = useMemo(() => (signal: AbortSignal) => load(signal), deps);
+  const request = useMemo(
+    () => enabled ? (signal: AbortSignal) => load(signal) : null,
+    [enabled, ...deps],
+  );
   const [result, setResult] = useState<{ request: typeof request; state: LoadState<T> }>();
   useEffect(() => {
+    if (!request) return;
     const controller = new AbortController();
     const { signal } = controller;
     request(signal).then(
