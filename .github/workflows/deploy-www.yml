@@ -100,11 +100,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: npm run build --prefix www
 
+      - name: Install SSH tooling for publishing
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
       - name: Sync reviewed docs and posts
         if: hashFiles('tools/www-sync/main.rs') != ''
         env:
           SP_APP_PASSWORD: ${{ secrets.SP_APP_PASSWORD }}
           SYNC_CONTENT: ${{ inputs.sync_content }}
+          PRESSABLE_SSH_HOST: ${{ inputs.sync_content && secrets.PRESSABLE_SSH_HOST || '' }}
+          PRESSABLE_SSH_USER: ${{ inputs.sync_content && secrets.PRESSABLE_SSH_USER || '' }}
+          PRESSABLE_SSH_KNOWN_HOSTS: ${{ inputs.sync_content && secrets.PRESSABLE_SSH_KNOWN_HOSTS || '' }}
+          SSHPASS: ${{ inputs.sync_content && secrets.PRESSABLE_SSH_PASSWORD || '' }}
         run: cargo run --locked --example www-sync
 
       - name: Push SpacePress build
@@ -121,8 +130,6 @@ jobs:
           SSHPASS: ${{ secrets.PRESSABLE_SSH_PASSWORD }}
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq sshpass
           known_hosts=$(mktemp)
           trap 'rm -f "$known_hosts"' EXIT
           chmod 600 "$known_hosts"

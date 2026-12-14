@@ -187,13 +187,32 @@ export async function GET(request: RouteRequest, { db }: RouteCtx): Promise<Rout
 
 ### Verified downloads
 
-A public GET handler can return an attachment from a public file bucket or a remote HTTPS URL. The request path must end in `/<sha256>/<filename>`. Supply a lowercase SHA-256, byte count and safe ASCII filename from a trusted record.
+A public GET handler can return an attachment from a public file bucket or a remote HTTPS URL. The request path must end in `/<sha256>/<filename>`. Supply a lowercase SHA-256, byte count and filename from a trusted record. Start the filename with an ASCII letter or digit. The remaining characters can be ASCII letters, digits, dots, underscores, plus signs or hyphens. The limit is 200 characters in total.
 
 ```ts
 return { download: { filename, size, sha256, bucket: "assets", fileId } };
 ```
 
-For remote downloads, supply `url` in place of `bucket` and `fileId`. Never forward an arbitrary request URL. SpacePress checks each redirect, verifies the bytes before sending headers and handles HEAD and conditional requests. The runtime controls content type, disposition and caching. Public anonymous downloads opt into immutable caching for a year. Use a separate URL for content that changes.
+For remote downloads, supply `url` in place of `bucket` and `fileId`. For remote HTTPS and S3 downloads, the full file must fit within 256 MiB, even when requesting a range. Never forward an arbitrary request URL. SpacePress checks each redirect, verifies the bytes before sending headers and handles HEAD and conditional requests. The runtime controls content type, disposition and caching. Public anonymous downloads opt into immutable caching for a year. Use a separate URL for content that changes.
+
+### Resume a verified download
+
+Keep the strong `ETag` from the original response, including the quotes.
+If you saved the first 1,024 bytes, send these headers on the next GET to
+the same URL.
+
+```http
+Range: bytes=1024-
+If-Range: "<sha256>"
+```
+
+Append the response only when the status is `206 Partial Content` and
+`Content-Range` starts at the saved length. A different or weak ETag, a
+malformed range or multiple ranges can return the entire file with `200`.
+Replace the partial copy in that case. A `416` response includes the full
+length in `Content-Range: bytes */<size>`. Check the local length and digest
+before deciding whether to start again. Partial responses stay out of shared
+caches. HEAD returns the full file's headers without a body.
 
 ## Connectors
 
@@ -237,8 +256,69 @@ export const attachments = files({
 ```
 
 - Islands upload with [`uploadFile(api.attachments, file)`](/docs/core/pages-and-islands#upload-a-file-from-an-island); external clients use `client.files.attachments.upload(file)`.
-- Loading a `f.file(bucket)` column through `with` gives a signed URL that lasts 5 minutes.
+- Loading an `f.file(bucket)` column through `with` gives authorized readers a signed URL that lasts five minutes. Other readers receive the ID.
 - Hooks, queries, mutations, routes and jobs read files through `ctx.files`: `await files.attachments.get(id)` returns the metadata and a signed URL (or `null`), `await files.attachments.readText(id)` the UTF-8 text, and `await files.attachments.readBase64(id)` the bytes as base64, up to 16 MiB. Access rules can't read files.
+
+<Warning title="Check permission before sharing a file">
+`ctx.files` performs trusted server reads. Before returning a signed URL
+or file contents, verify the caller can read that file. Anyone holding
+the download URL can use it until it expires or the file is retired.
+</Warning>
+
+### Delegate one upload
+
+For an ordinary upload, use `client.files.attachments.upload(file)`. If a
+separate uploader needs to send bytes without a WordPress session, give it
+a signed PUT URL. A signed-in site member with a role and the bucket's
+`create` permission requests the URL. This example uses a same-origin
+WordPress REST nonce and the default API namespace.
+
+```ts
+async function requestUpload(file: File, nonce: string) {
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  const sha256 = Array.from(new Uint8Array(digest), byte =>
+    byte.toString(16).padStart(2, "0")
+  ).join("");
+  const response = await fetch("/wp-json/spacepress/v1/files/attachments/upload", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-WP-Nonce": nonce },
+    body: JSON.stringify({ filename: file.name, size: file.size, sha256 }),
+  });
+  if (!response.ok) throw new Error(`Upload request failed (${response.status})`);
+  return (await response.json()).data;
+}
+
+async function sendUpload(url: string, file: File) {
+  const response = await fetch(url, {
+    method: "PUT",
+    credentials: "omit",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: file,
+  });
+  if (!response.ok) throw new Error(`Upload failed (${response.status})`);
+  return (await response.json()).data;
+}
+```
+
+Pass the returned `url` to `sendUpload` with the original file. Keep the
+URL private. Use a single filename of at most 200 characters, without a path. The POST returns `method`, `url` and `expiresAt`. The link
+lasts five minutes and covers one bucket, filename, byte count and lowercase
+SHA-256 digest. The PUT sends raw bytes. SpacePress checks the issuer's
+current permission, the file contents and the bucket's size and MIME rules.
+
+The PUT returns `201` with a receipt containing `id`, `bucket`, `filename`,
+`mime`, `size` and `sha256`. Retry the same URL with the same bytes before
+expiry to recover that receipt after a lost response. To download, a caller
+with read access requests `client.files.attachments.get(receipt.id)` for a
+fresh signed read URL. Signed read URLs accept GET and HEAD.
+
+### Reuse file bytes across revisions
+
+Store the receipt's ID in an `f.file(attachments)` field. On local storage
+that supports hard links, separate uploads to the same bucket can share
+verified, identical bytes automatically. Each upload keeps its own ID,
+owner, filename and permissions. Retiring one copy leaves other copies
+readable under their own rules and preserves bytes for revision restores.
 
 ## Reading CSV and decimal amounts
 

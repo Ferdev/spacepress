@@ -4,7 +4,7 @@ import { releases } from "../../data/changelog";
 
 export const metadata = {
   title: "Changelog",
-  description: "Release notes and upcoming changes to the SpacePress compiler, CLI and WordPress runtime.",
+  description: "SpacePress release notes with upgrade steps and examples for developers, editors and hosts.",
 };
 
 export default function ChangelogPage() {

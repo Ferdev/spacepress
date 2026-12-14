@@ -1,7 +1,7 @@
 ---
 uid: zr_626d1bb925432e521de2
 title: SpacePress Admin
-description: Native content editing and experimental Gutenberg collaboration.
+description: Edit collections and pages, import HTML or React, manage users and try collaborative editing in Gutenberg.
 order: 6
 status: published
 publishedAt: 2026-11-22T00:00:00.000Z
@@ -14,6 +14,71 @@ Open `/wp-admin/new/` after [starting local WordPress](/docs/getting-started/ins
 SpacePress Admin uses the WordPress block editor, typed native REST fields, and SpacePress's existing authorization for native content collections. Taxonomy assignments use native REST taxonomy properties. Classic wp-admin continues to use Secure Custom Fields.
 
 If a plugin hides a collection's taxonomy from core REST, SpacePress uses its own form and API to preserve the assignments.
+
+## Work with collection records
+
+Open a collection in the sidebar. Use search and the status tabs when available. Choose a sortable column heading to change the order. Under **View options**, choose the number of items per page and the columns to show. **Reset view** restores the defaults where available.
+
+Use **New** followed by the record type to create a record, or choose **Edit** from a row's actions. In the collection form:
+
+- For an `f.slug()` field, enter lowercase letters and numbers separated by single hyphens. When the source is the title, choose **Use Title** to copy a suggestion. Changing the title leaves an existing slug alone.
+- Check **Publishing** for status and publication date. For a saved WordPress post, **Author** shows the author's name when you can read it.
+- Save, then choose **View** to open the public URL of a published record when one is available. Use this link to check the final slug, including any suffix WordPress added.
+
+If you have delete permission, you can select several rows on the current page and choose **Delete** with the selection count. Check the selection before confirming. Each record is processed separately, so a failed deletion can leave other changes in place.
+
+## Import an editable page
+
+Use Node.js 22 or later. Run the importer on trusted source. Choose a new directory for a complete site, or an unused route for an article in an existing project.
+
+Download the blocks archive from the [GitHub release](https://github.com/spacefast/spacepress/releases) that matches your CLI. Use the archive from that release even if an older release has the same filename. Save it in the directory where you will run the importer, then install it locally.
+
+```bash
+npm install --save-dev ./spacepress-blocks-0.1.0.tgz
+```
+
+If the archive has a different version, substitute its filename. The commands below use the installed `spacepress-blocks` executable.
+
+### Start a new project from HTML or React
+
+Preview the blocks, editable fields and warnings for a static site, then create the project.
+
+```bash
+npx spacepress-blocks editable public/index.html --assets public --dry-run
+npx spacepress-blocks editable public/index.html --assets public --out site
+cd site
+npm init -y
+npm install --save-dev spacepress@latest
+npx spacepress dev
+```
+
+Pass only a directory of public files to `--assets`. The importer turns each direct child of the single top-level `<main>` into a block. It uses the body when there is no such container. Navigation outside that main stays in the layout. Check styles and external scripts after import. Inline scripts and event handlers are omitted.
+
+For React, start with a JSX or TSX file that exports a synchronous default page function with no parameters. Run these commands from the original project instead.
+
+```bash
+npx spacepress-blocks editable src/Report.tsx --dry-run
+npx spacepress-blocks editable src/Report.tsx --out report
+cd report
+npm install --save-dev spacepress@latest
+```
+
+Install any additional packages named in the warnings, then run `npx spacepress dev`. Relative imports must be browser modules under the entry file's directory. The page stays together as a [React island](/docs/core/pages-and-islands#react-islands-with-npm-packages). Literal text, common image and link attributes and simple mapped lists can become editable props. Computed values, shared lists, hooks and handlers stay in code.
+
+In either project, open the page, sign in and choose **Edit**. Save a change, then run [Markdown sync](/docs/integrations/markdown-sync#pull-page-edits) from the generated project to bring it back to `sp/app/page.md`. The original HTML or React source stays unchanged.
+
+### Add an HTML article to an existing project
+
+Preview the Markdown on standard output, then create a draft at a new route.
+
+```bash
+npx spacepress-blocks import article.html
+mkdir -p sp/app/news
+npx spacepress-blocks import article.html --out sp/app/news/page.md
+npx spacepress dev
+```
+
+Open **Pages** in Admin and edit the draft. The document title or a leading plain heading supplies the title. Pass `--title "News"` to set it explicitly and keep the original headings. Check relative asset URLs at the new route. Move unsupported scripts and styles into the layout before retrying an import. The command refuses to overwrite an existing file.
 
 ## Edit the page you are viewing
 
@@ -63,7 +128,7 @@ Keep **Real-time collaboration** opt-in. Before enabling it, check which collect
 
 ## Enable experimental collaborative editing
 
-SpacePress Admin integrates Gutenberg 24.4.1's experimental collaborative editing on WordPress 7.1. Eligible editors can work on a document's title, blocks, and typed fields in the **Fields** panel together. Gutenberg supplies Yjs, cursors, presence, and HTTP sync. SpacePress handles saves, access checks, hooks, staged versions, and revisions.
+SpacePress Admin supports Gutenberg 24.4.1's experimental collaborative editing. The local collaboration test uses WordPress 7.2 by default. Eligible editors can work on a document's title, blocks, and typed fields in the **Fields** panel together. Gutenberg supplies Yjs, cursors, presence, and HTTP sync. SpacePress handles saves, access checks, hooks, staged versions, and revisions.
 
 <Steps>
 <Step title="Pin Gutenberg">
@@ -97,14 +162,24 @@ To test collaboration on a disposable local WordPress site, run `tests/wp/coedit
 
 ## Users
 
-`/wp-admin/new/users` lists every account on the site's `wp_users` table. Once the host has added a Space member, two tabs split the list:
+With the WordPress `list_users` capability, open **Users** at `/wp-admin/new/users`. When the host has added a Space member, two tabs separate the accounts.
 
 - **App users** (`/wp-admin/new/users/list/app`): the app's own accounts, whatever way they signed in (password, email code, passkey, an OpenID provider, Sign in with Spacefast). Administrators edit them, change their role, send a password reset, and with SpacePress Identity suspend, unsuspend and sign them out everywhere.
 - **Space members** (`/wp-admin/new/users/list/members`): the rows a host keeps for the people of its Space, marked with the `_spacefast_principal_kind` user meta. They show their name and avatar, a `Managed by <host>` badge (the `SP_HOST_LABEL` constant or the `sp_host_label` filter; "Managed by the host" without one), their Space role, and a link to where the host manages them. Their email, password, role and existence are the host's: the admin refuses to change or delete them locally.
 
 A member and an app user with the same email address keep separate accounts.
 
-Sign-in providers come from the app's variables: `SP_IDENTITY_GOOGLE_CLIENT_ID` and `SP_IDENTITY_GOOGLE_CLIENT_SECRET` for Google, and `SP_IDENTITY_OIDC_ISSUER`, `SP_IDENTITY_OIDC_CLIENT_ID`, `SP_IDENTITY_OIDC_CLIENT_SECRET` and `SP_IDENTITY_OIDC_NAME` for another OpenID Connect provider with discovery and a UserInfo endpoint. Identity & Auth → Authentication shows each provider's redirect URI on the site's own domain, to register with the provider.
+## Manage identity and access
+
+With SpacePress Identity active and both `list_users` and `manage_options`, open **Users → Identity & Auth** at `/wp-admin/new/identity`.
+
+- **People** opens first. Use **Search people**, **Previous** and **Next** to find an account and check its access and status. App user email is visible only with `edit_users` and permission to edit that user. Space members and invitations have no email in this directory.
+- For another active app account you can edit, **Suspend** signs the user out. **Reactivate** restores access to a suspended account. Follow the host's management link for a Space member when available. Pending invitations have no account actions.
+- **Organizations** and **Security Events** show the corresponding records. Under **Sessions**, use **Revoke session** to end a specific session.
+- In **Applications**, enter a client name, a redirect URI such as `https://app.example.com/callback` and the allowed origin `https://app.example.com`. Choose **Add Application**. Use the row actions to disable or enable the application later.
+- **Authentication** lists sign-in providers and their redirect URIs. It also shows active signing keys and the **Rotate Keys** action.
+
+Sign-in providers come from the app's variables: `SP_IDENTITY_GOOGLE_CLIENT_ID` and `SP_IDENTITY_GOOGLE_CLIENT_SECRET` for Google, and `SP_IDENTITY_OIDC_ISSUER`, `SP_IDENTITY_OIDC_CLIENT_ID`, `SP_IDENTITY_OIDC_CLIENT_SECRET` and `SP_IDENTITY_OIDC_NAME` for another OpenID Connect provider with discovery and a UserInfo endpoint. Register the redirect URI shown under **Authentication** with the provider.
 
 ## Embedding the admin
 
@@ -128,10 +203,10 @@ Embed from a page on the same site as the admin (for example `my.example.com` fr
 
 ## Find the editor for a page
 
-A signed-in viewer can call the read-only WordPress ability \`<app>/editing-describe\`. Omit the input path to list destinations, or pass a local path such as \`{"path":"/notes/first"}\` to resolve the current record too.
+A signed-in viewer can call the read-only WordPress ability `<app>/editing-describe`. Omit the input path to list destinations, or pass a local path such as `{"path":"/notes/first"}` to resolve the current record too.
 
 The compiler binds a Markdown page to its stored Page, including a stable front matter ID. A canonical collection route uses the same lookup as the public page. A component that reads an article on the homepage does not give the article ownership of that page.
 
-A host can use the returned record ID and collection or post type to open its editor. When \`current\` is null, omit the contextual edit action. A viewer can have an empty destination list. Ask again when the viewer or build changes, and use the normal access checks for each read and save.
+A host can use the returned record ID and collection or post type to open its editor. When `current` is null, omit the contextual edit action. A viewer can have an empty destination list. Ask again when the viewer or build changes, and use the normal access checks for each read and save.
 
-Existing actions named \`editing-describe\` keep their behavior. Check for the ability metadata \`spacepress.editing\` equal to \`describe\` before using it as a discovery operation.
+Existing actions named `editing-describe` keep their behavior. Check for the ability metadata `spacepress.editing` equal to `describe` before using it as a discovery operation.

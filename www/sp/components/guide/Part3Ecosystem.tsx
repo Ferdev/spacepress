@@ -244,7 +244,7 @@ export function Part3Ecosystem() {
         <span className="sp-guide-num">14</span>
         <h2>Build and deployment<HeadingAnchor id="deploy-cli" label="Build and deployment" /></h2>
         <p>
-          Start with a local check. The checker compiles the project in memory and reports type errors
+          After cloning a project, run <code>npx spacepress generate</code> to recreate editor types and the typed client. The checker compiles the project in memory and reports type errors
           and lint warnings. Add <code>--json</code> for diagnostics a coding agent can read.
         </p>
         <Cmd command="npx spacepress check" />
@@ -260,7 +260,12 @@ export function Part3Ecosystem() {
           7.1 or later and PHP 8.2 or later.
         </p>
         <p>
-          Check the target URL before using <code>npx spacepress push --dry-run</code>. It can upload
+          For a site with synced content, review editor changes separately. Replace the example URL
+          in both commands with the same target.
+        </p>
+        <Cmd command={"npx spacepress sync status --site https://staging.example.com\nnpx spacepress push --site https://staging.example.com --dry-run"} />
+        <p>
+          A dry run can upload
           a private build to prepare a plan, but leaves the active build unchanged. If it reports missing
           plugins, resolve those first and run the preview again. A regular <code>push</code> activates
           the build. See <Link href="/docs/operations/cli-and-deploy">the deployment guide</Link>.

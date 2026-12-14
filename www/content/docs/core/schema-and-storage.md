@@ -48,6 +48,39 @@ The table is private to admins. To let readers manage their own bookmarks,
 check the signed-in user in a [mutation](/docs/core/actions-jobs-routes#server-functions)
 and derive the user ID from that session.
 
+## Permalinks and feeds
+
+SpacePress can infer a collection's permalink from a page that looks up a
+record by slug. To set the URL explicitly, including on a headless site, add
+the collection's export name to `permalinks`. For the guides above, add
+`slug: f.slug({ source: "title" }).optional()` to the fields and configure
+the item URLs in your project.
+
+```ts
+// spacepress.config.ts
+import { defineConfig } from "spacepress";
+
+export default defineConfig({
+  name: "handbook",
+  permalinks: { guides: "/guides/[slug]" },
+});
+```
+
+Serve the item page at `/guides/[slug]` in your frontend. WordPress supplies
+RSS at `/guides/feed/rss2/` and Atom at `/guides/feed/atom/`. Both show only
+what signed-out readers can see. Pass `{ feed: { size: 20 } }` as the second
+argument to `collection()` to include up to 20 items, or `{ feed: false }` to
+exclude this custom collection from feeds. See [feeds](/docs/core/pages-and-islands#feeds)
+for custom dates, descriptions and taxonomy subscriptions.
+
+## Site settings
+
+Use [`meta` in the project config](/docs/core/pages-and-islands#site-identity-and-style)
+for the public site title, description and images. The `global()` builder is
+deprecated. When migrating an existing settings record, copy only public
+values to `meta`. Keep private or user-specific values in records with
+[access rules](/docs/core/queries-and-access#declarative-access-rules).
+
 ## Field builders
 
 Fields are required by default. Use `.optional()` for a nullable field or
