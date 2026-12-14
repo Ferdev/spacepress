@@ -136,6 +136,9 @@ ok "spacepress login gets an application password through WordPress's Authorize 
 # Asking a site what it is writes nothing to it: the store gets its name with the first upload.
 curl -s -u "$admin" "$api/site" > "$work/answer.json"
 [[ $(json live < "$work/answer.json") == null && -z $(option sp_store_key) ]] || fail "reading a fresh site names no build store: $(cat "$work/answer.json")"
+# Both first installs start from an empty baseline. Keep the migration ID (and
+# therefore the candidate's asset URL) identical across the dry run and push.
+export SPACEPRESS_MIGRATION_TIME=20261122000000
 out=$(push --dry-run) || fail "a dry run: $out"
 [[ $out =~ "run migration "[0-9]{14}_[0-9a-hjkmnp-tv-z]{6}_init && $out == *"--dry-run"* ]] || fail "a dry run uploads and prints the plan: $out"
 [[ $(status "$url/wp-json/spacepress/v1") == 404 && -z $(wp option get sp_live_build 2>/dev/null) ]] || fail "a dry run makes nothing live"
@@ -150,6 +153,7 @@ print(f"app/{app}/plugins/" + os.path.relpath(image, f"{store}/app/{app}/plugins
 [[ $(status "$url/wp-content/spacepress-assets/$candidate") == 404 ]] || fail "a dry run makes none of the build's files public: $candidate"
 "$harness" compose exec -T wordpress test ! -e /var/www/html/wp-content/spacepress-assets || fail "a dry run creates no public directory"
 out=$(push) || fail "the first deploy: $out"
+unset SPACEPRESS_MIGRATION_TIME
 [[ $out =~ "applied migration "[0-9]{14}_[0-9a-hjkmnp-tv-z]{6}_init && $out == *"the site already has this runtime tree"* && $out == *"live: $url now runs pluginlane"* ]] || fail "the first deploy reuses the uploaded trees and goes live: $out"
 sp_build=$(wp option get sp_live_build)
 [[ $(curl -s "$url/wp-json/spacepress/v1" | json data.name) == pluginlane ]] || fail "SpacePress's API answers for the deployed app"
@@ -160,7 +164,7 @@ curl -s "$url/about/" > "$work/about.html"
 # The image the page imports is the app's own file: its URL is under the public copy, and answers.
 image=$(grep -o -m1 "$url/wp-content/spacepress-assets/app/[^\"' ]*\.svg" "$work/about.html" || true)
 [[ -n $image && $(curl -s "$image") == *"<circle"* ]] || fail "the page's imported image is served from wp-content/spacepress-assets: ${image:-not on the page}"
-[[ $(curl -s "$url/wp-content/spacepress-assets/$candidate") == *"<circle"* ]] || fail "making the uploaded build live makes its files public: $candidate"
+[[ $image == "$url/wp-content/spacepress-assets/$candidate" ]] || fail "the live page serves the dry run's asset: $candidate"
 [[ $(option pluginlane_hook_ran) == yes ]] || fail "the live app runs its own WordPress hooks"
 [[ $(curl -s "$url/hello.txt") == "served from public/" ]] || fail "public/ is served at the site root"
 note=$(curl -s -u "$editor" -H 'Content-Type: application/json' -d '{"title":"Written before the second deploy"}' "$url/wp-json/spacepress/v1/notes")

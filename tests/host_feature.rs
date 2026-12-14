@@ -281,8 +281,23 @@ fn host_capture_of_a_pages_site_matches_native_and_renders_from_the_app_plugin()
         .collect();
     assert_eq!(plugins, Vec::<String>::new());
     let app_plugin = tree(&compiled.join("plugins/spacepress-app-fullsite/sp/app"));
+    #[cfg(feature = "cli")]
+    {
+        use std::io::Read;
+        let (path, css) = app_plugin
+            .iter()
+            .find(|(k, _)| k.starts_with("assets/global-") && k.ends_with(".css"))
+            .unwrap();
+        let compressed = &app_plugin[&format!("{path}.gz")];
+        let mut decoded = Vec::new();
+        flate2::read::GzDecoder::new(compressed.as_slice())
+            .read_to_end(&mut decoded)
+            .unwrap();
+        assert_eq!(&decoded, css);
+    }
     let assets: Vec<String> = app_plugin
         .keys()
+        .filter(|k| !k.ends_with(".gz"))
         .filter_map(|k| k.strip_prefix("assets/"))
         .map(|k| k.split('-').next().unwrap().to_string())
         .collect();
