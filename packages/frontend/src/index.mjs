@@ -532,18 +532,14 @@ const components = new Map();
 const roots = new WeakMap();
 const selector = "[data-sp-react-island]";
 
-function ServerSlot({ html, nodes }) {
+function ServerSlot({ html, slot }) {
   const ref = useRef(null);
   useLayoutEffect(() => {
-    if (nodes && ref.current) {
-      ref.current.replaceChildren(...nodes);
-    }
-  }, [nodes]);
-  if (nodes) {
-    return createElement("sp-slot", {
-      style: { display: "contents" },
-      ref,
-    });
+    if (slot && ref.current && slot.parentNode !== ref.current) ref.current.replaceChildren(slot);
+  });
+  if (slot) {
+    // WordPress can keep editing the original slot across history navigation.
+    return createElement("sp-slot-host", { style: { display: "contents" }, ref });
   }
   return createElement("sp-slot", {
     style: { display: "contents" },
@@ -561,16 +557,21 @@ function findOwnSlot(el) {
 
 function render(el, state) {
   const { spProps, spHasChildren, spSsr } = el.dataset;
-  if (state.root && state.props === spProps && state.children === spHasChildren) return;
+  // The router can add new server children beside a retained React root,
+  // even when the props are unchanged. Only React decides where they appear.
+  const incoming = spHasChildren === "1" && spSsr !== "1" && el.querySelector(":scope > sp-slot");
+  if (!incoming && state.root && state.props === spProps && state.children === spHasChildren) return;
   const props = spProps ? JSON.parse(spProps) : {};
   if (spHasChildren === "1") {
-    const slot = findOwnSlot(el);
-    // A closed drawer or a portal can leave no slot under this host. Keep its
-    // server children until the next slot arrives or the server clears them.
-    if (slot || !state.slot) {
-      state.slot = createElement(ServerSlot, spSsr === "1"
-        ? { html: slot ? slot.innerHTML : "" }
-        : { nodes: slot ? Array.from(slot.childNodes) : [] });
+    if (incoming) {
+      if (state.root) incoming.remove();
+      state.slot = createElement(ServerSlot, { slot: incoming });
+    } else if (spSsr === "1") {
+      const slot = findOwnSlot(el);
+      if (slot || !state.slot) state.slot = createElement(ServerSlot, { html: slot?.innerHTML ?? "" });
+    } else if (!state.slot) {
+      // A closed drawer or a portal might not have a slot under this host.
+      state.slot = createElement(ServerSlot, { slot: document.createElement("sp-slot") });
     }
     props.children = state.slot;
   } else {
@@ -663,7 +664,10 @@ function observe() {
     for (const change of changes) {
       if (change.type === "attributes") affected.add(change.target);
       for (const node of change.removedNodes) collect(node);
-      for (const node of change.addedNodes) collect(node);
+      for (const node of change.addedNodes) {
+        collect(node);
+        if (node.localName === "sp-slot" && roots.has(change.target)) affected.add(change.target);
+      }
     }
     for (const el of affected) update(el);
   });
