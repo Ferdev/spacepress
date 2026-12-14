@@ -47,15 +47,23 @@ final class JsJobs {
 	 */
 	public static function async( \Closure $body, array $args = array() ): JsPromise {
 		$promise = new JsPromise();
-		$fiber   = new \Fiber(
-			static function () use ( $body, $args, $promise ): void {
-				try {
-					$promise->resolve( $body( ...$args ) );
-				} catch ( JsError $error ) {
-					$promise->reject( Js::thrownValue( $error ) );
-				}
+		$run     = static function () use ( $body, $args, $promise ): void {
+			try {
+				$promise->resolve( $body( ...$args ) );
+			} catch ( JsError $error ) {
+				$promise->reject( Js::thrownValue( $error ) );
 			}
-		);
+		};
+
+		// Playground's PHP exposes Fiber, but starting one aborts WebAssembly in getcontext().
+		// Run inline so await() drives the queue as it does at the root. Async bodies
+		// cannot overlap in this environment.
+		if ( extension_loaded( 'wasm_memory_storage' ) ) {
+			$run();
+			return $promise;
+		}
+
+		$fiber = new \Fiber( $run );
 		// The body keeps its viewer and once() scope across every await: the ones it started under,
 		// or the ones bound when it suspended, whoever resumes it.
 		$viewer     = new \ArrayObject( array( Seam::viewer() ) );

@@ -96,41 +96,50 @@ final class Receipts {
 		$sync_value                = null;
 		$promise                   = null;
 
-		$promise = \SpacePress\JsJobs::async(
-			static function () use ( $scope_bytes, $key_bytes, $user_id, $hash, $where, $fn, $parent_scope, $my_scope, $prev, &$sync_done, &$sync_value, &$promise ): mixed {
-				try {
-					if ( null !== $prev ) {
-						$gate = new \SpacePress\JsPromise();
-						$prev->observe( static fn () => $gate->resolve( null ) );
-						\SpacePress\JsJobs::await( $gate );
-					}
-					$stored = db()->transaction(
-						static function () use ( $scope_bytes, $key_bytes, $user_id, $hash, $where, $fn, $my_scope ): array {
-							$replayed = false;
-							$existing = self::claim( $scope_bytes, $key_bytes, $user_id, $hash, $where, $replayed );
-							if ( null !== $existing ) {
-								return $existing;
-							}
-							$value = self::inScope( $my_scope, $fn );
-							if ( $value instanceof \SpacePress\JsPromise ) {
-								$value = \SpacePress\JsJobs::await( $value );
-							}
-							$result = array( 'data' => $value );
-							Storage::run( "UPDATE {receipts} SET \"state\" = 'done', \"result\" = ? $where", array( serialize( Js::clone( $result ) ), $scope_bytes, $key_bytes, $user_id ) );
-							return $result;
+		// Reserve the sibling's place before running user code. An inline await or a nested
+		// handler can drain the queue before async() returns and expose an open savepoint.
+		$gate                                = new \SpacePress\JsPromise();
+		self::$active_child[ $parent_scope ] = $gate;
+		$run                                 = static function () use ( $scope_bytes, $key_bytes, $user_id, $hash, $where, $fn, $parent_scope, $my_scope, $gate, &$sync_done, &$sync_value, &$promise ): mixed {
+			try {
+				$stored = db()->transaction(
+					static function () use ( $scope_bytes, $key_bytes, $user_id, $hash, $where, $fn, $my_scope ): array {
+						$replayed = false;
+						$existing = self::claim( $scope_bytes, $key_bytes, $user_id, $hash, $where, $replayed );
+						if ( null !== $existing ) {
+							return $existing;
 						}
-					);
-				} finally {
-					if ( null !== $promise && ( self::$active_child[ $parent_scope ] ?? null ) === $promise ) {
-						unset( self::$active_child[ $parent_scope ] );
+						$value = self::inScope( $my_scope, $fn );
+						if ( $value instanceof \SpacePress\JsPromise ) {
+							$value = \SpacePress\JsJobs::await( $value );
+						}
+						$result = array( 'data' => $value );
+						Storage::run( "UPDATE {receipts} SET \"state\" = 'done', \"result\" = ? $where", array( serialize( Js::clone( $result ) ), $scope_bytes, $key_bytes, $user_id ) );
+						return $result;
 					}
+				);
+			} finally {
+				if ( ( self::$active_child[ $parent_scope ] ?? null ) === $gate ) {
+					unset( self::$active_child[ $parent_scope ] );
+				} elseif ( null === $promise ) {
+					// Inline completion or throw before async() has returned.
+					$gate->resolve( null );
+				} else {
+					// Resume callers awaiting this result before a sibling opens its transaction.
+					// For queued work, observe the outer promise returned to the caller.
+					$promise->observe( static fn () => $gate->resolve( null ) );
 				}
-				$sync_value = $stored['data'] ?? null;
-				$sync_done  = true;
-				return $sync_value;
 			}
-		);
+			$sync_value = $stored['data'] ?? null;
+			$sync_done  = true;
+			return $sync_value;
+		};
 
+		if ( null !== $prev ) {
+			$promise = $prev->then( static fn () => \SpacePress\JsJobs::async( $run ) );
+			return $promise;
+		}
+		$promise = \SpacePress\JsJobs::async( $run );
 		if ( $sync_done ) {
 			return $sync_value;
 		}
@@ -139,7 +148,6 @@ final class Receipts {
 			\SpacePress\JsJobs::untrackRejection( $promise );
 			throw Js::throwable( $promise->result );
 		}
-		self::$active_child[ $parent_scope ] = $promise;
 		return $promise;
 	}
 
