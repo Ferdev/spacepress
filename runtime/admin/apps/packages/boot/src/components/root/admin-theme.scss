@@ -48,6 +48,31 @@ body.spacepress-admin {
 		height: 56px;
 	}
 
+	// The inserter still uses Gutenberg's fixed gray for both labels and SVGs.
+	.components-button.block-editor-block-types-list__item {
+		color: var( --sp-fg );
+		--wp-admin-theme-color: var( --sp-fg );
+	}
+
+	.block-editor-block-types-list__item-icon { color: inherit; }
+
+	.block-editor-list-view-leaf.is-selected:not(.is-synced) {
+		td { background: var( --sp-fg ); }
+		.block-editor-list-view-block-contents,
+		.components-button.has-icon { color: var( --sp-bg ); }
+	}
+
+	.block-editor-inserter__panel-title,
+	.block-editor-inserter__panel-title button,
+	.block-editor-inserter__patterns-filter-help {
+		color: var( --sp-muted-fg );
+	}
+
+	.editor-document-tools .editor-document-tools__left .components-button.has-icon.is-pressed {
+		background: var( --sp-fg );
+		color: var( --sp-bg );
+	}
+
 	.editor-document-bar,
 	.editor-document-bar .components-button {
 		border-radius: var( --sp-button-radius );
