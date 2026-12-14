@@ -218,7 +218,10 @@
                 "avatar",
                 "userId"
             ],
-            "table": null
+            "table": null,
+            "uniqueColumns": {
+                "email": true
+            }
         },
         "posts": {
             "key": "posts",
@@ -485,7 +488,10 @@
                 "createdAt",
                 "updatedAt"
             ],
-            "table": null
+            "table": null,
+            "uniqueColumns": {
+                "slug": true
+            }
         },
         "comments": {
             "key": "comments",
