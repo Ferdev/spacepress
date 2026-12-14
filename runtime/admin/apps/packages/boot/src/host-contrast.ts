@@ -66,15 +66,26 @@ export function checkHostContrast( reset: ( ...roles: string[] ) => void ) {
 		}
 	}
 	const surfaces = [ colors.bg, colors.card, colors.popover ];
-	const readable = surfaces.every( ( surface ) =>
+	const unreadableFills = ( palette: Record< string, number[] > ) =>
+		[ 'field', 'muted', 'muted-hover' ].filter( ( role ) => surfaces.some( ( surface ) => {
+			const fill = over( palette[ role ], surface );
+			return ! legible( palette.fg, fill ) || ! legible( palette[ 'muted-fg' ], fill );
+		} ) );
+	// Dates and URLs keep their muted text when the row behind them changes.
+	// Only drop the conflicting colors, then check their defaults on the host's surfaces.
+	const failed = unreadableFills( colors );
+	const mutedReadable = ( palette: Record< string, number[] > ) =>
+		surfaces.every( ( surface ) => legible( palette[ 'muted-fg' ], surface ) );
+	let readable = surfaces.every( ( surface ) =>
 		( surface[ 3 ] ?? 1 ) === 1 &&
 		legible( colors.fg, surface ) &&
-		legible( colors[ 'muted-fg' ], surface ) &&
-		legible( colors.ring, surface, 3 ) &&
-		[ 'field', 'muted', 'muted-hover' ].every( ( role ) =>
-			legible( colors.fg, over( colors[ role ], surface ) )
-		)
+		legible( colors.ring, surface, 3 )
 	);
+	if ( readable && ( failed.length || ! mutedReadable( colors ) ) ) {
+		reset( 'muted-foreground', ...failed );
+		const fallback = resolvedColors();
+		readable = !! fallback && mutedReadable( fallback ) && ! unreadableFills( fallback ).length;
+	}
 	const notice = ( role: string ) => surfaces.every( ( surface ) => {
 		const text = colors[ role + '-text' ];
 		return legible( text, surface ) && legible( text, over( colors[ role + '-soft' ], surface ) );

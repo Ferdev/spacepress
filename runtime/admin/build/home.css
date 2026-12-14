@@ -11,7 +11,7 @@
   --sp-fg: var(--sp-admin-foreground, var(--foreground, light-dark(#141414, #fff)));
   --sp-muted: var(--sp-admin-muted, var(--muted, light-dark(#1414140f, #ffffff1a)));
   --sp-muted-hover: var(--sp-admin-muted-hover, var(--muted-hover, light-dark(#1414141a, #ffffff26)));
-  --sp-muted-fg: var(--sp-admin-muted-foreground, var(--muted-foreground, light-dark(#6a6a6a, #a0a0a0)));
+  --sp-muted-fg: var(--sp-admin-muted-foreground, var(--muted-foreground, light-dark(#606060, #bcbcbc)));
   --sp-card: var(--sp-admin-card, var(--card, light-dark(#f6f6f6, #202020)));
   --sp-popover: var(--sp-admin-popover, var(--popover, light-dark(#fff, #292929)));
   --sp-field: var(--sp-admin-field, var(--field, light-dark(#14141414, #ffffff14)));

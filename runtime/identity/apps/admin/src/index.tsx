@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ThemeProvider } from "@wordpress/theme";
 import { useMediaQuery } from "@wordpress/compose";
 import { Button, InputControl } from "@wordpress/ui";
@@ -88,8 +88,54 @@ const viewSchema = z.object({
     .object({ field: z.string(), direction: z.enum(["asc", "desc"]) })
     .optional(),
 });
+const emptyApplication = { name: "", redirect_uri: "", origin: "" };
+
+function useApplicationDraft() {
+  const [form, setForm] = useState(emptyApplication);
+  const [open, setOpen] = useState(false);
+  const attempts = useRef(new Map<string, string>());
+  const [revision, setRevision] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function register() {
+    if (saving) return false;
+    setSaving(true);
+    setError("");
+    try {
+      // A lost response can leave the application registered. Retry only
+      // identical submissions under the same key.
+      const fields = {
+        name: form.name.trim(),
+        redirect_uri: form.redirect_uri.trim(),
+        origin: form.origin.trim(),
+      };
+      const payload = JSON.stringify(fields);
+      const key = attempts.current.get(payload) ?? crypto.randomUUID();
+      attempts.current.set(payload, key);
+      await request("applications", {
+        ...fields,
+        idempotency_key: key,
+      });
+      attempts.current.clear();
+      setOpen(false);
+      setForm(emptyApplication);
+      setRevision((value) => value + 1);
+      return true;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Registration failed");
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+  return { form, setForm, open, setOpen, revision, saving, error, register };
+}
+
 function Admin() {
   const [path, setPath] = useState(location.hash.slice(1) || "people");
+  // Keep the draft for this admin page only, across section changes.
+  const application = useApplicationDraft();
   useEffect(() => {
     const change = () => setPath(location.hash.slice(1) || "people");
     window.addEventListener("hashchange", change);
@@ -123,7 +169,11 @@ function Admin() {
           Open account portal ↗
         </a>
       </aside>
-      <AdminSection key={section.path} section={section} />
+      <AdminSection
+        key={section.path}
+        section={section}
+        application={section.path === "applications" ? application : undefined}
+      />
     </div>
   );
 }
@@ -191,37 +241,45 @@ function initialView(path: string): ViewTable {
   return { type: "table", page: 1, perPage: 20, fields: [] };
 }
 
-function AdminSection({ section }: { section: (typeof sections)[number] }) {
+function AdminSection({
+  section,
+  application,
+}: {
+  section: (typeof sections)[number];
+  application?: ReturnType<typeof useApplicationDraft>;
+}) {
   const path = section.path;
   const [rows, setRows] = useState<Row[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
   const registerButton = useRef<HTMLButtonElement>(null);
-  const [requestKey, setRequestKey] = useState(() => crypto.randomUUID());
-  const [form, setForm] = useState({ name: "", redirect_uri: "", origin: "" });
+  const loadVersion = useRef(0);
   const [view, setView] = useState<ViewTable>(() => initialView(path));
   const narrow = useMediaQuery("(max-width: 600px)");
   async function load() {
+    const version = ++loadVersion.current;
     setLoading(true);
     setError("");
     try {
       const data = await request(section.path);
+      if (version !== loadVersion.current) return;
       setRows(
         Array.isArray(data)
           ? z.array(rowSchema).parse(data)
           : [rowSchema.parse(data)],
       );
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Unable to load");
+      if (version === loadVersion.current)
+        setError(e instanceof Error ? e.message : "Unable to load");
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
   }
   useEffect(() => {
+    // A registration can finish after leaving and returning to Applications.
     void load();
-  }, [path]);
+  }, [path, application?.revision]);
   const keys =
     section.path === "people"
       ? ["name", "id", "status", "emails"]
@@ -294,24 +352,8 @@ function AdminSection({ section }: { section: (typeof sections)[number] }) {
       await request(path, body);
       setNotice(message);
       await load();
-      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Action failed");
-      return false;
-    }
-  }
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    const saved = await action(
-      "applications",
-      { ...form, idempotency_key: requestKey },
-      "Application registered. Copy its client ID from the table.",
-    );
-    if (saved) {
-      setShowForm(false);
-      registerButton.current?.focus();
-      setForm({ name: "", redirect_uri: "", origin: "" });
-      setRequestKey(crypto.randomUUID());
     }
   }
   return (
@@ -323,15 +365,15 @@ function AdminSection({ section }: { section: (typeof sections)[number] }) {
           <p>{section.description}</p>
         </div>
         <div>
-          {section.path === "applications" && (
+          {application && (
             <Button
-              {...buttonProps(showForm ? "secondary" : "primary")}
+              {...buttonProps(application.open ? "secondary" : "primary")}
               ref={registerButton}
-              aria-expanded={showForm}
-              aria-controls={showForm ? "zi-register" : undefined}
-              onClick={() => setShowForm(!showForm)}
+              aria-expanded={application.open}
+              aria-controls={application.open ? "zi-register" : undefined}
+              onClick={() => application.setOpen(!application.open)}
             >
-              {showForm ? "Close form" : "Register application"}
+              {application.open ? "Close form" : "Register application"}
             </Button>
           )}
           {section.path === "authentication" && (
@@ -360,34 +402,69 @@ function AdminSection({ section }: { section: (typeof sections)[number] }) {
           {notice}
         </div>
       )}
-      {showForm && (
+      {application?.open && (
         <form
           id="zi-register"
           className="zi-form"
-          onSubmit={submit}
+          onSubmit={async (event) => {
+            event.preventDefault();
+            setNotice("");
+            if (await application.register()) {
+              setNotice(
+                "Application registered. Copy its client ID from the table.",
+              );
+              registerButton.current?.focus();
+            }
+          }}
           onKeyDown={(event) => {
             if (event.key === "Escape" && !event.defaultPrevented) {
-              setShowForm(false);
+              application.setOpen(false);
               registerButton.current?.focus();
             }
           }}
         >
           <h2>Register an application</h2>
           <p>Use the application's exact callback URL and origin.</p>
+          {application.error && (
+            <div role="alert" className="zi-error">
+              {application.error}
+            </div>
+          )}
           <DataForm
-            data={form}
+            data={application.form}
             fields={[
-              { id: "name", label: "Application name", type: "text" },
-              { id: "redirect_uri", label: "Callback URL", type: "text" },
-              { id: "origin", label: "Application origin", type: "text" },
+              {
+                id: "name",
+                label: "Application name",
+                type: "text",
+                isDisabled: application.saving,
+              },
+              {
+                id: "redirect_uri",
+                label: "Callback URL",
+                type: "text",
+                isDisabled: application.saving,
+              },
+              {
+                id: "origin",
+                label: "Application origin",
+                type: "text",
+                isDisabled: application.saving,
+              },
             ]}
             form={{
               layout: { type: "regular" },
               fields: ["name", "redirect_uri", "origin"],
             }}
-            onChange={(changes) => setForm({ ...form, ...changes })}
+            onChange={(changes) =>
+              application.setForm((form) => ({ ...form, ...changes }))
+            }
           />
-          <Button type="submit" {...buttonProps("primary")}>
+          <Button
+            type="submit"
+            {...buttonProps("primary")}
+            disabled={application.saving}
+          >
             Register
           </Button>
         </form>

@@ -179,9 +179,9 @@ if (!subdir) {
 		const frame = page.frameLocator('iframe[title="Events"]');
 		const create = frame.getByRole('button', { name: 'New Event', exact: true });
 		await expect(create).toBeEnabled();
-		const send = (colors: Record<string, string>) => page.evaluate((values) => {
-			window.frames[0].postMessage({ type: 'spacepress:theme', theme: 'light', colors: values }, location.origin);
-		}, colors);
+		const send = (colors: Record<string, string>, theme = 'light') => page.evaluate((message) => {
+			window.frames[0].postMessage(message, location.origin);
+		}, { type: 'spacepress:theme', theme, colors });
 		const root = frame.locator('html');
 		await send({
 			primary: '#124578', destructive: '#ffccdd', ring: 'transparent',
@@ -215,6 +215,29 @@ if (!subdir) {
 		await expect.poll(() => override('card')).toBe('#f6f6f6');
 		expect(await override('destructive-text')).toBe('');
 		expect(await override('destructive')).toBe('#ffccdd');
+
+		// The row title stays readable with black on gray, but its date and URL vanish on hover.
+		await send({ foreground: '#000', card: '#fff', muted: '#767676', 'muted-foreground': '#767676' });
+		await expect.poll(() => override('card')).toBe('#fff');
+		expect(await override('foreground')).toBe('#000');
+		expect(await override('muted')).toBe('');
+		expect(await override('muted-foreground')).toBe('');
+
+		// Check the composited fill. Keep the unrelated, readable colors in the same message.
+		await send({ field: 'rgb(0 0 0 / 40%)', muted: '#eee', 'muted-foreground': '#666', ring: '#235486' });
+		await expect.poll(() => override('ring')).toBe('#235486');
+		expect(await override('field')).toBe('');
+		expect(await override('muted')).toBe('#eee');
+		await send({ popover: '#292929', 'muted-hover': '#aaa', 'muted-foreground': '#aaa' }, 'dark');
+		await expect(root).toHaveCSS('color-scheme', 'dark');
+		expect(await override('muted-hover')).toBe('');
+		expect(await override('popover')).toBe('#292929');
+
+		await send({ muted: '#eee', 'muted-hover': '#ddd', field: '#eaeaea', 'muted-foreground': '#333' });
+		await expect(root).toHaveCSS('color-scheme', 'light');
+		expect(await override('muted-foreground')).toBe('#333');
+		expect(await override('muted-hover')).toBe('#ddd');
+		expect(await override('field')).toBe('#eaeaea');
 
 		await send({ primary: '#124578', 'primary-foreground': '#fff', ring: 'color-mix(in srgb, black 80%, transparent)' });
 		await expect(create).toHaveCSS('background-color', 'rgb(18, 69, 120)');

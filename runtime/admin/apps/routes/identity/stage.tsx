@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import apiFetch from '@wordpress/api-fetch';
 import { Notice } from '@wordpress/components';
 import { Button, InputControl, Spinner, Tabs } from '@wordpress/ui';
@@ -88,6 +88,7 @@ export default function IdentityStage() {
 	const [ appName, setAppName ] = useState( '' );
 	const [ appRedirect, setAppRedirect ] = useState( '' );
 	const [ appOrigin, setAppOrigin ] = useState( '' );
+	const attempts = useRef( new Map< string, string >() );
 
 	const reload = useCallback( () => {
 		// Keep actions locked until the refreshed rows replace the previous ones.
@@ -179,26 +180,31 @@ export default function IdentityStage() {
 			return <IdentityRows section={ tab } rows={ rows } loading={ loading } />;
 		}
 		if ( tab === 'applications' ) {
+			const application = {
+				name: appName.trim(),
+				redirect_uri: appRedirect.trim(),
+				origin: appOrigin.trim(),
+			};
+			const disabled = busy || ! application.name || ! application.redirect_uri || ! application.origin;
 			return (
 				<>
 					<form
 						className="sp-identity-card"
 						onSubmit={ ( e ) => {
 							e.preventDefault();
-							if ( ! appName.trim() || ! appRedirect.trim() || ! appOrigin.trim() ) {
+							if ( disabled ) {
 								return;
 							}
 							void runMutation( async () => {
-								await identityRequest(
-									'applications',
-									'POST',
-									{
-										name: appName.trim(),
-										redirect_uri: appRedirect.trim(),
-										origin: appOrigin.trim(),
-										idempotency_key: randomIdempotencyKey(),
-									}
-								);
+								// The server may have registered the application before a response was lost.
+								const payload = JSON.stringify( application );
+								const key = attempts.current.get( payload ) ?? randomIdempotencyKey();
+								attempts.current.set( payload, key );
+								await identityRequest( 'applications', 'POST', {
+									...application,
+									idempotency_key: key,
+								} );
+								attempts.current.clear();
 								setAppName( '' );
 								setAppRedirect( '' );
 								setAppOrigin( '' );
@@ -210,6 +216,7 @@ export default function IdentityStage() {
 							<InputControl
 								className="sp-ui-field"
 								label={ __( 'Name', 'spacepress-admin' ) }
+								disabled={ saving }
 								value={ appName }
 								onValueChange={ setAppName }
 								placeholder="My Client App"
@@ -217,6 +224,7 @@ export default function IdentityStage() {
 							<InputControl
 								className="sp-ui-field"
 								label={ __( 'Redirect URI', 'spacepress-admin' ) }
+								disabled={ saving }
 								value={ appRedirect }
 								onValueChange={ setAppRedirect }
 								placeholder="https://app.example.com/callback"
@@ -224,6 +232,7 @@ export default function IdentityStage() {
 							<InputControl
 								className="sp-ui-field"
 								label={ __( 'Allowed Origin', 'spacepress-admin' ) }
+								disabled={ saving }
 								value={ appOrigin }
 								onValueChange={ setAppOrigin }
 								placeholder="https://app.example.com"
@@ -231,12 +240,7 @@ export default function IdentityStage() {
 							<Button
 								type="submit"
 								{ ...buttonProps( 'primary' ) }
-								disabled={
-									busy ||
-									! appName.trim() ||
-									! appRedirect.trim() ||
-									! appOrigin.trim()
-								}
+								disabled={ disabled }
 							>
 								{ __( 'Add Application', 'spacepress-admin' ) }
 							</Button>

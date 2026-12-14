@@ -34,6 +34,84 @@ test( 'standalone Identity searches the displayed date and sorts chronologically
 	await expect( names ).toHaveText( [ 'Later' ] );
 } );
 
+test( 'standalone Identity keeps an application draft across sections and clears it after registration', async ( { page } ) => {
+	const draft = {
+		name: 'Journal',
+		redirect_uri: 'https://journal.example/callback',
+		origin: 'https://journal.example',
+	};
+	let release = () => {};
+	const pending = new Promise< void >( ( resolve ) => { release = resolve; } );
+	let registered = false;
+	let retries = 0;
+	await page.route( '**/admin/applications', async ( route ) => {
+		if ( route.request().method() === 'GET' ) {
+			return route.fulfill( { json: { data: registered ? [
+				{ id: 'journal', name: draft.name, enabled: 1, redirects: [ draft.redirect_uri ] },
+			] : [] } } );
+		}
+		if ( retries++ < 3 ) {
+			return route.fulfill( { status: 503, json: { error: { message: 'Please retry.' } } } );
+		}
+		await pending;
+		registered = true;
+		await route.fulfill( { json: { data: { id: 'journal' } } } );
+	} );
+	await page.goto( `${ site }/wp-admin/admin.php?page=spacepress-identity` );
+	await submitSignIn( page, 'admin', 'spacepress-test-admin' );
+	const nav = page.getByRole( 'navigation', { name: 'Identity' } );
+	const applications = nav.getByRole( 'link', { name: 'Applications' } );
+	const people = nav.getByRole( 'link', { name: 'People' } );
+	const open = page.getByRole( 'button', { name: 'Register application' } );
+	const name = page.getByLabel( 'Application name', { exact: true } );
+	const callback = page.getByLabel( 'Callback URL', { exact: true } );
+	const origin = page.getByLabel( 'Application origin', { exact: true } );
+	const register = page.getByRole( 'button', { name: 'Register', exact: true } );
+	const submit = async () => {
+		const request = page.waitForRequest( ( req ) =>
+			req.method() === 'POST' && req.url().endsWith( '/admin/applications' )
+		);
+		await register.click();
+		return ( await request ).postDataJSON();
+	};
+	await applications.click();
+	await open.click();
+	await name.fill( draft.name );
+	await callback.fill( draft.redirect_uri );
+	await origin.fill( draft.origin );
+	const initial = await submit();
+	expect( initial ).toEqual( { ...draft, idempotency_key: expect.any( String ) } );
+	await expect( page.getByRole( 'alert' ) ).toHaveText( 'Please retry.' );
+	await people.click();
+	await expect( name ).toHaveCount( 0 );
+	await applications.click();
+	await expect( name ).toHaveValue( draft.name );
+	await expect( callback ).toHaveValue( draft.redirect_uri );
+	await expect( origin ).toHaveValue( draft.origin );
+	expect( await submit() ).toEqual( initial );
+	await expect( page.getByRole( 'alert' ) ).toHaveText( 'Please retry.' );
+	await callback.fill( 'https://journal.example/updated' );
+	const changed = await submit();
+	expect( changed.redirect_uri ).toBe( 'https://journal.example/updated' );
+	expect( changed.idempotency_key ).not.toBe( initial.idempotency_key );
+	await expect( page.getByRole( 'alert' ) ).toHaveText( 'Please retry.' );
+	await callback.fill( draft.redirect_uri );
+	try {
+		expect( await submit() ).toEqual( initial );
+		await people.click();
+		await expect( name ).toHaveCount( 0 );
+		await applications.click();
+		await expect( register ).toBeDisabled();
+	} finally {
+		release();
+	}
+	await expect( page.getByRole( 'cell', { name: draft.name, exact: true } ) ).toBeVisible();
+	await open.click();
+	await expect( name ).toHaveValue( '' );
+	await expect( callback ).toHaveValue( '' );
+	await expect( origin ).toHaveValue( '' );
+} );
+
 test( 'standalone Identity keeps application rows out of People and returns to the dashboard', async ( { page } ) => {
 	const errors: string[] = [];
 	page.on( 'pageerror', ( error ) => errors.push( error.message ) );
