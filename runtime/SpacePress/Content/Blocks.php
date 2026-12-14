@@ -51,8 +51,7 @@ final class Blocks {
 	private static array $registered = array();
 
 	/**
-	 * Per-call placeholder tokens protecting non-numeric `&` in declared component block props while
-	 * WordPress's `wp_pre_kses_block_attributes` (pre_kses 10) runs `wp_kses()` on block attributes.
+	 * Each nested filter invocation owns its token until WordPress finishes sanitizing the block.
 	 *
 	 * @var list<?string>
 	 */
@@ -161,12 +160,15 @@ final class Blocks {
 			self::$registered[ $name ] = true;
 		}
 		if ( array() !== self::$registered ) {
-			// Keep plain-text `&` intact in declared props of SpacePress-owned blocks when KSES runs
-			// on post content (for example during first-request seeding or saves without
-			// `unfiltered_html`) while still letting `wp_kses()` sanitize markup inside every prop,
-			// inner block, and non-component block.
-			add_filter( 'pre_kses', array( self::class, 'capture_kses_attrs' ), 9, 1 );
-			add_filter( 'pre_kses', array( self::class, 'restore_kses_attrs' ), 11, 1 );
+			// In 7.1, core filters block attributes inside pre_kses. The 7.2 HTML API does
+			// that later, so bracket the entire post filter, including its recursive calls.
+			$hooks = function_exists( 'wp_sanitize_html_kses' )
+				? array( 'content_save_pre', 'excerpt_save_pre', 'content_filtered_save_pre' )
+				: array( 'pre_kses' );
+			foreach ( $hooks as $hook ) {
+				add_filter( $hook, array( self::class, 'capture_kses_attrs' ), 9 );
+				add_filter( $hook, array( self::class, 'restore_kses_attrs' ), 11 );
+			}
 		}
 	}
 
@@ -685,19 +687,14 @@ final class Blocks {
 		return false;
 	}
 
-	/**
-	 * `pre_kses` (priority 9): mask plain `&` (excluding named and numeric character references)
-	 * in declared attributes of SpacePress-owned component blocks with a per-call placeholder
-	 * before WordPress's `wp_pre_kses_block_attributes` (priority 10) runs `wp_kses()`. `wp_kses()`
-	 * still strips disallowed markup and protocols in every attribute, while plain-text ampersands
-	 * are not rewritten to `&amp;`.
-	 */
+	/** Mask plain ampersands only in declared attributes of our own blocks. */
 	public static function capture_kses_attrs( mixed $content ): mixed {
-		if ( ! is_string( $content ) || false === has_filter( 'pre_kses', 'wp_pre_kses_block_attributes' ) ) {
-			return $content;
-		}
-		if ( ! str_contains( $content, 'wp:' ) || array() === self::$registered ) {
-			self::$kses_tokens[] = null;
+		$hook    = current_filter();
+		$slashed = 'pre_kses' !== $hook;
+		$filter  = $slashed ? 'wp_filter_post_kses' : 'wp_pre_kses_block_attributes';
+
+		self::$kses_tokens[] = null;
+		if ( ! is_string( $content ) || ! str_contains( $content, 'wp:' ) || ! has_filter( $hook, $filter, 10 ) ) {
 			return $content;
 		}
 		$has_owned = false;
@@ -708,42 +705,36 @@ final class Blocks {
 			}
 		}
 		if ( ! $has_owned ) {
-			self::$kses_tokens[] = null;
 			return $content;
 		}
 		$all = self::all();
 		if ( array() === $all ) {
-			self::$kses_tokens[] = null;
 			return $content;
 		}
-		$normalized = str_contains( $content, '--->' )
-			? (string) preg_replace_callback( '%<!--(.*?)--->%', static fn ( array $m ): string => '<!--' . rtrim( $m[1], '-' ) . '-->', $content )
-			: $content;
+		// WordPress passes slashed data to save filters and unslashed data to pre_kses.
+		$normalized = $slashed ? wp_unslash( $content ) : $content;
+		$normalized = str_contains( $normalized, '--->' )
+			? (string) preg_replace_callback( '%<!--(.*?)--->%', static fn ( array $m ): string => '<!--' . rtrim( $m[1], '-' ) . '-->', $normalized )
+			: $normalized;
 		$token      = '__SP_AMP_' . bin2hex( random_bytes( 16 ) ) . '__';
 		$changed    = false;
 		$blocks     = self::mask_kses_amps( parse_blocks( $normalized ), $all, $token, $changed );
 		if ( ! $changed ) {
-			self::$kses_tokens[] = null;
 			return $content;
 		}
-		self::$kses_tokens[] = $token;
-		return serialize_blocks( $blocks );
+		self::$kses_tokens[ array_key_last( self::$kses_tokens ) ] = $token;
+		$serialized = serialize_blocks( $blocks );
+		return $slashed ? wp_slash( $serialized ) : $serialized;
 	}
 
-	/**
-	 * `pre_kses` (priority 11): restore masked ampersands as JSON `\u0026` after
-	 * `wp_pre_kses_block_attributes` ran. WordPress's `wp_kses_split()` still sanitizes all HTML
-	 * markup (including inner blocks) next.
-	 */
+	/** Restore only our token, leaving every other change made by WordPress intact. */
 	public static function restore_kses_attrs( mixed $content ): mixed {
-		if ( ! is_string( $content ) || false === has_filter( 'pre_kses', 'wp_pre_kses_block_attributes' ) || array() === self::$kses_tokens ) {
-			return $content;
-		}
 		$token = array_pop( self::$kses_tokens );
-		if ( null === $token ) {
+		if ( null === $token || ! is_string( $content ) ) {
 			return $content;
 		}
-		return str_replace( $token, '\u0026', $content );
+		$amp = 'pre_kses' === current_filter() ? '\u0026' : wp_slash( '\u0026' );
+		return str_replace( $token, $amp, $content );
 	}
 
 	/**
