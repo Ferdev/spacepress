@@ -582,6 +582,9 @@ final class AppRouter {
 				$headers[ $name ] = $_SERVER[ $key ];
 			}
 		}
+		if ( isset( $headers['if-range'] ) ) {
+			$headers['if-range'] = wp_unslash( $headers['if-range'] );
+		}
 		try {
 			$user = RouteRequest::caller( $method, $headers );
 		} catch ( \SpacePress\HttpError $error ) {
@@ -2302,7 +2305,7 @@ final class AppRouter {
 				$status    = 304;
 				$body      = '';
 				$is_public = false;
-				unset( $headers['Content-Length'] );
+				unset( $headers['Content-Length'], $headers['Content-Range'] );
 			}
 			if ( ! $is_public ) {
 				$headers['Cache-Control'] = \SpacePress\Render\Cache::PRIVATE;

@@ -36,9 +36,11 @@ final class WpAuth implements Auth {
 		if ( IdentityBridge::available() && ( $error = \SpacePress\Identity\Plugin::authenticationError() ) !== null ) { // phpcs:ignore Generic.CodeAnalysis.AssignmentInCondition.Found, Squiz.PHP.DisallowMultipleAssignments.FoundInControlStructure -- Keep the assignment and its test together.
 			throw new HttpError( (int) ( $error->get_error_data()['status'] ?? 503 ), $error->get_error_code(), $error->get_error_message() );
 		}
-		if ( ! $user->exists() ) {
-			return null;
-		}
+		return $user->exists() ? self::active( $user ) : null;
+	}
+
+	/** Recheck account state even when a short-lived grant identifies the user. */
+	public static function active( \WP_User $user ): array {
 		try {
 			if ( IdentityBridge::suspended( (int) $user->ID ) ) {
 				throw new HttpError( 403, 'suspended', 'This account is suspended' );

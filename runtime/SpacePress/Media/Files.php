@@ -113,13 +113,21 @@ final class Files {
 
 	// ================================================================ rows
 
-	public static function upload( string $name, string $tmpPath, string $filename, ?Viewer $viewer ): array { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
-		$bucket = self::bucket( $name );
-		self::require( $bucket, $name, 'create', $viewer, null );
+	/** Check the same backend before granting an upload and again when storing it. */
+	public static function upload_storage(): FileStorage {
 		$storage = self::storage();
-		if ( ( $why = $storage->unavailable() ) !== null ) { // phpcs:ignore Generic.CodeAnalysis.AssignmentInCondition.Found, Squiz.PHP.DisallowMultipleAssignments.FoundInControlStructure -- Keep the assignment and its test together.
+		$why     = $storage->unavailable();
+		if ( null !== $why ) {
 			throw new HttpError( 503, 'files_unavailable', $why );
 		}
+		return $storage;
+	}
+
+	/** A signed PUT gets only an upload receipt, never the download grant of an ordinary upload. */
+	public static function upload( string $name, string $tmpPath, string $filename, ?Viewer $viewer, ?string $expected_sha256 = null, bool $receipt_only = false ): array { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing parameter.
+		$bucket = self::bucket( $name );
+		self::require( $bucket, $name, 'create', $viewer, null );
+		$storage = self::upload_storage();
 		if ( ! is_file( $tmpPath ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
 			throw HttpError::invalidInput( 'No file was uploaded', '/file' );
 		}
@@ -135,21 +143,23 @@ final class Files {
 		if ( false === $digest ) {
 			throw new HttpError( 422, 'file_unreadable', 'Cannot read the uploaded file', '/file' );
 		}
-		$rel = $name . '/' . wp_generate_uuid4();
-		$storage->store( $tmpPath, $rel ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
+		if ( null !== $expected_sha256 && ! hash_equals( $expected_sha256, $digest ) ) {
+			throw new HttpError( 422, 'file_digest_mismatch', 'The uploaded file does not match the expected SHA-256', '/file' );
+		}
 		$row = array(
 			'bucket'    => $name,
 			'filename'  => self::filename( $filename ),
 			'mime'      => $mime,
 			'size'      => $size,
-			'path'      => $rel,
+			'path'      => $name . '/' . wp_generate_uuid4(),
 			'sha256'    => $digest,
 			'ownerId'   => isset( db()->actor()['id'] ) ? (int) db()->actor()['id'] : null,
 			'createdAt' => Js::iso( Js::now() ),
 		);
-		$id  = $storage->insert( $row );
+		$storage->store( $tmpPath, $row ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing parameter.
+		$row['id'] = $storage->insert( $row );
 
-		return self::present( array( 'id' => $id ) + $row );
+		return $receipt_only ? array_intersect_key( $row, array_flip( array( 'id', 'bucket', 'filename', 'mime', 'size', 'sha256' ) ) ) : self::present( $row );
 	}
 
 	/** Readable row with a fresh signed url, or a 404 for a missing row / wrong bucket. */
@@ -316,7 +326,7 @@ final class Files {
 	}
 
 	/** The digest and filename in the path identify the entire cacheable response. */
-	public static function public_download( array $download, array $route, string $method, string $path, bool $anonymous ): Response {
+	public static function public_download( array $download, array $route, string $method, string $path, bool $anonymous, array $request = array() ): Response {
 		if ( ! in_array( $method, array( 'GET', 'HEAD' ), true ) || isset( $route['signature'] ) || ! self::public_rule( $route['access'] ) ) {
 			throw new HttpError( 403, 'forbidden', 'Downloads require a public GET route.' );
 		}
@@ -348,9 +358,10 @@ final class Files {
 			throw new \LogicException( 'A download must specify exactly one URL or bucket and file id.' );
 		}
 
-		return Response::raw(
-			'HEAD' === $method ? static fn () => null : $stream,
-			200,
+		return VerifiedDownload::response(
+			$stream,
+			$method,
+			$request,
 			array(
 				'Content-Type'            => 'application/octet-stream',
 				'Content-Length'          => (string) $size,
@@ -368,7 +379,7 @@ final class Files {
 	}
 
 	/** Stream a file for a valid signature: no session, no access rule; the signature is the grant. */
-	public static function download( string $name, int $id, array $query ): Response {
+	public static function download( string $name, int $id, array $query, bool $head = false ): Response {
 		self::bucket( $name );
 		$exp   = $query['exp'] ?? null;
 		$now   = intdiv( Js::now(), 1000 );
@@ -379,7 +390,7 @@ final class Files {
 			throw new HttpError( 403, 'forbidden', 'This download link is invalid or has expired; request a fresh one' );
 		}
 		$row    = self::find( $name, $id );
-		$stream = self::storage()->stream( $row['path'] );
+		$stream = self::storage()->stream( $row['path'], head: $head );
 		$ascii  = preg_replace( '/[^\x20-\x7E]|["\\\\]/', '_', $row['filename'] );
 
 		return Response::raw(
@@ -396,7 +407,7 @@ final class Files {
 		);
 	}
 
-	private static function signer(): Signer {
+	public static function signer(): Signer {
 		return new Signer( self::storage()->secret() );
 	}
 
@@ -415,7 +426,7 @@ final class Files {
 		return false;
 	}
 
-	private static function filename( string $name ): string {
+	public static function filename( string $name ): string {
 		$name = trim( basename( str_replace( '\\', '/', $name ) ) );
 		$name = (string) preg_replace( '/[\x00-\x1F\x7F]/', '', $name );
 

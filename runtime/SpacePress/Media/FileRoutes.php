@@ -12,9 +12,11 @@ use SpacePress\Viewer;
 /**
  * `/files/{bucket}` (phase 2 §7.2):
  *   POST   /files/{bucket}                 multipart `file` → 201 row with a signed url
+ *   POST   /files/{bucket}/upload          authenticated upload specification → signed PUT URL
+ *   PUT    /files/{bucket}/upload?grant=&sig=   exact raw bytes → idempotent file receipt
  *   GET    /files/{bucket}/{id}            → row with a fresh signed url (bucket read rule)
  *   DELETE /files/{bucket}/{id}            → row (bucket delete rule); file columns holding it are nulled
- *   GET    /files/{bucket}/{id}/download?exp=&sig=   streams the bytes; the signature is the only grant
+ *   GET/HEAD /files/{bucket}/{id}/download?exp=&sig=   streams the bytes; the signature is the only grant
  */
 final class FileRoutes {
 
@@ -41,6 +43,10 @@ final class FileRoutes {
 
 			return array( 201, Files::upload( $bucket, (string) $file['tmp_name'], (string) ( $file['name'] ?? 'file' ), $viewer ) );
 		}
+		if ( 3 === $n && 'upload' === $segments[2] ) {
+			App::allow( $method, array( 'POST', 'PUT' ) );
+			return 'POST' === $method ? SignedUpload::issue( $bucket, $body, $viewer ) : SignedUpload::put( $bucket, $query, $body, $viewer );
+		}
 		if ( ! preg_match( '/^\d{1,18}$/D', $segments[2] ) ) {
 			throw HttpError::notFound( "No file {$segments[2]} in $bucket" );
 		}
@@ -49,9 +55,9 @@ final class FileRoutes {
 			if ( 'download' !== $segments[3] ) {
 				throw HttpError::notFound( 'No such files route' );
 			}
-			App::allow( $method, array( 'GET' ) );
+			App::allow( $method, array( 'GET', 'HEAD' ) );
 
-			return Files::download( $bucket, $id, $query );
+			return Files::download( $bucket, $id, $query, 'HEAD' === $method );
 		}
 		App::allow( $method, array( 'GET', 'DELETE' ) );
 

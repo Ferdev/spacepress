@@ -15,10 +15,13 @@ interface FileStorage {
 	/** Null when uploads are safe; otherwise why not (answered as 503 files_unavailable). */
 	public function unavailable(): ?string;
 
-	/** Persist $tmpPath under private identity $rel (removed again if the transaction rolls back). */
-	public function store( string $tmpPath, string $rel ): void; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
+	/**
+	 * Persist the validated upload under its own private path and undo only that path on rollback.
+	 * @param array{path: string, mime: string, size: int, sha256: string} $row
+	 */
+	public function store( string $source, array $row ): void;
 
-	/** @param array{bucket: string, filename: string, mime: string, size: int, path: string, ownerId: ?int, createdAt: string} $row */
+	/** @param array{bucket: string, filename: string, mime: string, size: int, sha256: string, path: string, ownerId: ?int, createdAt: string} $row */
 	public function insert( array $row ): int;
 
 	/**
@@ -33,10 +36,10 @@ interface FileStorage {
 	public function intact( array $row ): bool;
 
 	/**
-	 * For immutable downloads, verify the bytes before sending headers.
+	 * For immutable downloads, verify the bytes before sending headers. A private HEAD checks availability and emits no body.
 	 * @param array{size: int, sha256: string}|null $verify
 	 */
-	public function stream( string $rel, ?array $verify = null ): \Closure;
+	public function stream( string $rel, ?array $verify = null, bool $head = false ): string|\Closure;
 
 	/** Absolute or root-relative URL of an API route ('/files/decks/1/download'). */
 	public function apiUrl( string $route ): string; // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Preserve the existing PHP method name.

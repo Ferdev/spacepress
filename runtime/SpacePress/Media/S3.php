@@ -89,14 +89,17 @@ final class S3 {
 	}
 
 	/** Resolve provider headers up front. Only immutable downloads need a verified temporary file. */
-	public function stream( string $key, ?array $verify = null ): \Closure {
+	public function stream( string $key, ?array $verify = null, bool $head = false ): string|\Closure {
 		try {
-			$result = $this->client->getObject(
-				array(
-					'Bucket' => $this->bucket,
-					'Key'    => $key,
-				)
+			$object = array(
+				'Bucket' => $this->bucket,
+				'Key'    => $key,
 			);
+			if ( $head && null === $verify ) {
+				$this->client->headObject( $object )->resolve();
+				return '';
+			}
+			$result = $this->client->getObject( $object );
 			$result->resolve();
 			$body = $result->getBody();
 		} catch ( \Throwable ) {
