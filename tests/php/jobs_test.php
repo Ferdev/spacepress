@@ -11,7 +11,11 @@ declare(strict_types=1);
  */
 
 use SpacePress\Jobs\Jobs;
+use SpacePress\Jobs\Receipts;
 use SpacePress\Jobs\Runner;
+use SpacePress\JsError;
+use SpacePress\JsJobs;
+use SpacePress\JsPromise;
 
 require __DIR__ . '/wp.php';
 require __DIR__ . '/harness.php';
@@ -1194,6 +1198,41 @@ eq(
 	$sibling_once,
 	array( 'sibling-1 failed', 'ok-2', 0, 1 )
 );
+
+// A nested handler drives the queue inline, just like an await in Playground. The
+// queued sibling must wait until the first receipt has rolled back to write its own result.
+$queued = JsJobs::run(
+	static function () use ( $db, $pid ): JsPromise {
+		$sibling = JsPromise::from( null )->then(
+			static fn () => Receipts::once(
+				'fn',
+				'queued-sibling',
+				static function () use ( $db, $pid ): string {
+					$db->insert( 'comments', array( 'postId' => $pid, 'name' => 'queued-sibling', 'body' => 'kept' ) );
+					return 'saved';
+				}
+			)
+		);
+		try {
+			Receipts::once(
+				'fn',
+				'inline-fail',
+				static function (): void {
+					JsJobs::run( static fn () => JsPromise::from( null ), array() );
+					throw new JsError( 'rollback' );
+				}
+			);
+			throw new LogicException( 'Expected the first receipt to roll back' );
+		} catch ( JsError $error ) {
+			eq( 'first receipt failed', $error->getMessage(), 'rollback' );
+		}
+		return $sibling;
+	},
+	array()
+);
+eq( 'queued sibling succeeds', $queued, 'saved' );
+eq( 'queued sibling keeps its write', count( $db->findMany( 'comments', array( 'where' => array( 'name' => 'queued-sibling' ) ) ) ), 1 );
+eq( 'queued sibling keeps its receipt', Receipts::once( 'fn', 'queued-sibling', static fn () => 'reran' ), 'saved' );
 
 // ---- the job and its Action Scheduler action commit or roll back together (shared with tests/wp/jobs.test.ts) ----
 foreach ( firstJobsTransactionCases( 'notify', array( 'postId' => $pid ) ) as [$label, $actual, $expected] ) {

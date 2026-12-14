@@ -19,8 +19,6 @@ final class JsPromise {
 	public mixed $result = JsUndefined::Value;
 	/** @var list<array{?\Closure, ?\Closure, ?self, ?Viewer, int}> fulfil handler, reject handler, derived promise, viewer, once scope */
 	private array $reactions = array();
-	/** @var list<\Closure> internal settlement observers that do not mark rejections handled */
-	private array $observers = array();
 	public bool $handled     = false;
 
 	/** `new Promise(executor)`: the executor runs synchronously with fresh resolving functions. */
@@ -113,25 +111,11 @@ final class JsPromise {
 		$this->result    = $value;
 		$reactions       = $this->reactions;
 		$this->reactions = array();
-		$observers       = $this->observers;
-		$this->observers = array();
 		if ( self::REJECTED === $state && array() === $reactions && ! $this->handled ) {
 			JsJobs::trackRejection( $this );
 		}
 		foreach ( $reactions as $reaction ) {
 			$this->enqueue_reaction( $reaction );
-		}
-		foreach ( $observers as $observer ) {
-			JsJobs::enqueue( $observer );
-		}
-	}
-
-	/** Internal hook invoked on settlement without marking a rejection as handled. */
-	public function observe( \Closure $on_settled ): void {
-		if ( self::PENDING === $this->state ) {
-			$this->observers[] = $on_settled;
-		} else {
-			JsJobs::enqueue( $on_settled );
 		}
 	}
 
