@@ -23,7 +23,11 @@ The canvas shows the compiled site layout and page styles where available. Navig
 
 Select a block and open **Block placement** to select its parent or a child, insert a block or move it relative to a destination. Pick the destination on the canvas or in List View. Block locks and container rules still apply. For control over rows and columns, select a Grid and switch item position to **Manual**. This uses Gutenberg's experimental grid controls.
 
-For a deck with one block per slide, duplicate a slide and edit its fields. To reuse an entire page, save first and choose **Create page from this**. Give the copy a title and an optional slug. Open the new draft to edit or publish it separately. The draft keeps the saved blocks and available layout. It lives in WordPress and has its own revision history. Creating a copy leaves your project files unchanged.
+Choose **Focus section** to edit one top-level block at a time. The arrows step through sections. Select the position counter to open List View and jump to a section by name. Turn focus off to see the entire page again. A selection that spans blocks also reveals the full page.
+
+For a deck with one block per slide, **Focus slide** starts automatically when the current component renders a slide with `.slide[data-slug]` or `aria-roledescription="slide"` at its root. Choose **Duplicate slide** beside the arrows to add a copy after the current slide, then edit its fields. Each top-level block occupies one position, including blocks inserted with Gutenberg’s **Block Inserter**.
+
+To reuse an entire page, save first and choose **Create page from this**. Give the copy a title and an optional slug. Open the new draft to edit or publish it separately. The draft keeps the saved blocks and available layout. It lives in WordPress and has its own revision history. Creating a copy leaves your project files unchanged.
 
 Pages rendered entirely by application code need editable content before Gutenberg can change them. Use a `page.md` document with core blocks or registered components for content you want editors to change.
 

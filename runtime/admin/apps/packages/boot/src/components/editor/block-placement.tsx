@@ -120,7 +120,8 @@ export function BlockPlacement() {
 	const [ source, setSource ] = useState< string | null >( null );
 	const [ open, setOpen ] = useState( false );
 	const { selectBlock, hideInsertionPoint } = useDispatch( blockStore );
-	const { setIsListViewOpened } = useDispatch( editorStore );
+	const { setIsListViewOpened, setIsInserterOpened } = useDispatch( editorStore );
+	const inserting = useSelect( ( select ) => select( editorStore ).isInserterOpened(), [] );
 	const { target, parent, children, canMove, validSource } = useSelect( ( select ) => {
 		const blocks = select( blockStore );
 		const id: string | null = blocks.getSelectedBlockClientId();
@@ -158,7 +159,11 @@ export function BlockPlacement() {
 			icon={ moveTo }
 			toggleProps={ { isPressed: !! source, size: 'compact' } }
 			open={ open }
-			onToggle={ ( next ) => next ? setOpen( true ) : close() }
+			onToggle={ ( next ) => {
+				if ( ! next ) return close();
+				if ( inserting ) void setIsInserterOpened( false );
+				setOpen( true );
+			} }
 		>
 			{ () => (
 				<>
