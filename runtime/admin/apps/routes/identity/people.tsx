@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useDebounce } from '@wordpress/compose';
 import { store as coreStore, useEntityRecords } from '@wordpress/core-data';
-import { useDispatch, useSelect } from '@wordpress/data';
+import { useDispatch } from '@wordpress/data';
 import { decodeEntities } from '@wordpress/html-entities';
 import { __ } from '@wordpress/i18n';
 import { Button, Link } from '@wordpress/ui';
@@ -40,17 +40,18 @@ const labels: PeopleViewLabels = {
 	retry: __( 'Try again', 'spacepress-admin' ),
 };
 
-function toPerson( user: ExtendedUser ): Person {
+function toPerson( user: ExtendedUser, canEditUsers: boolean ): Person {
 	const account = user.sp_account;
 	const member = isSpaceMember( user );
 	const invitation = isInviteUser( user );
 	const status = account?.status;
+	const fallbackRole = member ? null : user.roles?.map( label ).join( ', ' ) || null;
 	return {
 		id: String( user.id ),
 		kind: invitation ? 'invitation' : member ? 'member' : 'app_user',
 		name: decodeEntities( user.name || '' ),
-		email: user.email || null,
-		role: member ? account?.role ?? null : user.roles?.map( label ).join( ', ' ) || null,
+		email: ! member && canEditUsers ? user.email || null : null,
+		role: account?.role ?? fallbackRole,
 		source: member || invitation ? 'direct' : 'app',
 		status: invitation ? 'pending' : status === 'none' ? 'active' : status ?? 'unknown',
 		avatarUrl: user.avatar_urls?.[ '48' ] ?? null,
@@ -61,19 +62,20 @@ export function useIdentityPeople( enabled: boolean ) {
 	const [ search, setSearch ] = useState( '' );
 	const [ query, setQuery ] = useState( { search: '', page: 1 } );
 	const applySearch = useDebounce( setQuery, 250 );
-	const currentId = useSelect(
-		( select ) => enabled ? select( coreStore ).getCurrentUser()?.id : undefined,
-		[ enabled ]
-	);
+	const boot = window.spAdmin;
+	const canEditUsers = !! boot && typeof boot === 'object' &&
+		'canEditUsers' in boot && boot.canEditUsers === true;
 	const { invalidateResolution } = useDispatch( coreStore );
 	// The same paginated users and account markers as Users, including host-managed members.
 	const args = {
 		...query,
-		context: 'edit',
+		context: canEditUsers ? 'edit' : 'view',
 		per_page: 20,
 		orderby: 'id',
 		order: 'desc',
-		_fields: 'id,name,email,roles,avatar_urls,sp_account,is_invite',
+		_fields: canEditUsers
+			? 'id,name,email,roles,avatar_urls,sp_account,is_invite'
+			: 'id,name,avatar_urls,sp_account,is_invite',
 	};
 	const { records, totalPages, status, hasResolved } =
 		useEntityRecords< ExtendedUser >( 'root', 'user', args, { enabled } );
@@ -83,7 +85,7 @@ export function useIdentityPeople( enabled: boolean ) {
 	const users = new Map( records?.map( ( user ) => [ String( user.id ), user ] ) );
 	const view = {
 		labels,
-		people: records?.map( toPerson ) ?? [],
+		people: records?.map( ( user ) => toPerson( user, canEditUsers ) ) ?? [],
 		search,
 		onSearch: ( value: string ) => {
 			setSearch( value );
@@ -97,17 +99,15 @@ export function useIdentityPeople( enabled: boolean ) {
 		error: status === 'ERROR' ? __( 'Could not load people.', 'spacepress-admin' ) : undefined,
 		onRetry: refresh,
 	} satisfies PeopleViewProps;
-	return { view, refresh, users, currentId };
+	return { view, refresh, users };
 }
 
 export function PersonActions( {
 	user,
-	currentId,
 	busy,
 	run,
 }: {
 	user?: ExtendedUser;
-	currentId?: number;
 	busy: boolean;
 	run: ( action: () => Promise< unknown >, message: string ) => Promise< void >;
 } ) {
@@ -122,7 +122,7 @@ export function PersonActions( {
 	}
 	const suspended = account.status === 'suspended';
 	if (
-		! currentId || user.id === currentId || account.type !== 'app' ||
+		account.type !== 'app' || account.can_manage !== true ||
 		( ! suspended && account.status !== 'active' && account.status !== 'none' )
 	) {
 		return null;

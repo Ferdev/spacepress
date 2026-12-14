@@ -11,13 +11,11 @@ jest.mock( '@spacepress/admin-ui/styles.css', () => ( {} ) );
 jest.mock( './style.scss', () => ( {} ) );
 
 it( 'pages all people, keeps members read-only, and refreshes the affected app account', async () => {
+	window.spAdmin = { canEditUsers: true };
 	const user = userEvent.setup();
 	let suspended = false;
 	jest.mocked( apiFetch ).mockImplementation( async ( { path, method } ) => {
 		const url = new URL( path, 'https://example.test' );
-		if ( url.pathname === '/wp/v2/users/me' ) {
-			return { id: 1 };
-		}
 		if ( method === 'POST' && url.pathname === '/spacepress-admin/v1/users/4/suspend' ) {
 			suspended = true;
 			return {};
@@ -33,11 +31,14 @@ it( 'pages all people, keeps members read-only, and refreshes the affected app a
 		const page = Number( url.searchParams.get( 'page' ) );
 		const perPage = Number( url.searchParams.get( 'per_page' ) );
 		const users = [
-			{ id: 1, name: 'Current user', sp_account: { type: 'app', status: 'active' } },
-			{ id: 2, name: 'Space manager', sp_account: { type: 'member', role: 'Manager', status: 'active', manage_url: 'https://example.test/share' } },
-			{ id: 3, name: 'Archived user', sp_account: { type: 'app', status: 'deleted' } },
-			{ id: 4, name: 'App customer', sp_account: { type: 'app', status: suspended ? 'suspended' : 'active' } },
-			...Array.from( { length: perPage - 4 }, ( _, index ) => ( {
+			{ id: 1, name: 'Current user', sp_account: { type: 'app', status: 'active', can_manage: false } },
+			{ id: 2, name: 'Space manager', email: 'projected@members.invalid', sp_account: { type: 'member', role: 'Manager', status: 'active', manage_url: 'https://example.test/share' } },
+			{ id: 3, name: 'Archived user', sp_account: { type: 'app', status: 'deleted', can_manage: true } },
+			{ id: 4, name: 'App customer', email: 'customer@example.test', sp_account: { type: 'app', status: suspended ? 'suspended' : 'active', can_manage: true } },
+			{ id: 6, name: 'Read only', sp_account: { type: 'app', status: 'active', can_manage: false } },
+			{ id: 7, name: 'Restricted', sp_account: { type: 'app', status: 'suspended', can_manage: false } },
+			{ id: 8, name: 'Legacy', sp_account: { type: 'app', status: 'active' } },
+			...Array.from( { length: perPage - 7 }, ( _, index ) => ( {
 				id: index + 10, name: `Member ${ index }`, sp_account: { type: 'member', status: 'active' },
 			} ) ),
 			{ id: 5, name: 'Oldest user', sp_account: { type: 'app', status: 'none' } },
@@ -54,11 +55,13 @@ it( 'pages all people, keeps members read-only, and refreshes the affected app a
 	const manager = within( await screen.findByRole( 'row', { name: /Space manager/ } ) );
 	expect( manager.getByText( 'Manager' ) ).toBeInTheDocument();
 	expect( manager.getByRole( 'link' ) ).toHaveAttribute( 'href', 'https://example.test/share' );
-	for ( const name of [ /Space manager/, /Current user/, /Archived user/ ] ) {
+	expect( manager.queryByText( 'projected@members.invalid' ) ).not.toBeInTheDocument();
+	expect( screen.getByText( 'customer@example.test' ) ).toBeInTheDocument();
+	for ( const name of [ /Space manager/, /Current user/, /Archived user/, /Read only/, /Restricted/, /Legacy/ ] ) {
 		expect( within( screen.getByRole( 'row', { name } ) ).queryByRole( 'button' ) ).not.toBeInTheDocument();
 	}
 	await user.click( await screen.findByRole( 'button', { name: 'Suspend' } ) );
-	expect( await screen.findByText( 'Suspended' ) ).toBeInTheDocument();
+	expect( await screen.findByRole( 'row', { name: /App customer.*Suspended/ } ) ).toBeInTheDocument();
 	await user.click( screen.getByRole( 'button', { name: 'Reactivate' } ) );
 	expect( await screen.findByRole( 'row', { name: /App customer.*Active/ } ) ).toBeInTheDocument();
 
@@ -70,4 +73,26 @@ it( 'pages all people, keeps members read-only, and refreshes the affected app a
 	expect( screen.queryByText( 'Oldest user' ) ).not.toBeInTheDocument();
 	expect( screen.queryByText( 'App customer' ) ).not.toBeInTheDocument();
 	expect( search ).toHaveFocus();
+} );
+
+it( 'includes app users for a manager who may list users but cannot edit their profiles', async () => {
+	window.spAdmin = { canEditUsers: false };
+	jest.mocked( apiFetch ).mockImplementation( async ( { path } ) => {
+		const url = new URL( path, 'https://example.test' );
+		if ( url.pathname !== '/wp/v2/users' || url.searchParams.get( 'context' ) !== 'view' ) {
+			throw new Error( 'Unexpected request' );
+		}
+		return {
+			headers: { get: () => '1' },
+			json: async () => [ {
+				id: 4, name: 'App customer',
+				sp_account: { type: 'app', status: 'active', role: 'Subscriber', can_manage: false },
+			} ],
+		};
+	} );
+	render( <IdentityStage /> );
+	const app = within( await screen.findByRole( 'row', { name: /App customer/ } ) );
+	expect( app.getByText( 'Subscriber' ) ).toBeInTheDocument();
+	expect( app.queryByText( 'customer@example.test' ) ).not.toBeInTheDocument();
+	expect( app.queryByRole( 'button' ) ).not.toBeInTheDocument();
 } );

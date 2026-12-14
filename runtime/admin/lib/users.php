@@ -137,19 +137,23 @@ function sp_admin_https_url( $url ) {
  * What the Users screen shows about an account: `sp_account` on `/wp/v2/users`.
  *
  * @param int $user_id User ID.
- * @return array{type: string, status: string|null, managed_by: string|null, role: string|null, manage_url: string|null}
+ * @return array{type: string, status: string|null, managed_by: string|null, role: string|null, manage_url: string|null, can_manage: bool}
  */
 function sp_admin_user_account( $user_id ) {
 	$user_id = (int) $user_id;
 	$member  = sp_admin_is_member( $user_id );
 	$status  = sp_admin_user_status( $user_id );
 	if ( ! $member ) {
+		// Core omits roles in view context. Keep them private on action responses too.
+		$user  = get_current_user_id() === $user_id || current_user_can( 'list_users' ) ? get_userdata( $user_id ) : false;
+		$roles = $user ? array_intersect_key( wp_roles()->get_names(), array_flip( $user->roles ) ) : array();
 		return array(
 			'type'       => 'app',
 			'status'     => $status,
 			'managed_by' => null,
-			'role'       => null,
+			'role'       => $roles ? implode( ', ', array_map( 'translate_user_role', $roles ) ) : null,
 			'manage_url' => null,
+			'can_manage' => get_current_user_id() !== $user_id && current_user_can( 'edit_user', $user_id ),
 		);
 	}
 	/**
@@ -173,6 +177,7 @@ function sp_admin_user_account( $user_id ) {
 		'managed_by' => '' === $label ? null : $label,
 		'role'       => is_string( $role ) && '' !== $role ? $role : null,
 		'manage_url' => sp_admin_https_url( $url ),
+		'can_manage' => false,
 	);
 }
 

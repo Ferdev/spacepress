@@ -9,10 +9,12 @@ export interface UserAccount {
 	status: 'active' | 'suspended' | 'deletion_requested' | 'deleted' | 'none' | null;
 	/** The name of the host that manages a member (`SP_HOST_LABEL`), or null when it has none. */
 	managed_by: string | null;
-	/** A member's role in its Space, as the host names it. */
+	/** The host's Space role for a member, or translated WordPress roles for an app user. */
 	role: string | null;
 	/** Where the host manages the Space's members. */
 	manage_url: string | null;
+	/** Whether the current viewer may suspend or restore this app account. */
+	can_manage?: boolean;
 }
 
 /**

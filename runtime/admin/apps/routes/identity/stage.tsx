@@ -175,7 +175,6 @@ export default function IdentityStage() {
 					renderActions={ ( person ) => (
 						<PersonActions
 							user={ people.users.get( person.id ) }
-							currentId={ people.currentId }
 							busy={ busy || people.view.loading }
 							run={ runMutation }
 						/>
