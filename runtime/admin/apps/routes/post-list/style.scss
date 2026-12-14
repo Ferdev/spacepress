@@ -42,6 +42,28 @@
 	height: variables.$grid-unit-30;
 }
 
+// The preview, sidebar and inspector can narrow the pane on a wide screen.
+.post-list {
+	container: post-list / inline-size;
+}
+
+@container post-list (width < 700px) {
+	.spacepress-admin-dataviews__view-actions > div:has( > .post-list__view-tabs ) {
+		display: none;
+	}
+}
+
+@container post-list (width >= 700px) {
+	.post-list .post-list__view-select {
+		display: none;
+	}
+}
+
+// Keep the space for a loading image. A record without one needs no thumbnail.
+.post-list :is( .dataviews-view-list__media-wrapper, .dataviews-column-primary__media ):has( > .fields-controls__featured-image-placeholder[data-empty] ):has( + * .dataviews-title-field:not( :empty ) ) {
+	display: none;
+}
+
 .post-list__drop-zone {
 	.components-drop-zone__content {
 		background-color: rgba( colors.$gray-100, 0.9 );
