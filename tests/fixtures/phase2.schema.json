@@ -360,7 +360,10 @@
                 "email",
                 "avatar"
             ],
-            "table": null
+            "table": null,
+            "uniqueColumns": {
+                "uid": true
+            }
         },
         "posts": {
             "key": "posts",
@@ -647,7 +650,11 @@
                 "tags",
                 "meta"
             ],
-            "table": null
+            "table": null,
+            "uniqueColumns": {
+                "slug": true,
+                "uid": true
+            }
         },
         "audit": {
             "key": "audit",
@@ -854,7 +861,10 @@
                 "delete": true
             },
             "wp": null,
-            "table": "sp_members"
+            "table": "sp_members",
+            "uniqueColumns": {
+                "email": true
+            }
         }
     },
     "globals": {
