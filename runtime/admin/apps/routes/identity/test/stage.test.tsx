@@ -4,6 +4,10 @@ import apiFetch from '@wordpress/api-fetch';
 import IdentityStage from '../stage';
 
 jest.mock( '@wordpress/api-fetch', () => jest.fn() );
+jest.mock( '@wordpress/core-data', () => ( {
+	...jest.requireActual( '@wordpress/core-data' ),
+	useEntityRecords: () => ( { records: [], hasResolved: true, totalPages: 0 } ),
+} ) );
 jest.mock( '@spacepress-admin/admin-toolkit', () => ( {
 	Page: ( { tabs, actions, children } ) => <>{ tabs }{ actions }{ children }</>,
 } ) );
@@ -17,7 +21,6 @@ it( 'retries only the same unconfirmed application with the previous key', async
 	const first = Promise.withResolvers< unknown >();
 	const requests = jest.mocked( apiFetch );
 	requests.mockReset()
-		.mockResolvedValueOnce( { data: [] } )
 		.mockResolvedValueOnce( { data: [] } )
 		.mockReturnValueOnce( first.promise )
 		.mockRejectedValueOnce( new Error( 'Retry failed' ) )
@@ -73,8 +76,7 @@ it( 'keeps Rotate Keys disabled until the refreshed list replaces the old one', 
 	const user = userEvent.setup();
 	const list = ( kid: string ) => ( { data: { keys: { keys: [ { kid } ] } } } );
 	const refresh = Promise.withResolvers< ReturnType< typeof list > >();
-	jest.mocked( apiFetch )
-		.mockResolvedValueOnce( { data: [] } )
+	jest.mocked( apiFetch ).mockReset()
 		.mockResolvedValueOnce( list( 'previous' ) )
 		.mockResolvedValueOnce( { data: {} } )
 		.mockReturnValueOnce( refresh.promise );

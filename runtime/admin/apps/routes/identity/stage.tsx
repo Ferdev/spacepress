@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import apiFetch from '@wordpress/api-fetch';
 import { Notice } from '@wordpress/components';
 import { Button, InputControl, Spinner, Tabs } from '@wordpress/ui';
-import { buttonProps } from '@spacepress/admin-ui';
+import { buttonProps, PeopleView } from '@spacepress/admin-ui';
 import '@spacepress/admin-ui/styles.css';
 import { __ } from '@wordpress/i18n';
 import { Page } from '@spacepress-admin/admin-toolkit';
 import { IdentityRows, isRow, type Row } from './identity-rows';
+import { PersonActions, useIdentityPeople } from './people';
 import './style.scss';
 
 type TabKey =
@@ -76,10 +77,13 @@ export default function IdentityStage() {
 	const [ loaded, setLoaded ] = useState< { tab: TabKey; value: unknown } | null >(
 		null
 	);
-	const [ phase, setPhase ] = useState< 'loading' | 'ready' | 'saving' | 'failed' >( 'loading' );
-	const loading = phase === 'loading';
+	const [ phase, setPhase ] = useState< 'loading' | 'ready' | 'saving' | 'failed' >( 'ready' );
+	const people = useIdentityPeople( tab === 'people' );
+	const loading = tab === 'people' ? people.view.loading : phase === 'loading';
 	const saving = phase === 'saving';
-	const busy = phase !== 'ready';
+	const busy = tab === 'people'
+		? saving || loading || Boolean( people.view.error )
+		: phase !== 'ready';
 	const [ error, setError ] = useState( '' );
 	const [ notice, setNotice ] = useState( '' );
 	const [ revision, setRevision ] = useState( 0 );
@@ -90,15 +94,24 @@ export default function IdentityStage() {
 	const [ appOrigin, setAppOrigin ] = useState( '' );
 	const attempts = useRef( new Map< string, string >() );
 
-	const reload = useCallback( () => {
+	function reload() {
+		if ( tab === 'people' ) {
+			people.refresh();
+			setPhase( 'ready' );
+			return;
+		}
 		// Keep actions locked until the refreshed rows replace the previous ones.
 		setPhase( 'loading' );
 		setRevision( ( r ) => r + 1 );
-	}, [] );
+	}
 
 	useEffect( () => {
-		let active = true;
 		setError( '' );
+		if ( tab === 'people' ) {
+			setLoaded( null );
+			return;
+		}
+		let active = true;
 		setLoaded( ( prev ) => ( prev?.tab === tab ? prev : null ) );
 		identityRequest( tab )
 			.then( ( res ) => {
@@ -131,7 +144,12 @@ export default function IdentityStage() {
 		try {
 			await fn();
 			setNotice( successMessage );
-			reload();
+			if ( tab === 'people' ) {
+				people.refreshUsers();
+				setPhase( 'ready' );
+			} else {
+				reload();
+			}
 		} catch ( err: unknown ) {
 			setError( errorMessage( err ) );
 			setPhase( 'ready' );
@@ -139,6 +157,21 @@ export default function IdentityStage() {
 	};
 
 	const renderBody = () => {
+		if ( tab === 'people' ) {
+			return (
+				<PeopleView
+					{ ...people.view }
+					saving={ saving }
+					renderActions={ ( person ) => (
+						<PersonActions
+							user={ people.users.get( person.id ) }
+							busy={ busy }
+							run={ runMutation }
+						/>
+					) }
+				/>
+			);
+		}
 		if ( loading && loaded?.tab !== tab ) {
 			return (
 				<div className="sp-identity-loading">
@@ -153,28 +186,6 @@ export default function IdentityStage() {
 		const data = loaded.value;
 
 		const rows = Array.isArray( data ) ? data.filter( isRow ) : [];
-
-		if ( tab === 'people' ) {
-			const suspended = ( item: Row ) => item?.status === 'suspended' || item?.suspended === true;
-			return (
-				<IdentityRows section={ tab } rows={ rows } loading={ loading } actions={ [ {
-					id: 'suspend',
-					label: ( items ) => suspended( items[ 0 ] )
-						? __( 'Reactivate account', 'spacepress-admin' )
-						: __( 'Suspend account', 'spacepress-admin' ),
-					isEligible: () => ! busy,
-					callback: ( [ item ] ) => {
-						const id = String( item.id ?? item.wp_user_id );
-						void runMutation(
-							() => identityRequest( 'people/suspend', 'POST', { id, suspended: ! suspended( item ) } ),
-							suspended( item )
-								? __( 'Account reactivated.', 'spacepress-admin' )
-								: __( 'Account suspended.', 'spacepress-admin' )
-						);
-					},
-				} ] } />
-			);
-		}
 
 		if ( tab === 'organizations' || tab === 'security-events' ) {
 			return <IdentityRows section={ tab } rows={ rows } loading={ loading } />;
@@ -395,7 +406,7 @@ export default function IdentityStage() {
 				const next = TABS.find( ( item ) => item.key === value );
 				if ( next && next.key !== tab && ! saving ) {
 					setNotice( '' );
-					setPhase( 'loading' );
+					setPhase( next.key === 'people' ? 'ready' : 'loading' );
 					setTab( next.key );
 				}
 			} }
@@ -411,7 +422,7 @@ export default function IdentityStage() {
 					<Button
 						{ ...buttonProps( 'secondary', 'compact' ) }
 						disabled={ loading || saving }
-						loading={ loading && loaded?.tab === tab }
+						loading={ tab === 'people' ? people.refreshing : loading && loaded?.tab === tab }
 						loadingAnnouncement={ __( 'Refreshing…', 'spacepress-admin' ) }
 						onClick={ reload }
 					>

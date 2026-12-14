@@ -47,15 +47,15 @@ it( 'searches the localized session dates and sorts by timestamp', () => {
 } );
 
 it( 'keeps a hidden mobile title separate from the desktop Name column', () => {
-	render( <IdentityRows section="people" rows={ [] } loading={ false } /> );
+	render( <IdentityRows section="organizations" rows={ [] } loading={ false } /> );
 	act( () => mockResize( 390 ) );
 	act( () => mockGrid.onChangeView( { ...mockGrid.view, showTitle: false } ) );
 	act( () => mockResize( 1000 ) );
 	expect( mockGrid.view ).toMatchObject( {
-		type: 'table', fields: [ 'name', 'emails', 'status' ],
+		type: 'table', fields: [ 'name', 'id', 'created_at' ],
 	} );
 	act( () => mockResize( 390 ) );
 	expect( mockGrid.view ).toMatchObject( {
-		type: 'list', titleField: 'name', showTitle: false, fields: [ 'emails', 'status' ],
+		type: 'list', titleField: 'name', showTitle: false, fields: [ 'id', 'created_at' ],
 	} );
 } );

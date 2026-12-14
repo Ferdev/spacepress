@@ -21,7 +21,10 @@ $wp    = wpSite(
 			'collections' => array(),
 		),
 		'identity'  => true,
-		'users'     => array( 'alice' => 'subscriber' ),
+		'users'     => array(
+			'alice'   => 'subscriber',
+			'manager' => 'subscriber',
+		),
 		'muPlugins' => array(
 			'admin' => "<?php require_once $admin;",
 			// A host's member rows and its two filters, as a host's runtime registers them. It names
@@ -86,6 +89,54 @@ eq( "the member's avatar is the host's", $memberRow['avatar_urls']['96'] ?? null
 [, $appRow] = $rest( 'GET', "/wp/v2/users/$appId", array( 'context' => 'edit' ) );
 eq( 'an app user is an app user', array( $appRow['sp_account']['type'], $appRow['sp_account']['managed_by'] ), array( 'app', null ) );
 eq( 'an app user keeps its login', $appRow['username'], 'alice' );
+eq( 'administrators may manage another app account', $appRow['sp_account']['can_manage'] ?? null, true );
+eq( 'the host manages a Space member', $memberRow['sp_account']['can_manage'] ?? null, false );
+eq( 'an administrator cannot moderate their own account', $rest( 'GET', '/wp/v2/users/me', array( 'context' => 'edit' ) )[1]['sp_account']['can_manage'] ?? null, false );
+
+// A host can grant access to Identity and the directory without granting edits to other users.
+$manager = get_userdata( $wp->userId( 'manager' ) );
+$manager->add_cap( 'list_users' );
+$manager->add_cap( 'manage_options' );
+wp_set_current_user( $manager->ID );
+$directory = new WP_REST_Request( 'GET', '/wp/v2/users' );
+$directory->set_param( 'context', 'view' );
+$directory->set_param( '_fields', 'id,email,sp_account,sp_directory_email' );
+$list = rest_do_request( $directory );
+eq( 'a manager can read the users directory', $list->get_status(), 200 );
+$accounts = array_column( $list->get_data(), 'sp_account', 'id' );
+eq( 'the directory includes the app role in view context', $accounts[ $appId ]['role'] ?? null, 'Subscriber' );
+eq( 'the directory keeps the host role in view context', $accounts[ $member ]['role'] ?? null, 'Manager' );
+eq( 'view context does not include email addresses', array_column( $list->get_data(), 'email' ), array() );
+eq( 'a list-only viewer cannot request directory emails', array_filter( array_column( $list->get_data(), 'sp_directory_email' ) ), array() );
+eq( 'listing an app account does not grant management', $accounts[ $appId ]['can_manage'] ?? null, false );
+eq( 'a directory-only manager cannot suspend an app account', rest_do_request( new WP_REST_Request( 'POST', "/spacepress-admin/v1/users/$appId/suspend" ) )->get_status(), 403 );
+wp_set_current_user( 0 );
+
+// A host can also restrict an individual target for someone who generally has edit_users.
+$restrict = static fn ( $caps, $cap, $viewer, $args ) => 'edit_user' === $cap && ( $args[0] ?? null ) === $appId ? array( 'do_not_allow' ) : $caps;
+add_filter( 'map_meta_cap', $restrict, 10, 4 );
+[, $editable] = $rest( 'GET', '/wp/v2/users', array( 'context' => 'edit', '_fields' => 'id,email' ) );
+$emails = array_column( $editable, 'email', 'id' );
+eq( 'edit context only supplies emails for editable users', array( isset( $emails[ $appId ] ), $emails[ $twin ] ?? null ), array( false, 'ana+app@example.com' ) );
+[, $limited] = $rest( 'GET', '/wp/v2/users', array( 'context' => 'view', '_fields' => 'id,sp_account,sp_directory_email' ) );
+$directory_emails = array_column( $limited, 'sp_directory_email', 'id' );
+eq( 'directory emails exclude restricted targets and host-managed members', array( $directory_emails[ $appId ], $directory_emails[ $member ], $directory_emails[ $twin ] ), array( null, null, 'ana+app@example.com' ) );
+[, $ordinary] = $rest( 'GET', "/wp/v2/users/$twin", array( 'context' => 'view' ) );
+eq( 'an ordinary view response contains no directory email', $ordinary['sp_directory_email'] ?? null, null );
+$accounts = array_column( $limited, 'sp_account', 'id' );
+eq( 'management follows the edit permission for each target', array( $accounts[ $appId ]['can_manage'], $accounts[ $twin ]['can_manage'] ), array( false, true ) );
+eq( 'an administrator denied edit_user cannot suspend that account', $rest( 'POST', "/spacepress-admin/v1/users/$appId/suspend" )[0], 403 );
+remove_filter( 'map_meta_cap', $restrict, 10 );
+
+// Host invitations can use synthetic ids that do not refer to a WordPress account.
+wp_set_current_user( $adminId );
+$directory_fields = $GLOBALS['wp_rest_additional_fields']['user'];
+foreach ( array( array(), array( 'id' => 0 ), array( 'id' => -$appId ), array( 'id' => PHP_INT_MAX ), array( 'id' => $appId, 'is_invite' => true ) ) as $candidate ) {
+	$account = $directory_fields['sp_account']['get_callback']( $candidate );
+	$email   = $directory_fields['sp_directory_email']['get_callback']( $candidate, 'sp_directory_email', $directory );
+	eq( 'missing users and invites have no email or management action', array( $email, $account['can_manage'] ?? false ), array( null, false ) );
+}
+wp_set_current_user( 0 );
 
 // The split, and no merging by email.
 $ids = static fn ( array $rows ): array => array_map( static fn ( $row ) => $row['id'], $rows );

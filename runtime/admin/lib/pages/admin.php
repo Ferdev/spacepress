@@ -193,6 +193,8 @@ $sp_admin_bootstrap = array(
 	'mount'          => sp_admin_url(),
 	// Gutenberg's homepage canvas follows Reading settings. It cannot render an app route.
 	'canPreviewHome' => wp_is_block_theme() && sp_admin_reading_relevant(),
+	// The users collection in edit context omits every account the viewer cannot edit.
+	'canEditUsers'   => current_user_can( 'edit_users' ),
 	// SpacePress's API (/wp-json/spacepress/v1): the admin's own reads and writes go through it, as every client's do.
 	'api'            => \SpacePress\Wp\Facade::url(),
 );

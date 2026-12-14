@@ -1826,7 +1826,7 @@ var GG=Object.create;var zw=Object.defineProperty;var $G=Object.getOwnPropertyDe
     margin-left: 8px;
   }
 }
-`)),document.head.appendChild(e)}if(!document.head.querySelector("style[data-wp-hash='fb442f779a']")){let e=document.createElement("style");e.setAttribute("data-wp-hash","fb442f779a"),e.appendChild(document.createTextNode(`:where(.sp-ui-root, html:has( > body.spacepress-admin)), :where(body:has(.sp-ui-chip-select [aria-expanded="true"]) [role="presentation"]:has( > [role="listbox"][aria-multiselectable="true"])) {
+`)),document.head.appendChild(e)}if(!document.head.querySelector("style[data-wp-hash='ef24dfb8d3']")){let e=document.createElement("style");e.setAttribute("data-wp-hash","ef24dfb8d3"),e.appendChild(document.createTextNode(`:where(.sp-ui-root, html:has( > body.spacepress-admin)), :where(body:has(.sp-ui-chip-select [aria-expanded="true"]) [role="presentation"]:has( > [role="listbox"][aria-multiselectable="true"])) {
   --sp-bg: var(--sp-admin-background, var(--background, light-dark(#fff, #141414)));
   --sp-fg: var(--sp-admin-foreground, var(--foreground, light-dark(#141414, #fff)));
   --sp-muted: var(--sp-admin-muted, var(--muted, light-dark(#1414140f, #ffffff1a)));
@@ -2896,6 +2896,93 @@ var GG=Object.create;var zw=Object.defineProperty;var $G=Object.getOwnPropertyDe
 @media (prefers-reduced-motion: reduce) {
   .sp-ui-btn, .sp-ui-card {
     transition: none;
+  }
+}
+
+.sp-ui-people {
+  width: 100%;
+  min-width: 0;
+  container: people / inline-size;
+}
+
+.sp-ui-people .sp-ui-table th:first-child {
+  width: 40%;
+}
+
+.sp-ui-person {
+  align-items: center;
+  gap: 12px;
+  display: flex;
+}
+
+.sp-ui-person-avatar {
+  width: 36px;
+  height: 36px;
+  color: var(--sp-muted-fg);
+  background: var(--sp-muted);
+  border-radius: 50%;
+  flex: none;
+  place-items: center;
+  font-weight: 500;
+  display: grid;
+  position: relative;
+  overflow: hidden;
+}
+
+.sp-ui-person-avatar img {
+  object-fit: cover;
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+}
+
+.sp-ui-people .sp-ui-badge {
+  white-space: normal;
+}
+
+@container people (width <= 740px) {
+  .sp-ui-people .sp-ui-toolbar, .sp-ui-people .sp-ui-pagination {
+    padding-inline: 12px;
+  }
+
+  .sp-ui-people .sp-ui-table thead {
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    position: absolute;
+    overflow: hidden;
+  }
+
+  .sp-ui-people .sp-ui-table tbody {
+    display: block;
+  }
+
+  .sp-ui-people .sp-ui-table tr {
+    border-bottom: 1px solid var(--sp-border);
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    align-items: center;
+    gap: 10px;
+    padding: 14px 12px;
+    display: grid;
+  }
+
+  .sp-ui-people .sp-ui-table td {
+    border: 0;
+    padding: 0;
+  }
+
+  .sp-ui-people .sp-ui-table td:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .sp-ui-people .sp-ui-table td:nth-child(4) {
+    text-align: start;
+    grid-column: 1 / -1;
+  }
+
+  .sp-ui-people .sp-ui-table td:empty {
+    display: none;
   }
 }
 `)),document.head.appendChild(e)}if(!document.head.querySelector("style[data-wp-hash='674e0c81d8']")){let e=document.createElement("style");e.setAttribute("data-wp-hash","674e0c81d8"),e.appendChild(document.createTextNode(`html:has( > body.spacepress-admin) {

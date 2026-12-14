@@ -50,8 +50,6 @@ function addresses( value: unknown ): string {
 
 const labels = {
 	name: __( 'Name', 'spacepress-admin' ),
-	emails: __( 'Email', 'spacepress-admin' ),
-	status: __( 'Status', 'spacepress-admin' ),
 	id: __( 'ID', 'spacepress-admin' ),
 	origins: __( 'Allowed origins', 'spacepress-admin' ),
 	redirects: __( 'Callback URLs', 'spacepress-admin' ),
@@ -67,7 +65,6 @@ const labels = {
 type Column = keyof typeof labels;
 
 const columns = {
-	people: [ 'name', 'emails', 'status' ],
 	organizations: [ 'name', 'id', 'created_at' ],
 	applications: [ 'name', 'id', 'origins', 'enabled', 'redirects' ],
 	sessions: [ 'label', 'wp_user_id', 'created_at', 'expires_at', 'revoked_at' ],
@@ -77,10 +74,6 @@ const columns = {
 function display( item: Row, key: Column ): string {
 	const value = item[ key ];
 	switch ( key ) {
-		case 'emails':
-			return Array.isArray( value )
-				? value.filter( isRow ).map( ( email ) => email.email ).filter( Boolean ).join( ', ' )
-				: String( item.email ?? '' );
 		case 'name':
 			return String( item.name ?? item.display_name ?? item.id );
 		case 'origins':

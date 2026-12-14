@@ -13,7 +13,10 @@
 		"@wordpress/api-fetch": "catalog:",
 		"@wordpress/components": "catalog:",
 		"@wordpress/compose": "catalog:",
+		"@wordpress/core-data": "catalog:",
+		"@wordpress/data": "catalog:",
 		"@wordpress/element": "catalog:",
+		"@wordpress/html-entities": "catalog:",
 		"@wordpress/i18n": "catalog:",
 		"@wordpress/ui": "catalog:",
 		"react": "catalog:"
