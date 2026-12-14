@@ -133,7 +133,7 @@ test('React islands reuse their root across router updates and release it on rem
       }, []);
       return <section>
         <button onClick={() => setCount(count + 1)}>{title} {count}</button>
-        {open && createPortal(<dialog open>{title}{children}</dialog>, document.body)}
+        {open && createPortal(<dialog open><p>{title}{children}</p></dialog>, document.body)}
       </section>;
     }
   `);
@@ -201,12 +201,36 @@ test('React islands reuse their root across router updates and release it on rem
   // A closed drawer has no mounted slot while props change. Its original content
   // must still be there when it opens, until the server explicitly clears it.
   assert.deepEqual(await dialogs.allTextContents(), ['LogbookNotes']);
+  // The host must also be valid phrasing content around an inline slot.
+  assert.equal(await dialogs.locator('p div').count(), 0);
+  assert.equal(await dialogs.locator('p sp-slot strong').textContent(), 'Notes');
   const host = page.locator('main [data-sp-react-island]');
   await host.evaluate((el) => el.removeAttribute('data-sp-has-children'));
   await dialogs.locator('sp-slot').waitFor({ state: 'detached' });
   await host.evaluate((el) => { el.dataset.spHasChildren = '1'; });
   await dialogs.locator('sp-slot').waitFor({ state: 'attached' });
   assert.deepEqual(await dialogs.allTextContents(), ['Logbook']);
+  // A new route can insert server children next to an already mounted root.
+  // The slot belongs in the portal only, even when the island props stay the same.
+  const insertSlot = (text) => host.evaluate((el, text) => {
+    const slot = document.createElement('sp-slot');
+    slot.textContent = text;
+    window.routeSlot = slot;
+    el.prepend(slot);
+  }, text);
+  await insertSlot('First survey');
+  await host.evaluate((el) => { el.dataset.spProps = JSON.stringify({ title: 'Crew' }); });
+  await button('Crew 1').waitFor();
+  assert.deepEqual(await dialogs.allTextContents(), ['CrewFirst survey']);
+  assert.equal(await host.locator('sp-slot').count(), 0);
+  await insertSlot('Next survey');
+  await dialogs.getByText('Next survey', { exact: true }).waitFor({ timeout: 5000 });
+  assert.equal(await host.locator('sp-slot').count(), 0);
+  await page.evaluate(() => { window.routeSlot.textContent = 'Updated survey'; });
+  assert.deepEqual(await dialogs.allTextContents(), ['CrewUpdated survey']);
+  await host.evaluate((el) => { el.prepend(window.routeSlot); });
+  await dialogs.getByText('Updated survey', { exact: true }).waitFor({ timeout: 5000 });
+  assert.equal(await host.locator('sp-slot').count(), 0);
   await page.locator('main').evaluate((main) => main.remove());
   await dialogs.waitFor({ state: 'detached' });
   await page.evaluate(() => {
