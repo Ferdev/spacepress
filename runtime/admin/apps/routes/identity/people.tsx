@@ -50,7 +50,7 @@ function toPerson( user: ExtendedUser ): Person {
 		id: String( user.id ),
 		kind: invitation ? 'invitation' : member ? 'member' : 'app_user',
 		name: decodeEntities( user.name || '' ),
-		email: member ? null : user.sp_directory_email || null,
+		email: member || invitation || !( user.id > 0 ) ? null : user.sp_directory_email || null,
 		role: account?.role ?? fallbackRole,
 		source: member || invitation ? 'direct' : 'app',
 		status: invitation ? 'pending' : status === 'none' ? 'active' : status ?? 'unknown',
@@ -65,7 +65,7 @@ export function useIdentityPeople( enabled: boolean ) {
 	const boot = window.spAdmin;
 	const canEditUsers = !! boot && typeof boot === 'object' &&
 		'canEditUsers' in boot && boot.canEditUsers === true;
-	const { invalidateResolution } = useDispatch( coreStore );
+	const { invalidateResolution, receiveEntityRecords } = useDispatch( coreStore );
 	// Core drops users without individual edit permission from edit-context pages.
 	const args = {
 		...query,
@@ -80,6 +80,15 @@ export function useIdentityPeople( enabled: boolean ) {
 	const refresh = () => {
 		void invalidateResolution( 'getEntityRecords', [ 'root', 'user', args ] );
 	};
+	const refreshUsers = () => {
+		// Invalidate every cached user query, including previous pages and searches,
+		// without invalidating unrelated entity types or replacing partial records.
+		void receiveEntityRecords( 'root', 'user', [], undefined, true );
+	};
+	const changePage = ( delta: number ) => {
+		applySearch.cancel();
+		setQuery( ( current ) => ( { ...current, page: current.page + delta } ) );
+	};
 	const users = new Map( records?.map( ( user ) => [ String( user.id ), user ] ) );
 	const view = {
 		labels,
@@ -87,17 +96,22 @@ export function useIdentityPeople( enabled: boolean ) {
 		search,
 		onSearch: ( value: string ) => {
 			setSearch( value );
-			applySearch( { search: value.trim(), page: 1 } );
+			const term = value.trim();
+			if ( term === query.search ) {
+				applySearch.cancel();
+			} else {
+				applySearch( { search: term, page: 1 } );
+			}
 		},
 		loading: ! hasResolved || search.trim() !== query.search,
 		hasNext: query.page < ( totalPages ?? 0 ),
 		hasPrevious: query.page > 1,
-		onPrevious: () => setQuery( { ...query, page: query.page - 1 } ),
-		onNext: () => setQuery( { ...query, page: query.page + 1 } ),
+		onPrevious: () => changePage( -1 ),
+		onNext: () => changePage( 1 ),
 		error: status === 'ERROR' ? __( 'Could not load people.', 'spacepress-admin' ) : undefined,
 		onRetry: refresh,
 	} satisfies PeopleViewProps;
-	return { view, refresh, users };
+	return { view, refresh, refreshUsers, users, refreshing: ! hasResolved && records !== null };
 }
 
 export function PersonActions( {
@@ -110,7 +124,7 @@ export function PersonActions( {
 	run: ( action: () => Promise< unknown >, message: string ) => Promise< void >;
 } ) {
 	const account = user?.sp_account;
-	if ( ! user || ! account || isInviteUser( user ) ) {
+	if ( ! user || ! ( user.id > 0 ) || ! account || isInviteUser( user ) ) {
 		return null;
 	}
 	if ( isSpaceMember( user ) ) {

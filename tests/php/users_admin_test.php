@@ -125,7 +125,18 @@ eq( 'directory emails exclude restricted targets and host-managed members', arra
 eq( 'an ordinary view response contains no directory email', $ordinary['sp_directory_email'] ?? null, null );
 $accounts = array_column( $limited, 'sp_account', 'id' );
 eq( 'management follows the edit permission for each target', array( $accounts[ $appId ]['can_manage'], $accounts[ $twin ]['can_manage'] ), array( false, true ) );
+eq( 'an administrator denied edit_user cannot suspend that account', $rest( 'POST', "/spacepress-admin/v1/users/$appId/suspend" )[0], 403 );
 remove_filter( 'map_meta_cap', $restrict, 10 );
+
+// Host invitations can use synthetic ids that do not refer to a WordPress account.
+wp_set_current_user( $adminId );
+$directory_fields = $GLOBALS['wp_rest_additional_fields']['user'];
+foreach ( array( array(), array( 'id' => 0 ), array( 'id' => -$appId ), array( 'id' => PHP_INT_MAX ), array( 'id' => $appId, 'is_invite' => true ) ) as $candidate ) {
+	$account = $directory_fields['sp_account']['get_callback']( $candidate );
+	$email   = $directory_fields['sp_directory_email']['get_callback']( $candidate, 'sp_directory_email', $directory );
+	eq( 'missing users and invites have no email or management action', array( $email, $account['can_manage'] ?? false ), array( null, false ) );
+}
+wp_set_current_user( 0 );
 
 // The split, and no merging by email.
 $ids = static fn ( array $rows ): array => array_map( static fn ( $row ) => $row['id'], $rows );

@@ -45,6 +45,7 @@ export type PeopleViewProps = {
   search: string;
   onSearch: (value: string) => void;
   loading: boolean;
+  saving?: boolean;
   hasNext: boolean;
   hasPrevious: boolean;
   onNext: () => void;
@@ -77,6 +78,7 @@ export function PeopleView({
   search,
   onSearch,
   loading,
+  saving = false,
   hasNext,
   hasPrevious,
   onNext,
@@ -97,6 +99,7 @@ export function PeopleView({
           value={search}
           placeholder={labels.search}
           aria-label={labels.search}
+          disabled={saving}
           onValueChange={onSearch}
         />
         {filters}
@@ -180,7 +183,7 @@ export function PeopleView({
           <Button
             {...buttonProps("secondary", "compact")}
             type="button"
-            disabled={loading || !hasPrevious}
+            disabled={saving || loading || !hasPrevious}
             onClick={onPrevious}
           >
             {labels.previous}
@@ -188,7 +191,7 @@ export function PeopleView({
           <Button
             {...buttonProps("secondary", "compact")}
             type="button"
-            disabled={loading || !hasNext}
+            disabled={saving || loading || !hasNext}
             onClick={onNext}
           >
             {labels.next}

@@ -144,7 +144,12 @@ export default function IdentityStage() {
 		try {
 			await fn();
 			setNotice( successMessage );
-			reload();
+			if ( tab === 'people' ) {
+				people.refreshUsers();
+				setPhase( 'ready' );
+			} else {
+				reload();
+			}
 		} catch ( err: unknown ) {
 			setError( errorMessage( err ) );
 			setPhase( 'ready' );
@@ -156,6 +161,7 @@ export default function IdentityStage() {
 			return (
 				<PeopleView
 					{ ...people.view }
+					saving={ saving }
 					renderActions={ ( person ) => (
 						<PersonActions
 							user={ people.users.get( person.id ) }
@@ -416,7 +422,7 @@ export default function IdentityStage() {
 					<Button
 						{ ...buttonProps( 'secondary', 'compact' ) }
 						disabled={ loading || saving }
-						loading={ loading && loaded?.tab === tab }
+						loading={ tab === 'people' ? people.refreshing : loading && loaded?.tab === tab }
 						loadingAnnouncement={ __( 'Refreshing…', 'spacepress-admin' ) }
 						onClick={ reload }
 					>

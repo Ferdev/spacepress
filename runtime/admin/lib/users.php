@@ -142,10 +142,10 @@ function sp_admin_https_url( $url ) {
 function sp_admin_user_account( $user_id ) {
 	$user_id = (int) $user_id;
 	$member  = sp_admin_is_member( $user_id );
-	$status  = sp_admin_user_status( $user_id );
+	$status  = $user_id > 0 ? sp_admin_user_status( $user_id ) : null;
 	if ( ! $member ) {
 		// Core omits roles in view context. Keep them private on action responses too.
-		$user  = get_current_user_id() === $user_id || current_user_can( 'list_users' ) ? get_userdata( $user_id ) : false;
+		$user  = $user_id > 0 && ( get_current_user_id() === $user_id || current_user_can( 'list_users' ) ) ? get_userdata( $user_id ) : false;
 		$roles = $user ? array_intersect_key( wp_roles()->get_names(), array_flip( $user->roles ) ) : array();
 		return array(
 			'type'       => 'app',
@@ -153,7 +153,7 @@ function sp_admin_user_account( $user_id ) {
 			'managed_by' => null,
 			'role'       => $roles ? implode( ', ', array_map( 'translate_user_role', $roles ) ) : null,
 			'manage_url' => null,
-			'can_manage' => get_current_user_id() !== $user_id && current_user_can( 'edit_user', $user_id ),
+			'can_manage' => $user && get_current_user_id() !== $user_id && current_user_can( 'edit_user', $user_id ),
 		);
 	}
 	/**
@@ -190,9 +190,12 @@ add_action(
 			array(
 				// Only for those who may list users, and for one's own account: whether someone is a member,
 				// their Space role and suspension are not public.
-				'get_callback' => static fn ( $user ) => current_user_can( 'list_users' ) || get_current_user_id() === (int) $user['id']
-					? sp_admin_user_account( (int) $user['id'] )
-					: null,
+				'get_callback' => static function ( $user ) {
+					$id = (int) ( $user['id'] ?? 0 );
+					return $id > 0 && empty( $user['is_invite'] ) && ( current_user_can( 'list_users' ) || get_current_user_id() === $id )
+						? sp_admin_user_account( $id )
+						: null;
+				},
 				'schema'       => array(
 					'description' => __( 'Whether this is an app user or a Space member, and its account status.', 'spacepress-admin' ),
 					'type'        => 'object',
@@ -209,12 +212,13 @@ add_action(
 			array(
 				'get_callback' => static function ( $user, $field, $request ) {
 					$id = (int) ( $user['id'] ?? 0 );
-					if ( ! $id || ! in_array( $field, wp_parse_list( $request['_fields'] ?? array() ), true )
+					if ( $id <= 0 || ! empty( $user['is_invite'] ) || ! in_array( $field, wp_parse_list( $request['_fields'] ?? array() ), true )
 						|| ! current_user_can( 'list_users' ) || ! current_user_can( 'edit_users' )
 						|| ! current_user_can( 'edit_user', $id ) || sp_admin_is_member( $id ) ) {
 						return null;
 					}
-					return get_userdata( $id )->user_email ?? null;
+					$profile = get_userdata( $id );
+					return $profile ? $profile->user_email : null;
 				},
 				'schema'       => array(
 					'description' => __( 'Email of an editable app user in the People directory.', 'spacepress-admin' ),

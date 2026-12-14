@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import apiFetch from '@wordpress/api-fetch';
 import IdentityStage from './stage';
@@ -13,10 +13,13 @@ jest.mock( './style.scss', () => ( {} ) );
 it( 'pages all people, keeps members read-only, and refreshes the affected app account', async () => {
 	window.spAdmin = { canEditUsers: true };
 	const user = userEvent.setup();
+	const suspend = Promise.withResolvers< void >();
+	const refresh = Promise.withResolvers< void >();
 	let suspended = false;
 	jest.mocked( apiFetch ).mockImplementation( async ( { path, method } ) => {
 		const url = new URL( path, 'https://example.test' );
 		if ( method === 'POST' && url.pathname === '/spacepress-admin/v1/users/4/suspend' ) {
+			await suspend.promise;
 			suspended = true;
 			return {};
 		}
@@ -29,6 +32,7 @@ it( 'pages all people, keeps members read-only, and refreshes the affected app a
 			throw new Error( 'Unexpected request' );
 		}
 		const search = url.searchParams.get( 'search' );
+		if ( suspended && ! search ) await refresh.promise;
 		const page = Number( url.searchParams.get( 'page' ) );
 		const perPage = Number( url.searchParams.get( 'per_page' ) );
 		const users = [
@@ -39,10 +43,13 @@ it( 'pages all people, keeps members read-only, and refreshes the affected app a
 			{ id: 6, name: 'Read only', sp_account: { type: 'app', status: 'active', can_manage: false } },
 			{ id: 7, name: 'Restricted', email: 'restricted@example.test', sp_directory_email: null, sp_account: { type: 'app', status: 'suspended', can_manage: false } },
 			{ id: 8, name: 'Legacy', sp_account: { type: 'app', status: 'active' } },
-			...Array.from( { length: perPage - 7 }, ( _, index ) => ( {
+			{ id: -4, name: 'Invited', sp_directory_email: 'invite@example.test', sp_account: { type: 'app', status: 'active', can_manage: true } },
+			{ id: 9, name: 'Pending user', is_invite: true, sp_directory_email: 'pending@example.test', sp_account: { type: 'app', status: 'active', can_manage: true } },
+			...Array.from( { length: perPage - 9 }, ( _, index ) => ( {
 				id: index + 10, name: `Member ${ index }`, sp_account: { type: 'member', status: 'active' },
 			} ) ),
 			{ id: 5, name: 'Oldest user', sp_account: { type: 'app', status: 'none' } },
+			...( suspended ? [ { id: 42, name: 'New customer' } ] : [] ),
 		].filter( ( item ) => ! search || item.name.includes( search ) );
 		return {
 			headers: { get: ( key: string ) => String( key === 'X-WP-TotalPages'
@@ -60,17 +67,44 @@ it( 'pages all people, keeps members read-only, and refreshes the affected app a
 	expect( await screen.findByText( 'customer@example.test' ) ).toBeInTheDocument();
 	expect( screen.getByRole( 'row', { name: /Restricted.*Suspended/ } ) ).toBeInTheDocument();
 	expect( screen.queryByText( 'restricted@example.test' ) ).not.toBeInTheDocument();
-	for ( const name of [ /Space manager/, /Current user/, /Archived user/, /Read only/, /Restricted/, /Legacy/ ] ) {
+	expect( screen.queryByText( /^(invite|pending)@example.test$/ ) ).not.toBeInTheDocument();
+	for ( const name of [ /Space manager/, /Current user/, /Archived user/, /Read only/, /Restricted/, /Legacy/, /Invited/, /Pending user/ ] ) {
 		expect( within( screen.getByRole( 'row', { name } ) ).queryByRole( 'button' ) ).not.toBeInTheDocument();
 	}
+	const search = screen.getByRole( 'searchbox', { name: 'Search people' } );
+	fireEvent.change( search, { target: { value: 'customer' } } );
+	await waitFor( () => expect( screen.queryByText( 'Space manager' ) ).not.toBeInTheDocument() );
+	await screen.findByText( 'App customer' );
+	fireEvent.change( search, { target: { value: '' } } );
+	await screen.findByText( 'Space manager' );
 	await user.click( await screen.findByRole( 'button', { name: 'Suspend' } ) );
+	expect( search ).toBeDisabled();
+	expect( screen.getByRole( 'button', { name: 'Next' } ) ).toHaveAttribute( 'aria-disabled', 'true' );
+	await act( async () => suspend.resolve() );
+	const refreshButton = screen.getByRole( 'button', { name: 'Refresh' } );
+	expect( await within( refreshButton ).findByRole( 'presentation' ) ).toBeInTheDocument();
+	await act( async () => refresh.resolve() );
 	expect( await screen.findByRole( 'row', { name: /App customer.*Suspended/ } ) ).toBeInTheDocument();
+	fireEvent.change( search, { target: { value: 'customer' } } );
+	expect( await screen.findByText( 'New customer' ) ).toBeInTheDocument();
+	expect( screen.getByRole( 'row', { name: /App customer.*Suspended/ } ) ).toBeInTheDocument();
+	fireEvent.change( search, { target: { value: '' } } );
+	await screen.findByText( 'Space manager' );
 	await user.click( screen.getByRole( 'button', { name: 'Reactivate' } ) );
 	expect( await screen.findByRole( 'row', { name: /App customer.*Active/ } ) ).toBeInTheDocument();
 
 	await user.click( screen.getByRole( 'button', { name: 'Next' } ) );
 	expect( await screen.findByText( 'Oldest user' ) ).toBeInTheDocument();
-	const search = screen.getByRole( 'searchbox', { name: 'Search people' } );
+	jest.useFakeTimers();
+	try {
+		fireEvent.change( search, { target: { value: 'old' } } );
+		fireEvent.change( search, { target: { value: ' ' } } );
+		act( () => { jest.advanceTimersByTime( 300 ); } );
+		expect( screen.getByText( 'Oldest user' ) ).toBeInTheDocument();
+		expect( screen.getByRole( 'button', { name: 'Previous' } ) ).toHaveAttribute( 'aria-disabled', 'false' );
+	} finally {
+		jest.useRealTimers();
+	}
 	await user.type( search, 'manager' );
 	expect( await screen.findByText( 'Space manager' ) ).toBeInTheDocument();
 	expect( screen.queryByText( 'Oldest user' ) ).not.toBeInTheDocument();
