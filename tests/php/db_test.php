@@ -859,6 +859,14 @@ $stored = get_option( 'active_plugins' );
 add_filter( 'pre_option_active_plugins', static fn (): array => array_values( array_diff( $stored, array( 'two-factor/two-factor.php' ) ) ) );
 eq( 'platform problems read the loaded plugins, not the stored active list', \SpacePress\Wp\Platform::problems(), array() );
 remove_all_filters( 'pre_option_active_plugins' );
+// A managed mount that can't load its app reports why, not only "check platform requirements".
+$app_problem = new \ReflectionProperty( \SpacePress\Wp\Runtime::class, 'app_problem' );
+eq( 'a loaded app leaves no app problem', $app_problem->getValue(), null );
+eq(
+	'an app that cannot load records the reason mount() reports',
+	array( \SpacePress\Wp\Runtime::app( $wp->plugin()->dir, $wp->plugin()->dir . '/other-app.php' ), $app_problem->getValue() ),
+	array( null, 'only one SpacePress app can be active; deactivate the other app first' )
+);
 
 // ================================================================ write pipeline: create
 
