@@ -8,9 +8,14 @@
 	},
 	"dependencies": {
 		"@spacepress-admin/admin-toolkit": "workspace:*",
+		"@spacepress-admin/dataviews": "workspace:*",
+		"@spacepress/admin-ui": "workspace:*",
 		"@wordpress/api-fetch": "catalog:",
 		"@wordpress/components": "catalog:",
+		"@wordpress/compose": "catalog:",
+		"@wordpress/element": "catalog:",
 		"@wordpress/i18n": "catalog:",
+		"@wordpress/ui": "catalog:",
 		"react": "catalog:"
 	}
 }

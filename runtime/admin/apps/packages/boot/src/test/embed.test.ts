@@ -1,5 +1,8 @@
 const mockSetHostTheme = jest.fn();
 
+// The WordPress browser journey exercises resolved CSS colors and contrast.
+jest.mock( '../host-contrast', () => ( { checkHostContrast: () => {} } ) );
+
 jest.mock( '@spacepress-admin/admin-toolkit', () => ( {
 	HOST_THEME_PRESETS: {
 		light: { app: { background: '#fcfcfc' } },
@@ -68,6 +71,61 @@ describe( 'embed mode', () => {
 		expect( embed.embedQuery().get( 'theme' ) ).toBe( 'light' );
 		embed.applyHostTheme( 'dark' );
 		expect( embed.embedQuery().get( 'theme' ) ).toBe( 'dark' );
+	} );
+
+	it( 'uses only host colors for known roles and clears them for a mode-only message', () => {
+		const embed = load();
+		const original = Object.getOwnPropertyDescriptor( window, 'parent' );
+		const parent = { postMessage: jest.fn() };
+		const root = document.documentElement;
+		// jsdom does not implement CSS.supports. Use its color parser here.
+		const css = Object.getOwnPropertyDescriptor( window, 'CSS' );
+		Object.defineProperty( window, 'CSS', {
+			configurable: true,
+			value: { supports: ( property: string, value: string ) => {
+				const { style } = document.createElement( 'span' );
+				style.setProperty( property, value );
+				return !! style.color;
+			} },
+		} );
+		Object.defineProperty( window, 'parent', { value: parent, configurable: true } );
+		const send = ( colors?: unknown ) => window.dispatchEvent(
+			new MessageEvent( 'message', {
+				source: window.parent,
+				data: { type: 'spacepress:theme', theme: 'light', colors },
+			} )
+		);
+		try {
+			embed.configureEmbed( { embed: true, theme: 'dark' } );
+			send( {
+				primary: '#198d46', background: 'var(--other)', input: 'inherit',
+				'destructive-foreground': '#321021',
+				'destructive-text': 'rgb(194,\n 23, 18)',
+				ring: 'not-a-color', font: 'red', field: 'url(/image)',
+			} );
+			const color = ( role: string ) => root.style.getPropertyValue( `--sp-admin-${ role }` );
+			expect( color( 'primary' ) ).toBe( '#198d46' );
+			expect( color( 'destructive-foreground' ) ).toBe( '#321021' );
+			expect( color( 'destructive-text' ) ).toContain( '194' );
+			for ( const role of [ 'background', 'input', 'ring', 'font', 'field' ] ) {
+				expect( color( role ) ).toBe( '' );
+			}
+			expect( embed.embedQuery().toString() ).toBe( 'embed=1&theme=light' );
+			send( { foreground: '#161616' } );
+			expect( color( 'primary' ) ).toBe( '' );
+			expect( color( 'foreground' ) ).toBe( '#161616' );
+			send();
+			expect( color( 'foreground' ) ).toBe( '' );
+		} finally {
+			if ( original ) {
+				Object.defineProperty( window, 'parent', original );
+			}
+			if ( css ) {
+				Object.defineProperty( window, 'CSS', css );
+			} else {
+				Reflect.deleteProperty( window, 'CSS' );
+			}
+		}
 	} );
 
 	it( 'announces ready with the first router path, then each route', () => {

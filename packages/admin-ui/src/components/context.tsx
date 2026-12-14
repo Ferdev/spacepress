@@ -61,7 +61,6 @@ export function LoadingState({ state }: { state: LoadState<unknown> }) {
     return (
       <Notice.Root
         intent="error"
-        spokenMessage={null}
         icon={null}
         role="alert"
         className="sp-ui-notice sp-ui-notice-error"

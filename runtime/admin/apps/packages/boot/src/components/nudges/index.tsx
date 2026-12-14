@@ -2,7 +2,7 @@ import type { ReactElement, ComponentProps } from 'react';
 import { Link } from '@wordpress/route';
 import { Button, Icon, Stack } from '@wordpress/ui';
 import { Notice } from '@wordpress/components';
-import { info, cautionFilled, starFilled, bell } from '@wordpress/icons';
+import { info, caution, starFilled, bell } from '@wordpress/icons';
 import { __, sprintf } from '@wordpress/i18n';
 import type { Nudge } from '../../store/types';
 import './styles.scss';
@@ -16,7 +16,7 @@ const iconMap: Record<
 	ReactElement< ComponentProps< 'svg' > >
 > = {
 	info,
-	warning: cautionFilled,
+	warning: caution,
 	star: starFilled,
 	bell,
 };

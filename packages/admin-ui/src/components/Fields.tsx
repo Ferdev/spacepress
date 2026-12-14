@@ -168,6 +168,11 @@ function ReferenceField({
   const client = useAdminClient();
   const [query, setQuery] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [picked, setPicked] = useState<{
+    client: typeof client;
+    reference: Column["reference"];
+    option: { value: string; label: string };
+  }>();
   useEffect(() => {
     if (!query) {
       setSearch("");
@@ -203,11 +208,23 @@ function ReferenceField({
 
   const selected = scalar(value);
   const choices = options.kind === "ready" && search === (query ?? "") ? options.value : [];
-  const all =
-    value != null && !choices.some((o) => o.value === selected)
-      ? [{ value: selected, label: `#${selected} (current)` }, ...choices]
-      : choices;
-  const selectedOption = all.find((o) => o.value === selected);
+  // Closing a search reloads page one, which may never include the picked row.
+  // Only keep the label for this value and source, and prefer fresher results.
+  const retained =
+    picked?.client === client &&
+    picked.reference?.collection === column.reference?.collection &&
+    picked.reference?.column === column.reference?.column &&
+    picked.option.value === selected
+      ? picked.option
+      : undefined;
+  const match = choices.find((o) => o.value === selected);
+  if (picked && !retained) setPicked(undefined);
+  else if (picked && match && match.label !== picked.option.label) {
+    setPicked({ ...picked, option: match });
+  }
+  const selectedOption = match ?? retained ??
+    (value != null ? { value: selected, label: `#${selected} (current)` } : null);
+  const all = selectedOption && !match ? [selectedOption, ...choices] : choices;
   const parseValue = (raw: string): unknown => {
     if (raw === "") return null;
     if (column.type === "integer" || column.type === "media" || column.type === "mediaList") {
@@ -222,7 +239,7 @@ function ReferenceField({
       <Combobox.Root
         items={all}
         filter={null}
-        value={selectedOption ?? null}
+        value={selectedOption}
         inputValue={query ?? selectedOption?.label ?? ""}
         isItemEqualToValue={(a, b) => a.value === b.value}
         onInputValueChange={(next, { reason }) => {
@@ -234,6 +251,7 @@ function ReferenceField({
         }}
         onValueChange={(next, details) => {
           if (details.reason === "escape-key") return details.cancel();
+          setPicked(next ? { client, reference: column.reference, option: next } : undefined);
           onChange(next ? parseValue(next.value) : null);
         }}
       >
@@ -259,11 +277,15 @@ function ReferenceField({
               : "No matching records"}
           </Combobox.Empty>
           <Combobox.List aria-label={column.label}>
-            {(option: { value: string; label: string }) => (
-              <Combobox.Item key={option.value} value={option}>
-                {option.label}
-              </Combobox.Item>
-            )}
+            <Combobox.ListBody>
+              <Combobox.Collection>
+                {(option: { value: string; label: string }) => (
+                  <Combobox.Item key={option.value} value={option}>
+                    <Combobox.ItemLabel>{option.label}</Combobox.ItemLabel>
+                  </Combobox.Item>
+                )}
+              </Combobox.Collection>
+            </Combobox.ListBody>
           </Combobox.List>
         </Combobox.Popup>
       </Combobox.Root>
@@ -273,7 +295,6 @@ function ReferenceField({
       {options.kind === "error" ? (
         <Notice.Root
           intent="warning"
-          spokenMessage={null}
           icon={null}
           role="alert"
           className="sp-ui-notice sp-ui-notice-warning"
@@ -356,7 +377,6 @@ function FileField({
       {state.kind === "error" ? (
         <Notice.Root
           intent="warning"
-          spokenMessage={null}
           icon={null}
           role="alert"
           className="sp-ui-notice sp-ui-notice-warning"
@@ -367,7 +387,6 @@ function FileField({
       {error ? (
         <Notice.Root
           intent="error"
-          spokenMessage={null}
           icon={null}
           role="alert"
           className="sp-ui-notice sp-ui-notice-error"
@@ -539,10 +558,14 @@ function SelectField({
           {value ? optionLabel(value) : "—"}
         </Select.Trigger>
         <Select.Popup className="sp-ui-root sp-ui-menu">
-          {!required ? <Select.Item value={null}>—</Select.Item> : null}
+          {!required ? (
+            <Select.Item value={null}>
+              <Select.ItemLabel>—</Select.ItemLabel>
+            </Select.Item>
+          ) : null}
           {options.map((option) => (
             <Select.Item key={option} value={option}>
-              {optionLabel(option)}
+              <Select.ItemLabel>{optionLabel(option)}</Select.ItemLabel>
             </Select.Item>
           ))}
         </Select.Popup>
@@ -848,7 +871,7 @@ function FieldInput({
       const item = (name: string) => ({ label: name, value: name });
       return (
         <SearchableChipSelectControl
-          className="sp-ui-field"
+          className="sp-ui-field sp-ui-chip-select"
           label={c.label}
           description={c.help}
           disabled={disabled}

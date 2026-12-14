@@ -2,8 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DirectionProvider } from '@base-ui/react/direction-provider';
+import type { TabsRootChangeEventReason } from '@base-ui/react/tabs';
 import { Tabs } from '../..';
 import type { TabRootProps } from '../types';
+
+function valueChange( value: string, reason: TabsRootChangeEventReason ) {
+	return [ value, expect.objectContaining( { reason } ) ];
+}
 
 type Tab = {
 	value: string;
@@ -458,7 +463,13 @@ describe( 'Tabs', () => {
 				it( 'should choose the first tab as selected', async () => {
 					const user = userEvent.setup();
 
-					render( <UncontrolledTabs tabs={ TABS } /> );
+					const onValueChange = jest.fn();
+					render(
+						<UncontrolledTabs
+							tabs={ TABS }
+							onValueChange={ onValueChange }
+						/>
+					);
 
 					// Alpha is automatically selected as the selected tab.
 					await waitForComponentToBeInitializedWithSelectedTab(
@@ -474,15 +485,20 @@ describe( 'Tabs', () => {
 						} )
 					).toHaveFocus();
 
-					// TODO: check that `onValueChange` fired
-					// once https://github.com/mui/base-ui/issues/2097 is fixed
+					expect( onValueChange.mock.calls ).toEqual( [
+						valueChange( 'alpha', 'initial' ),
+					] );
 				} );
 
 				it( 'should choose the first non-disabled tab if the first tab is disabled', async () => {
 					const user = userEvent.setup();
 
+					const onValueChange = jest.fn();
 					render(
-						<UncontrolledTabs tabs={ TABS_WITH_ALPHA_DISABLED } />
+						<UncontrolledTabs
+							tabs={ TABS_WITH_ALPHA_DISABLED }
+							onValueChange={ onValueChange }
+						/>
 					);
 
 					// Beta is automatically selected as the selected tab, since alpha is
@@ -501,8 +517,9 @@ describe( 'Tabs', () => {
 						} )
 					).toHaveFocus();
 
-					// TODO: check that `onValueChange` fired
-					// once https://github.com/mui/base-ui/issues/2097 is fixed
+					expect( onValueChange.mock.calls ).toEqual( [
+						valueChange( 'beta', 'initial' ),
+					] );
 				} );
 			} );
 			describe( 'when `null` [Controlled]', () => {
@@ -976,9 +993,7 @@ describe( 'Tabs', () => {
 				// Alpha is automatically selected as the selected tab.
 				await waitForComponentToBeInitializedWithSelectedTab( 'Alpha' );
 
-				// TODO: re-enable once https://github.com/mui/base-ui/issues/2097 is fixed
-				// expect( mockOnValueChange ).toHaveBeenCalledTimes( 1 );
-				// expect( mockOnValueChange ).toHaveBeenLastCalledWith( 'alpha' );
+				expect( mockOnValueChange ).not.toHaveBeenCalled();
 
 				// Focus the tablist (and the selected tab, alpha)
 				// Tab should initially focus the first tab in the tablist, which
@@ -1076,9 +1091,7 @@ describe( 'Tabs', () => {
 				// Alpha is automatically selected as the selected tab.
 				await waitForComponentToBeInitializedWithSelectedTab( 'Alpha' );
 
-				// TODO: re-enable once https://github.com/mui/base-ui/issues/2097 is fixed
-				// expect( mockOnValueChange ).toHaveBeenCalledTimes( 1 );
-				// expect( mockOnValueChange ).toHaveBeenLastCalledWith( 'alpha' );
+				expect( mockOnValueChange ).not.toHaveBeenCalled();
 
 				// Focus the tablist (and the selected tab, alpha)
 				// Tab should initially focus the first tab in the tablist, which
@@ -1162,9 +1175,7 @@ describe( 'Tabs', () => {
 				// Alpha is automatically selected as the selected tab.
 				await waitForComponentToBeInitializedWithSelectedTab( 'Alpha' );
 
-				// TODO: re-enable once https://github.com/mui/base-ui/issues/2097 is fixed
-				// expect( mockOnValueChange ).toHaveBeenCalledTimes( 1 );
-				// expect( mockOnValueChange ).toHaveBeenLastCalledWith( 'alpha' );
+				expect( mockOnValueChange ).not.toHaveBeenCalled();
 
 				// Focus the tablist (and the selected tab, alpha)
 				// Tab should initially focus the first tab in the tablist, which
@@ -1287,9 +1298,7 @@ describe( 'Tabs', () => {
 				// Alpha is automatically selected as the selected tab.
 				await waitForComponentToBeInitializedWithSelectedTab( 'Alpha' );
 
-				// TODO: re-enable once https://github.com/mui/base-ui/issues/2097 is fixed
-				// expect( mockOnValueChange ).toHaveBeenCalledTimes( 1 );
-				// expect( mockOnValueChange ).toHaveBeenLastCalledWith( 'alpha' );
+				expect( mockOnValueChange ).not.toHaveBeenCalled();
 
 				// Focus the tablist (and the selected tab, alpha)
 				// Tab should initially focus the first tab in the tablist, which
@@ -1370,9 +1379,7 @@ describe( 'Tabs', () => {
 				// Alpha is automatically selected as the selected tab.
 				await waitForComponentToBeInitializedWithSelectedTab( 'Alpha' );
 
-				// TODO: re-enable once https://github.com/mui/base-ui/issues/2097 is fixed
-				// expect( mockOnValueChange ).toHaveBeenCalledTimes( 1 );
-				// expect( mockOnValueChange ).toHaveBeenLastCalledWith( 'alpha' );
+				expect( mockOnValueChange ).not.toHaveBeenCalled();
 
 				// Focus the tablist (and the selected tab, alpha)
 				// Tab should initially focus the first tab in the tablist, which
@@ -1473,9 +1480,7 @@ describe( 'Tabs', () => {
 				// Alpha is automatically selected as the selected tab.
 				await waitForComponentToBeInitializedWithSelectedTab( 'Alpha' );
 
-				// TODO: re-enable once https://github.com/mui/base-ui/issues/2097 is fixed
-				// expect( mockOnValueChange ).toHaveBeenCalledTimes( 1 );
-				// expect( mockOnValueChange ).toHaveBeenLastCalledWith( 'alpha' );
+				expect( mockOnValueChange ).not.toHaveBeenCalled();
 
 				// Focus the tablist (and the selected tab, alpha)
 				// Tab should initially focus the first tab in the tablist, which
@@ -1677,8 +1682,8 @@ describe( 'Tabs', () => {
 
 	describe( 'miscellaneous runtime changes', () => {
 		describe( 'removing a tab', () => {
-			describe( 'with no explicitly set initial tab', () => {
-				it( 'should not select a new tab when the selected tab is removed', async () => {
+			describe( 'with an explicit default tab', () => {
+				it( 'falls back to the first tab when the user-selected tab is removed', async () => {
 					const mockOnValueChange = jest.fn();
 
 					const user = userEvent.setup();
@@ -1696,9 +1701,7 @@ describe( 'Tabs', () => {
 						'Alpha'
 					);
 
-					// TODO: re-enable once https://github.com/mui/base-ui/issues/2097 is fixed
-					// expect( mockOnValueChange ).toHaveBeenCalledTimes( 1 );
-					// expect( mockOnValueChange ).toHaveBeenLastCalledWith( 'alpha' );
+					expect( mockOnValueChange ).not.toHaveBeenCalled();
 
 					// Select gamma
 					await user.click(
@@ -1747,7 +1750,10 @@ describe( 'Tabs', () => {
 						} )
 					).toBeVisible();
 
-					expect( mockOnValueChange ).toHaveBeenCalledTimes( 1 );
+					expect( mockOnValueChange.mock.calls ).toEqual( [
+						valueChange( 'gamma', 'none' ),
+						valueChange( 'alpha', 'missing' ),
+					] );
 				} );
 			} );
 
@@ -1849,7 +1855,11 @@ describe( 'Tabs', () => {
 							).toBeVisible();
 						}
 
-						expect( mockOnValueChange ).not.toHaveBeenCalled();
+						expect( mockOnValueChange.mock.calls ).toEqual(
+							mode === 'Uncontrolled'
+								? [ valueChange( 'alpha', 'missing' ) ]
+								: []
+						);
 					} );
 
 					it( `should not fall back to the tab matching the \`${ propName }\` prop when a different selected tab is removed`, async () => {
@@ -1970,7 +1980,14 @@ describe( 'Tabs', () => {
 							).toBeVisible();
 						}
 
-						expect( mockOnValueChange ).toHaveBeenCalledTimes( 1 );
+						expect( mockOnValueChange.mock.calls ).toEqual(
+							mode === 'Uncontrolled'
+								? [
+										valueChange( 'alpha', 'none' ),
+										valueChange( 'beta', 'missing' ),
+								  ]
+								: [ valueChange( 'alpha', 'none' ) ]
+						);
 					} );
 				}
 			);
@@ -1983,7 +2000,7 @@ describe( 'Tabs', () => {
 			] )(
 				'when using the `%s` prop [%s]',
 				( propName, mode, Component ) => {
-					it( `should select a newly added tab if it matches the \`${ propName }\` prop`, async () => {
+					it( 'selects a newly added matching tab only in controlled mode', async () => {
 						const mockOnValueChange = jest.fn();
 
 						const initialComponentProps = {
@@ -2011,7 +2028,11 @@ describe( 'Tabs', () => {
 							);
 						}
 
-						expect( mockOnValueChange ).not.toHaveBeenCalled();
+						expect( mockOnValueChange.mock.calls ).toEqual(
+							mode === 'Uncontrolled'
+								? [ valueChange( 'alpha', 'missing' ) ]
+								: []
+						);
 
 						// Re-render with delta added.
 						rerender(
@@ -2051,7 +2072,11 @@ describe( 'Tabs', () => {
 							).toBeVisible();
 						}
 
-						expect( mockOnValueChange ).not.toHaveBeenCalled();
+						expect( mockOnValueChange.mock.calls ).toEqual(
+							mode === 'Uncontrolled'
+								? [ valueChange( 'alpha', 'missing' ) ]
+								: []
+						);
 					} );
 				}
 			);
@@ -2063,7 +2088,7 @@ describe( 'Tabs', () => {
 			] )(
 				'when using the `%s` prop [%s]',
 				( propName, mode, Component ) => {
-					it( `should keep the initial tab matching the \`${ propName }\` prop as selected even if it becomes disabled`, async () => {
+					it( 'keeps a newly disabled initial tab selected only in controlled mode', async () => {
 						const mockOnValueChange = jest.fn();
 
 						const initialComponentProps = {
@@ -2091,36 +2116,44 @@ describe( 'Tabs', () => {
 							/>
 						);
 
-						// Beta continues to be selected and focused, even if it is disabled.
+						const name = mode === 'Uncontrolled' ? 'Alpha' : 'Beta';
+						const beta = screen.getByRole( 'tab', { name: 'Beta' } );
+						expect( beta ).toBeVisible();
+						expect( beta ).toHaveAttribute( 'aria-disabled', 'true' );
 						expect(
 							screen.getByRole( 'tab', {
 								selected: true,
-								name: 'Beta',
+								name,
 							} )
 						).toBeVisible();
 						expect(
 							screen.getByRole( 'tabpanel', {
-								name: 'Beta',
+								name,
 							} )
 						).toBeVisible();
 
 						// Re-enable beta.
 						rerender( <Component { ...initialComponentProps } /> );
 
-						// Beta continues to be selected and focused.
+						// Re-enabling a tab does not change the selection.
+						expect( beta ).toHaveAttribute( 'aria-disabled', 'false' );
 						expect(
 							screen.getByRole( 'tab', {
 								selected: true,
-								name: 'Beta',
+								name,
 							} )
 						).toBeVisible();
 						expect(
 							screen.getByRole( 'tabpanel', {
-								name: 'Beta',
+								name,
 							} )
 						).toBeVisible();
 
-						expect( mockOnValueChange ).not.toHaveBeenCalled();
+						expect( mockOnValueChange.mock.calls ).toEqual(
+							mode === 'Uncontrolled'
+								? [ valueChange( 'alpha', 'disabled' ) ]
+								: []
+						);
 					} );
 
 					it( 'should handle the user-selected tab becoming disabled', async () => {
@@ -2143,9 +2176,7 @@ describe( 'Tabs', () => {
 							'Alpha'
 						);
 
-						// TODO: re-enable once https://github.com/mui/base-ui/issues/2097 is fixed
-						// expect( mockOnValueChange ).toHaveBeenCalledTimes( 1 );
-						// expect( mockOnValueChange ).toHaveBeenLastCalledWith( 'alpha' );
+						expect( mockOnValueChange ).not.toHaveBeenCalled();
 
 						// Click on beta tab, beta becomes selected.
 						await user.click(
@@ -2241,7 +2272,14 @@ describe( 'Tabs', () => {
 							).toBeVisible();
 						}
 
-						expect( mockOnValueChange ).toHaveBeenCalledTimes( 1 );
+						expect( mockOnValueChange.mock.calls ).toEqual(
+							mode === 'Uncontrolled'
+								? [
+										valueChange( 'beta', 'none' ),
+										valueChange( 'alpha', 'disabled' ),
+								  ]
+								: [ valueChange( 'beta', 'none' ) ]
+						);
 					} );
 				}
 			);

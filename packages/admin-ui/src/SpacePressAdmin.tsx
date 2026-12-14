@@ -1,6 +1,6 @@
 import { buttonProps } from "./components/buttonProps.js";
 import { brush, chevronRight, grid, pencil, plus, postList, settings } from "@wordpress/icons";
-import { Button, Icon, Link, LinkButton, Popover, Stack } from "@wordpress/ui";
+import { Button, Icon, Link, ButtonLink, Popover, Stack } from "@wordpress/ui";
 import type { MouseEvent, ReactNode } from "react";
 
 export const adminSections = {
@@ -79,10 +79,10 @@ export function AdminActions({ actions, label, ...navigation }: Navigation & { a
   if (!first) return null;
   if (actions.length === 1) {
     return (
-      <LinkButton {...buttonProps("primary", "default", "sp-home-new")} {...linkProps(first.path, navigation)}>
+      <ButtonLink {...buttonProps("primary", "default", "sp-home-new")} {...linkProps(first.path, navigation)}>
         <Icon icon={plus} size={20} aria-hidden />
         {first.label}
-      </LinkButton>
+      </ButtonLink>
     );
   }
   return (
