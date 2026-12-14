@@ -10,6 +10,8 @@ declare(strict_types=1);
  */
 
 use SpacePress\App;
+use SpacePress\Media\Files;
+use SpacePress\Media\LocalBlobs;
 use SpacePress\Wp\WpFiles;
 
 require __DIR__ . '/wp.php';
@@ -161,6 +163,7 @@ $wp  = wpSite(
 			'sub'   => 'subscriber',
 		),
 		'server'    => true,
+		'identity'  => true,
 	)
 );
 $app = $wp->app();
@@ -246,6 +249,9 @@ eq(
 parse_str( parse_url( $deck['url'], PHP_URL_QUERY ), $q );
 check( 'url expires 300 s from now', (int) $q['exp'] - time() <= 300 && (int) $q['exp'] - time() >= 295, $q );
 $path = "/files/decks/{$deck['id']}/download";
+[$head_status, $head_headers, $head_body] = $wp->handle( 'HEAD', $path, query: $q );
+eq( 'private HEAD requires the same signature and returns the same headers without a body', array( $head_status, $head_headers, $head_body ), array( 200, $headers, '' ) );
+isProblem( 'unsigned HEAD', call( 'HEAD', $path ), 403, 'forbidden' );
 isProblem(
 	'forged signature',
 	call(
@@ -287,6 +293,115 @@ isProblem( 'owner rule: anonymous', call( 'GET', "/files/decks/{$deck['id']}" ),
 check( 'the owner gets the row with a fresh signed url', 200 === $s && "Slide one\n" === $download( $again['url'] )[2], $again );
 isProblem( 'wrong bucket in the path', call( 'GET', "/files/shared/{$deck['id']}", 'alice' ), 404, 'not_found' );
 isProblem( 'owner rule on delete', call( 'DELETE', "/files/decks/{$deck['id']}", 'ed' ), 403, 'forbidden' );
+
+// Only committed, verified bytes are shared. Access and retention belong to each file id.
+[, $other] = $upload( 'decks', "Slide one\n", 'copy.txt', 'bob' );
+$other_file = array_values( array_diff( glob( "$private/*" ), array( $deckFile ) ) )[0];
+check( 'identical uploads have independent ids, names and owners', $other['id'] !== $deck['id'] && 'copy.txt' === $other['filename'] && $wp->userId( 'bob' ) === $other['ownerId'] );
+eq( 'the two private paths share a read-only inode', array( fileinode( $other_file ), fileperms( $other_file ) & 0222 ), array( fileinode( $deckFile ), 0 ) );
+isProblem( 'sharing bytes does not grant access to the second row', call( 'GET', "/files/decks/{$other['id']}", 'alice' ), 403, 'forbidden' );
+call( 'DELETE', "/files/decks/{$other['id']}", 'bob' );
+eq( 'retiring one copy revokes only its signed URL', array( $download( $other['url'] )[0], $download( $deck['url'] )[2] ), array( 404, "Slide one\n" ) );
+
+$tmp = tempnam( sys_get_temp_dir(), 'sp' );
+file_put_contents( $tmp, "Slide two\n" );
+problem( 'a digest bound to different bytes fails before storage', static fn () => Files::upload( 'decks', $tmp, 'two.txt', null, $deck['sha256'] ), 422, 'file_digest_mismatch', '/file' );
+eq( 'no private path was published', count( glob( "$private/*" ) ), 2 );
+try {
+	LocalBlobs::store( $tmp, $deckFile, 10, hash_file( 'sha256', $tmp ) );
+	check( 'a path collision must fail', false );
+} catch ( \RuntimeException ) {
+	eq( 'a path collision preserves both files', array( file_get_contents( $deckFile ), file_get_contents( $tmp ) ), array( "Slide one\n", "Slide two\n" ) );
+}
+unlink( $tmp );
+
+// ================================================================ signed uploads
+
+$issue = '/files/decks/upload';
+$raw   = "Signed bytes\n";
+$spec  = array(
+	'filename' => 'report é.txt',
+	'size'     => strlen( $raw ),
+	'sha256'   => hash( 'sha256', $raw ),
+);
+isProblem( 'only authenticated viewers get upload URLs', call( 'POST', $issue, null, $spec ), 401, 'unauthenticated' );
+isProblem( 'the create rule applies at issuance', call( 'POST', $issue, 'sub', $spec ), 403, 'forbidden' );
+$roleless = get_userdata( $wp->userId( 'sub' ) );
+$roleless->set_role( '' );
+isProblem( 'a roleless site user cannot issue grants even in an authenticated-only bucket', call( 'POST', '/files/shared/upload', 'sub', $spec ), 403, 'forbidden' );
+$roleless->set_role( 'subscriber' );
+isProblem( 'the filename must already be canonical', call( 'POST', $issue, 'alice', array( 'filename' => '../report.txt' ) + $spec ), 422, 'invalid_input', '/filename' );
+isProblem( 'over-limit grant', call( 'POST', $issue, 'alice', array( 'size' => 65 ) + $spec ), 413, 'payload_too_large', '/size' );
+isProblem( 'missing digest', call( 'POST', $issue, 'alice', array( 'sha256' => null ) + $spec ), 422, 'invalid_input', '/sha256' );
+
+$binary = " ÿ archive ";
+$binary_spec = array( 'filename' => 'report.txt', 'size' => strlen( $binary ), 'sha256' => hash( 'sha256', $binary ) );
+[, $binary_ticket] = call( 'POST', $issue, 'alice', $binary_spec );
+parse_str( parse_url( $binary_ticket['url'], PHP_URL_QUERY ), $binary_grant );
+$state = static fn () => array(
+	glob( "$private/*" ),
+	glob( "$private/.blobs/*/*" ),
+	$wp->scalar( 'SELECT COUNT(*) FROM {prefix}sp__files' ),
+	$wp->scalar( 'SELECT COUNT(*) FROM {prefix}sp__receipts' ),
+);
+$before_rejection = $state();
+isProblem( 'matching size and digest still require an accepted MIME type', call( 'PUT', $issue, null, $binary, $binary_grant ), 422, 'invalid_input', '/file' );
+eq( 'MIME rejection leaves no file, digest link, row or receipt', $state(), $before_rejection );
+
+// Exercise the actual WP REST handler, with the application password only on POST.
+$issued = wp_remote_post(
+	\SpacePress\Wp\Facade::url( $issue ),
+	array(
+		'headers' => array(
+			'Content-Type'  => 'application/json',
+			'Authorization' => 'Basic ' . base64_encode( $wp->appPassword( 'alice' ) ),
+		),
+		'body'    => json_encode( $spec ),
+	)
+);
+$ticket = json_decode( wp_remote_retrieve_body( $issued ), true )['data'] ?? array();
+eq( 'authenticated issuance returns an expiring upload URL', array( wp_remote_retrieve_response_code( $issued ), $ticket['method'] ?? null, wp_remote_retrieve_header( $issued, 'cache-control' ) ), array( 200, 'PUT', 'private, no-store' ) );
+parse_str( parse_url( $ticket['url'], PHP_URL_QUERY ), $grant );
+isProblem( 'another user cannot wield the URL under their identity', call( 'PUT', $issue, 'bob', $raw, $grant ), 403, 'forbidden' );
+isProblem( 'a signed upload cannot change buckets', call( 'PUT', '/files/shared/upload', null, $raw, $grant ), 403, 'forbidden' );
+$site_alias = static fn () => 'https://other.example.test';
+add_filter( 'pre_option_siteurl', $site_alias );
+isProblem( 'the grant is site-specific even if a clone retains its secret', call( 'PUT', $issue, null, $raw, $grant ), 403, 'forbidden' );
+remove_filter( 'pre_option_siteurl', $site_alias );
+isProblem( 'a changed grant is rejected', call( 'PUT', $issue, null, $raw, array( 'grant' => $grant['grant'] . 'x' ) + $grant ), 403, 'forbidden' );
+isProblem( 'the exact byte count is required', call( 'PUT', $issue, null, $raw . '!', $grant ), 422, 'invalid_input', '/size' );
+isProblem( 'same-length file substitution cannot claim a receipt', call( 'PUT', $issue, null, str_rot13( $raw ), $grant ), 422, 'file_digest_mismatch', '/file' );
+putenv( 'SP_NOW=' . ( strtotime( $ticket['expiresAt'] ) * 1000 ) );
+isProblem( 'the upload link expires', call( 'PUT', $issue, null, $raw, $grant ), 403, 'forbidden' );
+putenv( 'SP_NOW' );
+$before_put = glob( "$private/*" );
+$put = wp_remote_request(
+	$ticket['url'],
+	array(
+		'method'  => 'PUT',
+		'headers' => array( 'Content-Type' => 'application/octet-stream' ),
+		'body'    => $raw,
+	)
+);
+$receipt = json_decode( wp_remote_retrieve_body( $put ), true )['data'] ?? array();
+eq(
+	'raw PUT returns only the file receipt',
+	array( wp_remote_retrieve_response_code( $put ), is_int( $receipt['id'] ) && $receipt['id'] > 0, array_diff_key( $receipt, array( 'id' => true ) ) ),
+	array( 201, true, array( 'bucket' => 'decks', 'filename' => $spec['filename'], 'mime' => 'text/plain', 'size' => $spec['size'], 'sha256' => $spec['sha256'] ) )
+);
+[$status, $replayed, $replay_headers] = $wp->call( 'PUT', $issue, $raw, query: $grant, headers: array( 'Idempotency-Key' => 'ignore-me' ) );
+eq( 'a retry returns the committed result without creating another file', array( $status, $replayed, $replay_headers['idempotent-replayed'] ?? null, count( glob( "$private/*" ) ) - count( $before_put ) ), array( 201, $receipt, 'true', 1 ) );
+$uploaded = call( 'GET', "/files/decks/{$receipt['id']}", 'alice' )[1];
+eq( 'only the grant owner gets a fresh read URL from the bucket', array( $uploaded['ownerId'], $download( $uploaded['url'] )[2] ), array( $wp->userId( 'alice' ), $raw ) );
+isProblem( 'changed input cannot retrieve the receipt', call( 'PUT', $issue, null, str_rot13( $raw ), $grant ), 409, 'idempotency_mismatch' );
+$issuer = get_userdata( $wp->userId( 'alice' ) );
+$issuer->set_role( 'subscriber' );
+isProblem( 'revoked create permission takes precedence over byte count', call( 'PUT', $issue, null, $raw . '!', $grant ), 403, 'forbidden' );
+isProblem( 'permission revocation applies to replays too', call( 'PUT', $issue, null, $raw, $grant ), 403, 'forbidden' );
+$issuer->set_role( 'author' );
+\SpacePress\Identity\Plugin::$accounts->suspend( $issuer->ID, true );
+isProblem( 'a suspended creator cannot authorize PUT', call( 'PUT', $issue, null, $raw, $grant ), 403, 'suspended' );
+\SpacePress\Identity\Plugin::$accounts->suspend( $issuer->ID, false );
 
 // ================================================================ public downloads
 
@@ -348,12 +463,49 @@ eq(
 );
 $head = wp_remote_head( $url );
 eq( 'HEAD opts into the same cache with an empty body', array( wp_remote_retrieve_response_code( $head ), wp_remote_retrieve_header( $head, 'a8c-edge-cache' ), wp_remote_retrieve_body( $head ) ), array( 200, 'cache', '' ) );
+$ranged_head = wp_remote_head( $url, array( 'headers' => array( 'Range' => 'bytes=1-3' ) ) );
+eq(
+	'HEAD ignores Range and describes the complete file',
+	array( wp_remote_retrieve_response_code( $ranged_head ), wp_remote_retrieve_header( $ranged_head, 'content-length' ), wp_remote_retrieve_header( $ranged_head, 'accept-ranges' ), wp_remote_retrieve_header( $ranged_head, 'content-range' ), wp_remote_retrieve_body( $ranged_head ) ),
+	array( 200, '8', 'bytes', '', '' )
+);
 $conditional = wp_remote_get( $url, array( 'headers' => array( 'If-None-Match' => $headers['ETag'] ) ) );
 eq(
 	'an unchanged download has no body and cannot be cached at the edge',
 	array( wp_remote_retrieve_response_code( $conditional ), wp_remote_retrieve_body( $conditional ), wp_remote_retrieve_header( $conditional, 'cache-control' ), wp_remote_retrieve_header( $conditional, 'a8c-edge-cache' ) ),
 	array( 304, '', 'private, no-store, max-age=0', 'no-cache' )
 );
+$range = static function ( string $value, array $extra = array() ) use ( $url ): array {
+	$r = wp_remote_get( $url, array( 'headers' => array( 'Range' => $value ) + $extra ) );
+	return array(
+		wp_remote_retrieve_response_code( $r ),
+		wp_remote_retrieve_body( $r ),
+		wp_remote_retrieve_header( $r, 'content-range' ),
+		wp_remote_retrieve_header( $r, 'a8c-edge-cache' ),
+	);
+};
+eq( 'a verified range is never a full edge cache entry', $range( 'bytes=1-3', array( 'If-Range' => $headers['ETag'] ) ), array( 206, 'ver', 'bytes 1-3/8', 'no-cache' ) );
+eq( 'resume at an offset', $range( 'bytes=5-' ), array( 206, 'one', 'bytes 5-7/8', 'no-cache' ) );
+eq( 'oversized suffix', $range( 'bytes=-999999999999999999999' ), array( 206, 'everyone', 'bytes 0-7/8', 'no-cache' ) );
+eq( 'past the end', $range( 'bytes=8-' ), array( 416, '', 'bytes */8', 'no-cache' ) );
+eq( 'multi-range falls back to one full response', $range( 'bytes=0-1,4-5' ), array( 200, 'everyone', '', 'cache' ) );
+eq( 'If-Range needs a strong match', $range( 'bytes=-2', array( 'If-Range' => 'W/' . $headers['ETag'] ) ), array( 200, 'everyone', '', 'cache' ) );
+eq( 'a different strong validator falls back to the full file', $range( 'bytes=1-3', array( 'If-Range' => '"other"' ) ), array( 200, 'everyone', '', 'cache' ) );
+eq( 'reversed bounds beyond integer precision are ignored', $range( 'bytes=999999999999999999999-999999999999999999998' ), array( 200, 'everyone', '', 'cache' ) );
+eq( 'ordered large bounds are unsatisfiable', $range( 'bytes=0999999999999999999998-999999999999999999999' ), array( 416, '', 'bytes */8', 'no-cache' ) );
+foreach ( array( 'bytes=0-', 'bytes=-1' ) as $empty_range ) {
+	$empty = \SpacePress\Media\VerifiedDownload::response(
+		static fn () => throw new \LogicException( 'Cannot stream a range of an empty file' ),
+		'GET',
+		array( 'range' => $empty_range ),
+		array( 'Content-Length' => '0' )
+	);
+	[$empty_status, $empty_headers, $empty_body] = $empty->http();
+	ob_start();
+	\SpacePress\Response::emit( $empty_body );
+	eq( "empty download rejects $empty_range", array( $empty_status, $empty_headers['Content-Range'], $empty_headers['Content-Length'], ob_get_clean() ), array( 416, 'bytes */0', '0', '' ) );
+}
+eq( 'conditional requests take priority over Range', $range( 'bytes=-2', array( 'If-None-Match' => $headers['ETag'] ) ), array( 304, '', '', 'no-cache' ) );
 $private_get = wp_remote_get( $url, array( 'headers' => array( 'Cookie' => 'session=private' ) ) );
 eq(
 	'a cookie request downloads the file without enabling WP Cloud edge caching',
@@ -382,12 +534,23 @@ eq( 'the uploaded size must match the requested bytes', $serve( array( 'size' =>
 eq( 'a route may not add cookies to a download', $serve( $asset, extra: array( 'headers' => array( 'Set-Cookie' => 'x=y' ) ) )[0], 500 );
 eq( 'a download cannot mix a remote URL with a file id', $serve( array( 'url' => 'https://example.test/' ) + $asset )[0], 500 );
 $shared_file = glob( WpFiles::root() . '/talks/shared/*' )[0];
+$before_cross_bucket = glob( "$private/*" );
+$upload( 'decks', 'everyone', 'private.txt', 'bob' );
+$private_twin = array_values( array_diff( glob( "$private/*" ), $before_cross_bucket ) )[0];
+check( 'separate buckets never share an inode', fileinode( $shared_file ) !== fileinode( $private_twin ) );
+chmod( $shared_file, 0600 ); // Simulate out-of-band corruption of a sealed file.
 file_put_contents( $shared_file, 'tampered' );
+[, $replacement] = $upload( 'shared', 'everyone', 'again.txt', 'bob' );
+eq( 'a corrupt digest index does not poison a fresh upload or overwrite history', array( $download( $replacement['url'] )[2], file_get_contents( $shared_file ) ), array( 'everyone', 'tampered' ) );
+[, $next_copy] = $upload( 'shared', 'everyone', 'next.txt', 'alice' );
+$stored_path = static fn ( array $file ): string => WpFiles::root() . '/talks/' . $wp->scalar( 'SELECT path FROM {prefix}sp__files WHERE id = ?', array( $file['id'] ) );
+eq( 'the next upload reuses the repaired index', array( $download( $next_copy['url'] )[2], fileinode( $stored_path( $next_copy ) ) ), array( 'everyone', fileinode( $stored_path( $replacement ) ) ) );
 [$status, $headers, $failure] = $serve( $asset );
 eq( 'even same-size storage corruption fails before cacheable headers', array( $status, $headers['Cache-Control'], json_decode( $failure, true )['code'] ), array( 502, 'private, no-store', 'download_unavailable' ) );
 $failed_get = wp_remote_get( $url );
 eq( 'corrupt files cannot be cached at the edge', array( wp_remote_retrieve_response_code( $failed_get ), wp_remote_retrieve_header( $failed_get, 'a8c-edge-cache' ) ), array( 502, 'no-cache' ) );
 file_put_contents( $shared_file, 'everyone' );
+chmod( $shared_file, 0400 );
 
 // ================================================================ file(bucket) columns
 
@@ -469,18 +632,22 @@ eq( '… and the rejected create left no row', in_array( 'hooked', array_column(
 
 // Rollback: an upload inside a failing transaction leaves no row and no bytes; a failed delete keeps both.
 $before = glob( "$private/*" );
-$tmp    = tempnam( sys_get_temp_dir(), 'zf' );
-file_put_contents( $tmp, 'rolled back' );
-try {
-	\SpacePress\db()->transaction(
-		static function () use ( $tmp ): void {
-			\SpacePress\Media\Files::upload( 'decks', $tmp, 'r.txt', null );
-			throw new \RuntimeException( 'roll back' );
-		}
-	);
-} catch ( \RuntimeException ) {
+$indexed = glob( "$private/.blobs/*/*" );
+foreach ( array( 'rolled back', "Slide one\n" ) as $bytes ) {
+	$tmp = tempnam( sys_get_temp_dir(), 'zf' );
+	file_put_contents( $tmp, $bytes );
+	try {
+		\SpacePress\db()->transaction(
+			static function () use ( $tmp, $bytes ): void {
+				Files::upload( 'decks', $tmp, 'r.txt', null, hash( 'sha256', $bytes ) );
+				throw new \RuntimeException( 'roll back' );
+			}
+		);
+	} catch ( \RuntimeException $error ) {
+		eq( 'upload succeeded before rollback', $error->getMessage(), 'roll back' );
+	}
+	eq( 'rollback removes only its private path and never publishes an index entry', array( glob( "$private/*" ), glob( "$private/.blobs/*/*" ), file_get_contents( $deckFile ) ), array( $before, $indexed, "Slide one\n" ) );
 }
-eq( 'a rolled-back upload leaves no bytes behind', glob( "$private/*" ), $before );
 try {
 	\SpacePress\db()->transaction(
 		static function () use ( $deck ): void {
@@ -600,6 +767,8 @@ $hostDirFilter = static fn () => $hostDir;
 $relDirFilter  = static fn () => 'relative/private';
 update_option( WpFiles::OK, '0', true );
 eq( 'a failed probe closes uploads', is_string( ( new WpFiles( $wp->connection(), 'talks' ) )->unavailable() ), true );
+isProblem( 'a failed protection probe blocks grant issuance', call( 'POST', $issue, 'alice', $spec ), 503, 'files_unavailable' );
+isProblem( 'a denied caller still receives the permission error', call( 'POST', $issue, 'sub', $spec ), 403, 'forbidden' );
 add_filter( 'sp_private_dir', $relDirFilter );
 eq( 'a relative host directory is ignored', is_string( ( new WpFiles( $wp->connection(), 'talks' ) )->unavailable() ), true );
 remove_filter( 'sp_private_dir', $relDirFilter );

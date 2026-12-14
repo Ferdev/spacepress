@@ -6,6 +6,7 @@ namespace SpacePress\Wp;
 
 use SpacePress\Media\FileStorage;
 use SpacePress\Media\Files;
+use SpacePress\Media\LocalBlobs;
 use SpacePress\Media\VerifiedDownload;
 
 /**
@@ -239,23 +240,24 @@ final class WpFiles implements FileStorage {
 		return 'private files are reachable at ' . self::url( '' ) . '; deny ' . (string) wp_parse_url( self::url( '' ), PHP_URL_PATH ) . ' in your web server config';
 	}
 
-	public function store( string $tmpPath, string $rel ): void { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
+	public function store( string $source, array $row ): void {
 		if ( Uploads::active() ) {
-			$key = Uploads::fileKey( $rel );
-			Uploads::store()->put( $key, $tmpPath, ( new \finfo( FILEINFO_MIME_TYPE ) )->file( $tmpPath ) ?: 'application/octet-stream' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase, Universal.Operators.DisallowShortTernary.Found -- Preserve the existing PHP variable name. Keep the existing falsey fallback.
+			$key = Uploads::fileKey( $row['path'] );
+			Uploads::store()->put( $key, $source, $row['mime'] );
 			$this->db->onRollback( static fn () => Uploads::discard( $key ) );
-			@unlink( $tmpPath ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
+			@unlink( $source );
 			return;
 		}
 		self::protect();
-		$dest = $this->absolute( $rel );
+		$dest = $this->absolute( $row['path'] );
 		if ( ! is_dir( dirname( $dest ) ) && ! wp_mkdir_p( dirname( $dest ) ) ) {
 			throw new \RuntimeException( 'Cannot create the private files directory' );
 		}
-		if ( ! ( is_uploaded_file( $tmpPath ) ? move_uploaded_file( $tmpPath, $dest ) : rename( $tmpPath, $dest ) ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
-			throw new \RuntimeException( 'Cannot store the uploaded file' );
-		}
+		$publish = LocalBlobs::store( $source, $dest, $row['size'], $row['sha256'] );
 		$this->db->onRollback( static fn () => @unlink( $dest ) );
+		if ( null !== $publish ) {
+			$this->db->afterCommit( $publish );
+		}
 	}
 
 	public function insert( array $row ): int {
@@ -301,9 +303,7 @@ final class WpFiles implements FileStorage {
 			}
 			return Uploads::store()->intact( substr( $row['path'], 3 ), $row['size'], $row['sha256'] );
 		}
-		$path = $this->absolute( $row['path'] );
-		return is_readable( $path ) && is_file( $path ) && filesize( $path ) === $row['size']
-			&& ( null === $row['sha256'] || hash_file( 'sha256', $path ) === $row['sha256'] );
+		return LocalBlobs::intact( $this->absolute( $row['path'] ), $row['size'], $row['sha256'] );
 	}
 
 	private function state_table(): string {
@@ -314,12 +314,12 @@ final class WpFiles implements FileStorage {
 		return self::root() . '/' . BrandUpgrade::privateApp( $this->app ) . '/' . $rel;
 	}
 
-	public function stream( string $rel, ?array $verify = null ): \Closure {
+	public function stream( string $rel, ?array $verify = null, bool $head = false ): string|\Closure {
 		if ( str_starts_with( $rel, 's3:' ) ) {
 			if ( ! Uploads::active() ) {
 				throw \SpacePress\Media\S3::unavailable();
 			}
-			return Uploads::store()->stream( substr( $rel, 3 ), $verify );
+			return Uploads::store()->stream( substr( $rel, 3 ), $verify, $head );
 		}
 		if ( Uploads::active() ) {
 			throw new \SpacePress\HttpError( 503, 'uploads_migration_required', 'This file must be migrated before enabling S3 uploads' );
@@ -341,6 +341,10 @@ final class WpFiles implements FileStorage {
 			}
 		}
 
+		if ( $head ) {
+			fclose( $in );
+			return '';
+		}
 		return VerifiedDownload::stream( $in );
 	}
 
