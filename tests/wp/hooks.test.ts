@@ -7,8 +7,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createServer, type Server } from "node:http";
-import { existsSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { api, auth, harness, ok, run } from "./env.ts";
@@ -43,9 +42,7 @@ before(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 
-  const cache = join(homedir(), ".cache/ms-playwright");
-  const shell = readdirSync(cache).filter((n) => n.startsWith("chromium_headless_shell-")).sort().reverse()[0];
-  browser = await require("playwright-core").chromium.launch({ executablePath: join(cache, shell, "chrome-headless-shell-linux64/chrome-headless-shell") });
+  browser = await require("playwright-core").chromium.launch();
   page = await browser.newPage();
   page.on("console", (m: any) => { if (m.type() === "error" && !/the server responded with a status of 40[13]/.test(m.text())) problems.push(m.text()); });
   page.on("pageerror", (e: Error) => problems.push(String(e)));

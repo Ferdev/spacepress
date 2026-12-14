@@ -1850,6 +1850,44 @@ function fakePage(t: { after(fn: () => void): void }, state: { visibilityState: 
   return { doc: doc as Record<string, unknown>, fire: (type: string, event: unknown = {}) => [...(on.get(type) ?? [])].forEach((fn) => fn(event)), listening: (type: string) => on.get(type)?.size ?? 0 };
 }
 
+test("hiding during a sync probe defers the live read until the page is shown", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1000 });
+  const page = fakePage(t, { visibilityState: "visible" });
+  const probe = Promise.withResolvers<Response>();
+  const calls: string[] = [];
+  const got: unknown[] = [];
+  let revision = 1;
+  const client = mod.createClient({
+    url,
+    realtime: { transport: false, pollMs: 200 },
+    fetch: async (input: string) => {
+      const endpoint = new URL(input).pathname.split("/").pop()!;
+      calls.push(endpoint);
+      if (endpoint === "_sync") return probe.promise;
+      return Response.json({ data: {
+        results: [{ changed: true, token: String(revision), data: [revision] }],
+        revisions: { posts: revision },
+      } });
+    },
+  });
+  const stop = client.posts.list().subscribe((data: unknown) => got.push(data));
+  t.after(stop);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(200);
+  assert.deepEqual(calls, ["_live", "_sync"]);
+  page.doc.visibilityState = "hidden";
+  page.fire("visibilitychange");
+  revision++;
+  probe.resolve(Response.json({ data: { changed: ["posts"], revisions: { posts: revision } } }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, ["_live", "_sync"]);
+  assert.deepEqual(got, [[1]]);
+  page.doc.visibilityState = "visible";
+  page.fire("visibilitychange");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(got, [[1], [2]]);
+});
+
 test("a prerendered page asks once when it is activated, even if only prerenderingchange fires", async (t) => {
   const page = fakePage(t, { visibilityState: "hidden", prerendering: true });
   let asked = 0;
