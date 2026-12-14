@@ -165,6 +165,7 @@ test('a failed export startup reports the PHP download and exits with stdin stil
     import assert from 'node:assert/strict';
     import { getDefaultResultOrder } from 'node:dns';
     import { channel } from 'node:diagnostics_channel';
+    assert.equal(process.env.STUDIO_BASE_PORT, '8895');
     assert.equal(process.env.NODE_OPTIONS, '--trace-warnings --dns-result-order=ipv6first --dns-result-order=ipv4first');
     assert.equal(getDefaultResultOrder(), 'ipv4first');
     const request = {
@@ -184,7 +185,7 @@ test('a failed export startup reports the PHP download and exits with stdin stil
   `);
   const fetchStub = 'data:text/javascript,' + encodeURIComponent('globalThis.fetch = async () => ({ ok: true, json: async () => ({ offers: [] }) });');
   const child = spawn(process.execPath, ['--import', fetchStub, fileURLToPath(new URL('./studio.mjs', import.meta.url)), 'export', root], {
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, NODE_OPTIONS: '--trace-warnings --dns-result-order=ipv6first' },
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STUDIO_BASE_PORT: '8895', NODE_OPTIONS: '--trace-warnings --dns-result-order=ipv6first' },
     stdio: ['pipe', 'ignore', 'pipe'],
   });
   t.after(() => child.kill('SIGKILL'));

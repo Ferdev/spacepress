@@ -138,6 +138,7 @@ function fetch( string $url, array $headers = array(), string $method = 'GET' ):
 		'prebuilt' => isset( $out['x-spacepress-prebuilt'] ),
 		'etag'     => $out['etag'][0] ?? null,
 		'cache'    => $out['cache-control'][0] ?? null,
+		'edge'     => $out['a8c-edge-cache'][0] ?? null,
 		'vary'     => $out['vary'][0] ?? null,
 		'type'     => $out['content-type'][0] ?? null,
 		'body'     => $body,
@@ -172,7 +173,9 @@ $twin                                       = fetch( "$url/about.md" );
 $out['prebuilt']                            = array( $about['status'], $about['prebuilt'], $twin['prebuilt'] );
 $out['prebuilt validators']                 = $validated( '/about/', $about );
 $out['prebuilt twin has its own']           = null !== $twin['etag'] && $twin['etag'] !== $about['etag'];
-$out['prebuilt 304 keeps the cache policy'] = fetch( "$url/about/", array( 'If-None-Match: ' . $about['etag'] ) )['cache'] === $about['cache'];
+// Shared caches may keep the full page, but never the empty conditional response.
+$conditional = fetch( "$url/about/", array( 'If-None-Match: ' . $about['etag'] ) );
+$out['prebuilt cache policy'] = array( $about['edge'], $conditional['status'], $conditional['cache'], $conditional['edge'] );
 // A signed-in visitor isn't served the file, so isn't answered from its validator.
 $out['prebuilt signed in'] = array( fetch( "$url/about/", array( $cookie, 'If-None-Match: ' . $about['etag'] ) )['status'], fetch( "$url/about/", array( $cookie ) )['prebuilt'] );
 // A HEAD gets the same validator.
@@ -180,7 +183,6 @@ $out['prebuilt head'] = fetch( "$url/about/", array(), 'HEAD' )['etag'] === $abo
 // Replaced between the tag and the body: whatever body is sent, the tag sent names exactly it.
 $swapped                                = fetch( "$url/about/", array( 'X-Swap: replace' ) );
 $out['prebuilt replaced between reads'] = array( $swapped['status'], $swapped['prebuilt'], $swapped['body'], $swapped['etag'] === \SpacePress\Validator::bytes( $swapped['body'] ) );
-// A file that exists but can't be read: rendered as usual (no prebuilt answer), never a 304.
 // A page of 8 MiB served with 2 MiB of memory left in the request: streamed whole, with the tag of its bytes.
 $large       = str_repeat( "<p>prebuilt page text</p>\n", intdiv( 8 * 1024 * 1024, 26 ) );
 $aboutPath   = \SpacePress\Render\Prebuilt::dir() . '/about.html';
@@ -189,24 +191,19 @@ file_put_contents( $aboutPath, $large );
 $big = fetch( "$url/about/", array( 'X-Swap: large' ) );
 file_put_contents( $aboutPath, $aboutBefore );
 $out['prebuilt larger than memory_limit'] = array( $big['status'], $big['prebuilt'], strlen( $big['body'] ) === strlen( $large ), $big['etag'] === \SpacePress\Validator::bytes( $large ), strlen( $large ) > 2 * 1024 * 1024 );
-// A stream that ends before the size it reported, and one that reads nothing without ever ending:
-// both render as usual, with no prebuilt header, and never a 304, whatever the client sends.
-foreach ( array( 'short', 'empty-read' ) as $mode ) {
-	$out[ "prebuilt $mode" ] = array_map(
-		static function ( ?string $match ) use ( $url, $mode ): array {
-			$r = fetch( "$url/about/", array( "X-Swap: $mode", ...( null === $match ? array() : array( "If-None-Match: $match" ) ) ) );
-			return array( $r['status'], $r['prebuilt'], $r['etag'] );
-		},
-		array( null, '*' )
+// A failed open, a short stream, or a read that never advances must fall through to the router.
+// Its public HTML has its own validator, so a wildcard still matches the rendered page.
+foreach ( array( 'unreadable', 'short', 'empty-read' ) as $mode ) {
+	$headers  = array( "X-Swap: $mode" );
+	$rendered = fetch( "$url/about/", $headers );
+	$wildcard = fetch( "$url/about/", array( ...$headers, 'If-None-Match: *' ) );
+	$miss     = fetch( "$url/about/", array( ...$headers, 'If-None-Match: ""' ) );
+	$out[ "prebuilt $mode" ] = array(
+		array( $rendered['status'], $rendered['prebuilt'], $rendered['etag'] === \SpacePress\Validator::bytes( $rendered['body'] ) ),
+		array( $wildcard['status'], $wildcard['prebuilt'], $wildcard['body'], $wildcard['cache'], $wildcard['edge'] ),
+		array( $miss['status'], $miss['prebuilt'] ),
 	);
 }
-$out['prebuilt unreadable'] = array_map(
-	static function ( string $match ) use ( $url ): array {
-		$r = fetch( "$url/about/", array( 'X-Swap: unreadable', "If-None-Match: $match" ) );
-		return array( $r['status'], $r['prebuilt'] );
-	},
-	array( '*', '""' )
-);
 // The validator is the bytes served: another content of the same length, with the same modification
 // time, is a 200 with the new body for a client holding the old tag (review 1, B5).
 $aboutFile = \SpacePress\Render\Prebuilt::dir() . '/about.html';

@@ -1821,6 +1821,7 @@ export function createClient(options: ClientOptions = {}): Client {
     let timerPass = fromTimer;
     try {
       do {
+        if (hidden()) return;
         askAgain = false;
         if (nonTimerKick) {
           timerPass = false;
@@ -1918,6 +1919,8 @@ export function createClient(options: ClientOptions = {}): Client {
         }
 
         for (const batch of batches(due)) {
+          // The page can hide while awaiting the probe or an earlier batch. Shown marks every read due again.
+          if (hidden()) return;
           const number = ++sent;
           const visitor = currentSid();
           const controller = new AbortController();
@@ -2044,7 +2047,10 @@ export function createClient(options: ClientOptions = {}): Client {
     if (!hidden()) kick();
   };
   const shown = () => {
-    if (hidden()) return reschedule(true); // stops the interval
+    if (hidden()) {
+      for (const { controller } of inFlight.values()) controller.abort();
+      return reschedule(true);
+    }
     gap = bounds().min;
     markDue(() => true);
     kick();

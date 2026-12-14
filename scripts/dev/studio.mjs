@@ -757,11 +757,6 @@ async function exportSite(content, seed) {
   const site = join(work, 'wordpress');
   const studio = await studioBinary();
   const run = (args, options) => executeStudio(studio, site, args, options);
-  const port = await new Promise((done, fail) => {
-    const server = createServer();
-    server.once('error', fail);
-    server.listen(0, '127.0.0.1', () => { const { port: free } = server.address(); server.close(() => done(free)); });
-  });
   let created = false;
   let printed = false;
   // Ctrl-C or a stop signal reaches this process too: the site is removed before it exits.
@@ -783,9 +778,10 @@ async function exportSite(content, seed) {
     await rm(work, { recursive: true, force: true });
   }
   try {
+    // Studio selects and registers the port under its config lock, just before startup.
     await run(['create', '--name', `SpacePress export ${randomUUID().slice(0, 8)}`, '--wp', await wordpressVersion(), '--php', '8.4', '--file-access', 'site-directory',
       '--admin-username', 'admin', '--admin-password', randomUUID(), '--skip-browser', '--skip-log-details'],
-      { capture: true, timeout: 600000, env: { ...process.env, STUDIO_BASE_PORT: String(port) } });
+      { capture: true, timeout: 600000 });
     created = true;
     const manifest = await json(join(content, 'spacepress-manifest.json'));
     const plugins = Object.keys(manifest.plugins);
