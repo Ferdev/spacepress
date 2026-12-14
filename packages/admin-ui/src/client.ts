@@ -279,6 +279,9 @@ export class SpacepressAdminClient {
     core("excerpt", c.excerpt, true);
     core("status", "status");
     core("date_gmt", "publishedAt");
+    if (c.columns.author?.system && c.columns.author.generated) {
+      result.author = r.author ?? null;
+    }
     if (typeof r.modified_gmt === "string" && r.modified_gmt) {
       result._modified = r.modified_gmt;
     }
