@@ -53,17 +53,25 @@ function legible( ink: number[], paper: number[], minimum = 4.5 ) {
 // A partial message can pair a perfectly valid fill with an unreadable
 // default label. Keep unrelated customizations when a pair fails.
 export function checkHostContrast( reset: ( ...roles: string[] ) => void ) {
-	const colors = resolvedColors();
-	if ( ! colors ) {
+	const initial = resolvedColors();
+	if ( ! initial ) {
 		reset();
 		return;
 	}
+	let resetDestructive = false;
 	for ( const role of [ 'primary', 'destructive' ] ) {
-		const label = colors[ role + '-fg' ];
-		const fill = colors[ role ];
-		if ( ( fill[ 3 ] ?? 1 ) < 1 || ! legible( label, fill ) || ! legible( label, colors[ role + '-hover' ] ) ) {
+		const label = initial[ role + '-fg' ];
+		const fill = initial[ role ];
+		if ( ( fill[ 3 ] ?? 1 ) < 1 || ! legible( label, fill ) || ! legible( label, initial[ role + '-hover' ] ) ) {
 			reset( role, role + '-foreground' );
+			if ( role === 'destructive' ) resetDestructive = true;
 		}
+	}
+	// The notice tint follows the button fill, including its fallback.
+	const colors = resetDestructive ? resolvedColors() : initial;
+	if ( ! colors ) {
+		reset();
+		return;
 	}
 	const surfaces = [ colors.bg, colors.card, colors.popover ];
 	const unreadableFills = ( palette: Record< string, number[] > ) =>
