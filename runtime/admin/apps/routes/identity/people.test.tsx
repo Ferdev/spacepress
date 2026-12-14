@@ -24,7 +24,8 @@ it( 'pages all people, keeps members read-only, and refreshes the affected app a
 			suspended = false;
 			return {};
 		}
-		if ( url.pathname !== '/wp/v2/users' || url.searchParams.get( 'context' ) !== 'edit' ) {
+		if ( url.pathname !== '/wp/v2/users' || url.searchParams.get( 'context' ) !== 'view' ||
+			! url.searchParams.get( '_fields' )?.split( ',' ).includes( 'sp_directory_email' ) ) {
 			throw new Error( 'Unexpected request' );
 		}
 		const search = url.searchParams.get( 'search' );
@@ -32,11 +33,11 @@ it( 'pages all people, keeps members read-only, and refreshes the affected app a
 		const perPage = Number( url.searchParams.get( 'per_page' ) );
 		const users = [
 			{ id: 1, name: 'Current user', sp_account: { type: 'app', status: 'active', can_manage: false } },
-			{ id: 2, name: 'Space manager', email: 'projected@members.invalid', sp_account: { type: 'member', role: 'Manager', status: 'active', manage_url: 'https://example.test/share' } },
+			{ id: 2, name: 'Space manager', sp_directory_email: 'projected@members.invalid', sp_account: { type: 'member', role: 'Manager', status: 'active', manage_url: 'https://example.test/share' } },
 			{ id: 3, name: 'Archived user', sp_account: { type: 'app', status: 'deleted', can_manage: true } },
-			{ id: 4, name: 'App customer', email: 'customer@example.test', sp_account: { type: 'app', status: suspended ? 'suspended' : 'active', can_manage: true } },
+			{ id: 4, name: 'App customer', sp_directory_email: 'customer@example.test', sp_account: { type: 'app', status: suspended ? 'suspended' : 'active', can_manage: true } },
 			{ id: 6, name: 'Read only', sp_account: { type: 'app', status: 'active', can_manage: false } },
-			{ id: 7, name: 'Restricted', sp_account: { type: 'app', status: 'suspended', can_manage: false } },
+			{ id: 7, name: 'Restricted', email: 'restricted@example.test', sp_directory_email: null, sp_account: { type: 'app', status: 'suspended', can_manage: false } },
 			{ id: 8, name: 'Legacy', sp_account: { type: 'app', status: 'active' } },
 			...Array.from( { length: perPage - 7 }, ( _, index ) => ( {
 				id: index + 10, name: `Member ${ index }`, sp_account: { type: 'member', status: 'active' },
@@ -56,7 +57,9 @@ it( 'pages all people, keeps members read-only, and refreshes the affected app a
 	expect( manager.getByText( 'Manager' ) ).toBeInTheDocument();
 	expect( manager.getByRole( 'link' ) ).toHaveAttribute( 'href', 'https://example.test/share' );
 	expect( manager.queryByText( 'projected@members.invalid' ) ).not.toBeInTheDocument();
-	expect( screen.getByText( 'customer@example.test' ) ).toBeInTheDocument();
+	expect( await screen.findByText( 'customer@example.test' ) ).toBeInTheDocument();
+	expect( screen.getByRole( 'row', { name: /Restricted.*Suspended/ } ) ).toBeInTheDocument();
+	expect( screen.queryByText( 'restricted@example.test' ) ).not.toBeInTheDocument();
 	for ( const name of [ /Space manager/, /Current user/, /Archived user/, /Read only/, /Restricted/, /Legacy/ ] ) {
 		expect( within( screen.getByRole( 'row', { name } ) ).queryByRole( 'button' ) ).not.toBeInTheDocument();
 	}

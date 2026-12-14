@@ -201,6 +201,29 @@ add_action(
 				),
 			)
 		);
+		// In edit context core drops every user the viewer cannot edit after pagination.
+		// Let the directory request email explicitly in view context without losing those rows.
+		register_rest_field(
+			'user',
+			'sp_directory_email',
+			array(
+				'get_callback' => static function ( $user, $field, $request ) {
+					$id = (int) ( $user['id'] ?? 0 );
+					if ( ! $id || ! in_array( $field, wp_parse_list( $request['_fields'] ?? array() ), true )
+						|| ! current_user_can( 'list_users' ) || ! current_user_can( 'edit_users' )
+						|| ! current_user_can( 'edit_user', $id ) || sp_admin_is_member( $id ) ) {
+						return null;
+					}
+					return get_userdata( $id )->user_email ?? null;
+				},
+				'schema'       => array(
+					'description' => __( 'Email of an editable app user in the People directory.', 'spacepress-admin' ),
+					'type'        => array( 'string', 'null' ),
+					'context'     => array( 'view' ),
+					'readonly'    => true,
+				),
+			)
+		);
 	}
 );
 

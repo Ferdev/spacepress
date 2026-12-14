@@ -40,7 +40,7 @@ const labels: PeopleViewLabels = {
 	retry: __( 'Try again', 'spacepress-admin' ),
 };
 
-function toPerson( user: ExtendedUser, canEditUsers: boolean ): Person {
+function toPerson( user: ExtendedUser ): Person {
 	const account = user.sp_account;
 	const member = isSpaceMember( user );
 	const invitation = isInviteUser( user );
@@ -50,7 +50,7 @@ function toPerson( user: ExtendedUser, canEditUsers: boolean ): Person {
 		id: String( user.id ),
 		kind: invitation ? 'invitation' : member ? 'member' : 'app_user',
 		name: decodeEntities( user.name || '' ),
-		email: ! member && canEditUsers ? user.email || null : null,
+		email: member ? null : user.sp_directory_email || null,
 		role: account?.role ?? fallbackRole,
 		source: member || invitation ? 'direct' : 'app',
 		status: invitation ? 'pending' : status === 'none' ? 'active' : status ?? 'unknown',
@@ -66,16 +66,14 @@ export function useIdentityPeople( enabled: boolean ) {
 	const canEditUsers = !! boot && typeof boot === 'object' &&
 		'canEditUsers' in boot && boot.canEditUsers === true;
 	const { invalidateResolution } = useDispatch( coreStore );
-	// The same paginated users and account markers as Users, including host-managed members.
+	// Core drops users without individual edit permission from edit-context pages.
 	const args = {
 		...query,
-		context: canEditUsers ? 'edit' : 'view',
+		context: 'view',
 		per_page: 20,
 		orderby: 'id',
 		order: 'desc',
-		_fields: canEditUsers
-			? 'id,name,email,roles,avatar_urls,sp_account,is_invite'
-			: 'id,name,avatar_urls,sp_account,is_invite',
+		_fields: 'id,name,avatar_urls,sp_account,is_invite' + ( canEditUsers ? ',sp_directory_email' : '' ),
 	};
 	const { records, totalPages, status, hasResolved } =
 		useEntityRecords< ExtendedUser >( 'root', 'user', args, { enabled } );
@@ -85,7 +83,7 @@ export function useIdentityPeople( enabled: boolean ) {
 	const users = new Map( records?.map( ( user ) => [ String( user.id ), user ] ) );
 	const view = {
 		labels,
-		people: records?.map( ( user ) => toPerson( user, canEditUsers ) ) ?? [],
+		people: records?.map( toPerson ) ?? [],
 		search,
 		onSearch: ( value: string ) => {
 			setSearch( value );

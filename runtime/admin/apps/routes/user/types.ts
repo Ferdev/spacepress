@@ -22,6 +22,9 @@ export interface UserAccount {
  * Use this type when working with users that may have invite-related data.
  */
 export interface ExtendedUser extends User {
+	/** Requested only by the directory, for app users the viewer may edit. */
+	sp_directory_email?: string | null;
+
 	/**
 	 * Whether this is an invite user (not a registered user yet).
 	 */
