@@ -22,8 +22,8 @@ use SpacePress\Jobs\Jobs;
  * Settings, the environment (or wp-config.php constants) first:
  * - SP_GITHUB_REPOSITORY, else the option `sp_git_dispatch_repository`: `owner/name`.
  * - SP_GITHUB_DISPATCH_TOKEN, else the Secrets API's `sp/github-dispatch-token` when WordPress
- *   has it ({@see wp_is_secrets_api_available()}, WordPress 7.2). Never an option: without the Secrets
- *   API (WordPress 7.1) the token lives in the environment only, and with neither, saves queue nothing
+ *   has it ({@see wp_is_secrets_api_available()}). Never an option: without the Secrets
+ *   API the token lives in the environment only, and with neither, saves queue nothing
  *   and `status` says why; the workflow's hourly sync still runs.
  * - SP_GITHUB_API_URL (GitHub Enterprise; tests) and SP_GITHUB_DISPATCH_WINDOW (seconds).
  */
@@ -35,7 +35,7 @@ final class GitDispatch {
 	public const REPOSITORY_OPTION = 'sp_git_dispatch_repository';
 	private const KEY              = 'dispatch';
 	private const WINDOW_S         = 60;
-	private const NO_SECRETS       = 'SP_GITHUB_DISPATCH_TOKEN is not set, and this WordPress has no Secrets API to keep one (it is in WordPress 7.2): saves send nothing, and the hourly sync still runs';
+	private const NO_SECRETS       = 'This site has no Secrets API. Set SP_GITHUB_DISPATCH_TOKEN in the environment or wp-config.php to sync on save. Hourly sync still runs.';
 	private const UNAVAILABLE      = 'SP_GITHUB_DISPATCH_TOKEN is not set, and the Secrets API is unavailable (its provider or key is broken), so a stored token cannot be read';
 	private const NO_TOKEN         = 'no token is set: wp spacepress git-dispatch set --token, or SP_GITHUB_DISPATCH_TOKEN';
 	private const USAGE            = 'Usage: git-dispatch status | set --repo=<owner/name> [--token] (the token on stdin) | clear [--token]';
@@ -96,7 +96,7 @@ final class GitDispatch {
 
 	/**
 	 * Why a save sends nothing, or null when it can: a repository, and a token in the environment or a
-	 * Secrets API that may hold one. Without either (WordPress 7.1) a dispatch could only fail, so none
+	 * Secrets API that may hold one. Without either a dispatch could only fail, so none
 	 * is queued. A Secrets API that is there but unavailable may hold one once it is fixed: the save
 	 * queues, and the dispatch fails loudly and retries.
 	 */

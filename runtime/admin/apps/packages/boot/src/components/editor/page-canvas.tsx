@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import apiFetch from '@wordpress/api-fetch';
 import { mountSiteLayout } from './site-layout';
 import { BlockPlacement } from './block-placement';
+import { SectionFocus } from './section-focus';
 import { NewFromPage } from './new-from-page';
 import { IconButton } from '@wordpress/ui';
 import { arrowLeft, styles } from '@wordpress/icons';
@@ -29,7 +30,7 @@ type SiteLayout = {
 function revealBlock(
 	body: HTMLElement,
 	find: () => HTMLElement | null,
-	select?: () => void,
+	select?: ( node: HTMLElement ) => void,
 	onCancel?: () => void
 ) {
 	const observer = new MutationObserver( reveal );
@@ -40,7 +41,7 @@ function revealBlock(
 			if ( node.contains( spinner ) || spinner.compareDocumentPosition( node ) & Node.DOCUMENT_POSITION_FOLLOWING ) return;
 		}
 		cleanup();
-		select?.();
+		select?.( node );
 		node.scrollIntoView( { block: 'center' } );
 	}
 	function cancel() {
@@ -66,6 +67,8 @@ function revealAtIndex( body: HTMLElement, index: number ) {
 export function usePageCanvas( postType: string, postId: string, preview: boolean ) {
 	const target = useSelect( ( select ) => select( adminStore ).getDashboardContext().inplace, [] );
 	const page = ! preview && target?.postType === postType && target.postId === postId ? target : null;
+	const [ body, setBody ] = useState< HTMLElement | null >( null );
+	const [ presentation, setPresentation ] = useState< PageEditing | null >( null );
 	const [ styled, setStyled ] = useState( true );
 	const [ resolved, setResolved ] = useState< SiteLayout | null >( null );
 	const supported = ! preview && ! postType.startsWith( 'wp_' ) && /^[1-9][0-9]*$/.test( postId );
@@ -178,17 +181,23 @@ export function usePageCanvas( postType: string, postId: string, preview: boolea
 		return revealBlock(
 			body,
 			() => site && clientId ? body.querySelector< HTMLElement >( '[data-block="' + clientId + '"]' ) : null,
-			() => {
+			( node ) => {
+				// A block index alone also occurs on ordinary scrolling pages.
+				if ( node.querySelector( ':scope > :is(.sp-inline-preview, .sp-react-island-canvas) > :is(.slide[data-slug], [aria-roledescription="slide"])' ) ) {
+					setPresentation( page );
+				}
 				consume();
 				void selectBlock( clientId, null );
 			},
 			consume
 		);
 	}, [ page, site, clientId, selectBlock ] );
-	return { page, site, styleRef, focusRef, revisionsRef, styled, setStyled };
+	return { page, site, body, setBody, deck: presentation === page, styleRef, focusRef, revisionsRef, styled, setStyled };
 }
 
-export function PageNavigation( { page, site, styled, setStyled, children }: {
+export function PageNavigation( { page, site, styled, setStyled, body, deck, children }: {
+	body: HTMLElement | null;
+	deck: boolean;
 	page: PageEditing | null;
 	site: SiteLayout | null;
 	children: ReactNode;
@@ -218,6 +227,7 @@ export function PageNavigation( { page, site, styled, setStyled, children }: {
 					label={ __( 'Use page styles', 'spacepress-admin' ) }
 					aria-pressed={ styled } onClick={ () => setStyled( ! styled ) } />
 			) : null }
+			{ page && body && <SectionFocus key={ page.postId } body={ body } deck={ deck } initial={ page.block } /> }
 			<BlockPlacement />
 			{ site?.canCopyPage && <NewFromPage postId={ site.postId } postType={ site.postType } /> }
 			{ page?.history && <PostLastRevision /> }

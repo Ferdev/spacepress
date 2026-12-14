@@ -45,6 +45,7 @@ import { PluginArea } from '@wordpress/plugins';
 import Sidebar from '../sidebar';
 import { useCommands, useHostCommands } from '../commands';
 import './style.scss';
+import '@spacepress/admin-ui/styles.css';
 import './admin-theme.scss';
 import { ErrorBoundary } from '../error-boundary';
 import { buildSitemapData, preloadSitemapData } from '../../utils/sitemap-context';

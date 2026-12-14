@@ -6,7 +6,7 @@ import { DropdownMenu, MenuGroup, MenuItem } from '@wordpress/components';
 import { useDispatch, useSelect } from '@wordpress/data';
 import { store as editorStore } from '@wordpress/editor';
 import { __ } from '@wordpress/i18n';
-import { group, insertAfter, insertBefore, moveTo } from '@wordpress/icons';
+import { arrowDown, arrowUp, group, moveTo } from '@wordpress/icons';
 
 type Position = 'before' | 'inside' | 'after';
 type BlockSelectors = {
@@ -90,7 +90,7 @@ function PlacementItem( { target, source, position, finish }: {
 		after: source ? __( 'Move after', 'spacepress-admin' ) : __( 'Insert after', 'spacepress-admin' ),
 	};
 	return (
-		<MenuItem icon={ { before: insertBefore, inside: group, after: insertAfter }[ position ] }
+		<MenuItem icon={ { before: arrowUp, inside: group, after: arrowDown }[ position ] }
 			onFocus={ preview } onBlur={ clear } onMouseEnter={ preview } onMouseLeave={ clear } onClick={ place }>
 			{ labels[ position ] }
 		</MenuItem>
@@ -120,7 +120,8 @@ export function BlockPlacement() {
 	const [ source, setSource ] = useState< string | null >( null );
 	const [ open, setOpen ] = useState( false );
 	const { selectBlock, hideInsertionPoint } = useDispatch( blockStore );
-	const { setIsListViewOpened } = useDispatch( editorStore );
+	const { setIsListViewOpened, setIsInserterOpened } = useDispatch( editorStore );
+	const inserting = useSelect( ( select ) => select( editorStore ).isInserterOpened(), [] );
 	const { target, parent, children, canMove, validSource } = useSelect( ( select ) => {
 		const blocks = select( blockStore );
 		const id: string | null = blocks.getSelectedBlockClientId();
@@ -158,7 +159,11 @@ export function BlockPlacement() {
 			icon={ moveTo }
 			toggleProps={ { isPressed: !! source, size: 'compact' } }
 			open={ open }
-			onToggle={ ( next ) => next ? setOpen( true ) : close() }
+			onToggle={ ( next ) => {
+				if ( ! next ) return close();
+				if ( inserting ) void setIsInserterOpened( false );
+				setOpen( true );
+			} }
 		>
 			{ () => (
 				<>

@@ -2333,27 +2333,44 @@ try {
 	// KSES still strips disallowed HTML inside declared component block props, component inner
 	// blocks, surrounding paragraphs, undeclared attributes, and non-component block attributes,
 	// while preserving plain-text `&` and staying aligned with core's `--->` normalization.
+	$save = static fn ( string $content ): string => wp_unslash( apply_filters( 'content_save_pre', wp_slash( $content ) ) );
+	$props = array( 'title' => 'A "quote" & a backslash \ here', 'href' => '/docs?a=1&b=2' );
+	$card = get_comment_delimited_block_content( 'notes/card', $props, '' );
+	eq( 'saving a card twice preserves quotes, backslashes and query strings', parse_blocks( $save( $save( $card ) ) )[0]['attrs'], $props );
+	if ( ! function_exists( 'wp_sanitize_html_kses' ) ) {
+		eq( 'the legacy pre_kses hook also preserves standalone block filtering', parse_blocks( wp_kses_post( $card ) )[0]['attrs'], $props );
+	}
+	// A save that does not run KSES must leave even noncanonical block spacing alone.
+	$unfiltered = str_replace( '<!-- wp:', '<!--  wp:', $card );
+	remove_filter( 'content_save_pre', 'wp_filter_post_kses' );
+	try {
+		eq( 'unfiltered saves leave the original block intact', $save( $unfiltered ), $unfiltered );
+	} finally {
+		add_filter( 'content_save_pre', 'wp_filter_post_kses' );
+	}
 	$unsafe   = "<!-- wp:notes/card {\"title\":\"\\u003cscript\\u003epwn()\\u003c/script\\u003eA \\u0026 B\",\"href\":\"/x?a=1\\u0026b=2\",\"undeclared\":\"\\u003cscript\\u003eevil()\\u003c/script\\u003eok\"} -->\n<!-- wp:paragraph -->\n<p>Safe <script>alert(1)</script><img src=\"x\" onerror=\"alert(2)\">text</p>\n<!-- /wp:paragraph -->\n<!-- /wp:notes/card -->\n\n<!-- wp:paragraph {\"className\":\"\\u003cscript\\u003ex\\u003c/script\\u003eok\"} -->\n<p>After</p>\n<!-- /wp:paragraph -->";
-	$filtered = wp_kses_post( $unsafe );
-	check( 'KSES preserves component block ampersands while still stripping disallowed markup in declared props', str_contains( $filtered, '"title":"pwn()A \u0026 B"' ) && str_contains( $filtered, '"href":"/x?a=1\u0026b=2"' ), $filtered );
+	$filtered = $save( $unsafe );
+	// Core may remove a script's text along with its tags. Match the host's filtering of the same text.
+	$title = wp_kses_post( '<script>pwn()</script>A' );
+	check( 'KSES preserves component block ampersands while still stripping disallowed markup in declared props', str_contains( $filtered, '"title":"' . $title . ' \u0026 B"' ) && str_contains( $filtered, '"href":"/x?a=1\u0026b=2"' ), $filtered );
 	check( 'KSES still strips script tags and event handlers inside component inner blocks', ! str_contains( $filtered, '<script' ) && ! str_contains( $filtered, 'onerror' ), $filtered );
-	check( 'KSES still filters undeclared component block attributes and non-component block attributes', str_contains( $filtered, '"undeclared":"evil()ok"' ) && str_contains( $filtered, '"className":"xok"' ) && ! str_contains( $filtered, '\u003cscript\u003e' ), $filtered );
+	check( 'KSES still filters undeclared component block attributes and non-component block attributes', str_contains( $filtered, '"undeclared":"' . wp_kses_post( '<script>evil()</script>ok' ) . '"' ) && str_contains( $filtered, '"className":"' . wp_kses_post( '<script>x</script>ok' ) . '"' ) && ! str_contains( $filtered, '\u003cscript\u003e' ), $filtered );
 	$malformed         = "<!-- wp:notes/card {\"title\":\"First \\u0026 One\"} /--->\n<!-- wp:notes/card {\"title\":\"Second \\u0026 Two\"} /-->";
-	$malformedFiltered = wp_kses_post( $malformed );
+	$malformedFiltered = $save( $malformed );
 	check( 'KSES keeps capture aligned when core normalizes malformed ---> comment terminators', str_contains( $malformedFiltered, '"title":"First \u0026 One"' ) && str_contains( $malformedFiltered, '"title":"Second \u0026 Two"' ), $malformedFiltered );
 	$rawLt         = "<!-- wp:notes/card {\"title\":\"Pricing\",\"href\":\"/pricing\",\"note\":\"a < b\"} /-->\n<!-- wp:notes/card {\"title\":\"Docs \\u0026 API\",\"href\":\"/docs\"} /-->\n<!-- wp:notes/card {\"title\":\"Blog\",\"href\":\"/blog\"} /-->";
-	$rawLtFiltered = wp_kses_post( $rawLt );
+	$rawLtFiltered = $save( $rawLt );
 	check( 'KSES never shifts attributes onto later cards when an earlier card comment has raw <', str_contains( $rawLtFiltered, '<!-- wp:notes/card {"title":"Docs \u0026 API","href":"/docs"} /-->' ) && str_contains( $rawLtFiltered, '<!-- wp:notes/card {"title":"Blog","href":"/blog"} /-->' ), $rawLtFiltered );
 	$namedProto         = '<!-- wp:notes/card {"title":"\u003ca href=\"javascript\u0026colon;alert(1)\"\u003eClick \u0026 Go\u003c/a\u003e"} /-->';
-	$namedProtoFiltered = wp_kses_post( $namedProto );
+	$namedProtoFiltered = $save( $namedProto );
 	check( 'KSES still strips javascript&colon; protocols while preserving plain ampersands', ! str_contains( strtolower( $namedProtoFiltered ), 'javascript' ) && str_contains( $namedProtoFiltered, 'Click \u0026 Go' ), $namedProtoFiltered );
 	$bareNumProto         = '<!-- wp:notes/card {"title":"\u003ca href=\"javascript\u0026#58alert(1)\"\u003eA\u003c/a\u003e \u003ca href=\"javascript\u0026#x3A/**/alert(1)\"\u003eB\u003c/a\u003e"} /-->';
-	$bareNumProtoFiltered = wp_kses_post( $bareNumProto );
+	$bareNumProtoFiltered = $save( $bareNumProto );
 	check( 'KSES still strips semicolon-less numeric entity protocols (&#58, &#x3A)', ! str_contains( strtolower( $bareNumProtoFiltered ), 'javascript' ), $bareNumProtoFiltered );
 	$rdTitle         = '<!--  wp:notes/card {"title":"Sales, R\u0026D; Marketing \u0026 Ops"} /-->';
-	$rdTitleFiltered = wp_kses_post( $rdTitle );
+	$rdTitleFiltered = $save( $rdTitle );
 	check( 'KSES preserves plain-text R&D; and extra whitespace after comment opener', str_contains( $rdTitleFiltered, '"title":"Sales, R\u0026D; Marketing \u0026 Ops"' ), $rdTitleFiltered );
-	eq( 'KSES pre_kses hooks pass non-string input through without throwing', \SpacePress\Content\Blocks::restore_kses_attrs( \SpacePress\Content\Blocks::capture_kses_attrs( array( 'k' => 'a & b' ) ) ), array( 'k' => 'a & b' ) );
+	eq( 'KSES hooks pass non-string input through without throwing', \SpacePress\Content\Blocks::restore_kses_attrs( \SpacePress\Content\Blocks::capture_kses_attrs( array( 'k' => 'a & b' ) ) ), array( 'k' => 'a & b' ) );
 	unlink( "$seedDir/notes.json" );
 } finally {
 	wp_set_current_user( $prevUser );

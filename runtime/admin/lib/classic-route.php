@@ -153,8 +153,8 @@ function sp_admin_framed_url( $pagenow, $query, $page ) {
 	if ( ! in_array( $pagenow, sp_admin_framed_pages(), true ) ) {
 		return null;
 	}
-	// SpacePress's own pages decide for themselves: SpacePress Admin's page, and the app's menu entry.
-	if ( 'admin.php' === $pagenow && ( '' === $page || str_starts_with( $page, 'spacepress-admin' ) || 'spacepress-' . \SpacePress\Wp\Runtime::plugin()->schema->name() === $page ) ) {
+	// Admin, Identity and the app menu already provide their own navigation.
+	if ( 'admin.php' === $pagenow && ( '' === $page || 'spacepress-identity' === $page || str_starts_with( $page, 'spacepress-admin' ) || 'spacepress-' . \SpacePress\Wp\Runtime::plugin()->schema->name() === $page ) ) {
 		return null;
 	}
 	// The hosted WordPress handoff appends classic=1 even on the dashboard.

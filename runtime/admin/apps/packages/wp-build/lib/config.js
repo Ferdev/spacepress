@@ -26,9 +26,11 @@ async function exists( pathToCheck ) {
 
 // Packages that should be bundled instead of externalized
 const bundledPackages = [
-	// SpacePress: not WordPress 7.1 classic script handles (core has no `wp-views` or `wp-kebab-case`), so they ship in the bundle.
+	// WordPress 7.1 has no classic script handles for views, kebab-case,
+	// or the React 18/19 inert shim used by WPDS and DataViews.
 	'@wordpress/views',
 	'@wordpress/kebab-case',
+	'@wordpress/react-inert-value',
 	'@wordpress/icons',
 	'@wordpress/fields',
 	'@wordpress/interface',
@@ -499,7 +501,9 @@ function inlineStyle( { cssModules = false } = {} ) {
 			minify: false,
 		} );
 
-		const code = transformed.code.toString();
+		// The theme's multiline token values keep their source tabs after
+		// Lightning CSS indents them. Use spaces in the emitted stylesheet.
+		const code = transformed.code.toString().replace( /^( +)\t/gm, '$1  ' );
 
 		// Hash the transformed output so different CSS module class names produce
 		// different dedup hashes. Prevents collisions when the same source CSS is

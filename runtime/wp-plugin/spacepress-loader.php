@@ -274,7 +274,8 @@ if ( ! class_exists( Store::class, false ) ) {
 		 * Options: `variables` (array<string,string>: the app's only runtime variables; missing means none),
 		 * `users` (load spacepress-identity
 		 * even without an auth collection), `beforeIdentity` (callable run just before spacepress-identity loads),
-		 * `url` (the public base URL of `$root`, for plugin asset URLs), `inspect` (mount it to inspect, not
+		 * `url` (the base URL of `$root`), `assetUrl` (optional callback for a host that also serves
+		 * compact asset paths, see {@see asset_paths()}), `inspect` (mount it to inspect, not
 		 * to serve: the app's compiled WordPress hooks are not registered, so nothing of the app's own code
 		 * runs; see {@see inspect()}), `preview` (bool: this request serves a preview binding, which runs on
 		 * its own database; the seed then queues no webhooks or mail; see {@see \SpacePress\Preview}).
@@ -304,6 +305,10 @@ if ( ! class_exists( Store::class, false ) ) {
 			$before = $options['beforeIdentity'] ?? null;
 			if ( null !== $before && ! is_callable( $before ) ) {
 				throw new \InvalidArgumentException( 'beforeIdentity must be callable' );
+			}
+			$asset_url = $options['assetUrl'] ?? null;
+			if ( null !== $asset_url && ! is_callable( $asset_url ) ) {
+				throw new \InvalidArgumentException( 'assetUrl must be callable' );
 			}
 			$manifest = Store::manifestFast( $root, $build );
 			$runtime  = $root . '/runtime/' . $manifest['runtime'];
@@ -336,7 +341,7 @@ if ( ! class_exists( Store::class, false ) ) {
 			self::$loaded['identity'] = $identity;
 			$url                      = $options['url'] ?? null;
 			if ( is_string( $url ) && '' !== $url ) {
-				self::mapUrls( $root, rtrim( $url, '/' ) );
+				self::map_urls( $root, $manifest, rtrim( $url, '/' ), $asset_url );
 			}
 			$mount = static function () use ( $runtime, $app, $manifest, $variables, $identity, $before ): void {
 				if ( $identity ) {
@@ -847,18 +852,61 @@ if ( ! class_exists( Store::class, false ) ) {
 			) + \SpacePress\Wp\Runtime::inspect( $drops );
 		}
 
-		/** plugins_url() for files under the store, which lives outside WP_PLUGIN_DIR. */
-		private static function mapUrls( string $root, string $url ): void { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Preserve the existing PHP method name.
-			$prefix = wp_normalize_path( $root ) . '/';
+		/**
+		 * Store directory to compact directory for the selected build's browser files.
+		 * The host decides which files are public. Its optional assetUrl($compact, $store)
+		 * returns the URL it can serve, or null to keep the ordinary store URL. Both
+		 * arguments are relative paths and may name a directory (plugin_dir_url).
+		 *
+		 * @return array<string,string>
+		 */
+		public static function asset_paths( array $manifest ): array {
+			// A URL-safe prefix of the first 96 bits. Keep the rest of the tree
+			// intact so module imports and CSS still resolve relative to their file.
+			$token = static fn ( string $hash ): string => strtr( base64_encode( hex2bin( substr( $hash, 0, 24 ) ) ), '+/', '-_' );
+			$app   = 'app/' . $manifest['app'] . '/plugins/spacepress-app-' . $manifest['name'];
+			$id    = $token( $manifest['app'] );
+			return array(
+				'runtime/' . $manifest['runtime'] => 'r-' . $token( $manifest['runtime'] ),
+				$app . '/sp/app/assets'           => $id . '/assets',
+				$app . '/sp/app/client'           => $id . '/client',
+				$app . '/public'                  => $id . '/public',
+			);
+		}
+
+		/** plugins_url() receives __FILE__ after PHP has resolved any shared store symlinks. */
+		private static function map_urls( string $root, array $manifest, string $url, ?callable $asset_url ): void {
+			$prefixes = array();
+			foreach ( array( 'runtime', 'app' ) as $kind ) {
+				$tree = $kind . '/' . $manifest[ $kind ] . '/';
+				$dir  = $root . '/' . $tree;
+				$real = realpath( $dir );
+
+				$prefixes[ wp_normalize_path( $dir ) ] = $tree;
+				if ( false !== $real ) {
+					$prefixes[ wp_normalize_path( $real ) . '/' ] = $tree;
+				}
+			}
+			$paths = null === $asset_url ? array() : self::asset_paths( $manifest );
 			add_filter(
 				'plugins_url',
-				static function ( string $result, string $path, string $plugin ) use ( $prefix, $url ): string {
+				static function ( string $result, string $path, string $plugin ) use ( $prefixes, $url, $paths, $asset_url ): string {
 					$plugin = wp_normalize_path( $plugin );
-					if ( ! str_starts_with( $plugin, $prefix ) ) {
-						return $result;
+					foreach ( $prefixes as $prefix => $tree ) {
+						if ( ! str_starts_with( $plugin, $prefix ) ) {
+							continue;
+						}
+						$dir      = dirname( $tree . substr( $plugin, strlen( $prefix ) ) );
+						$relative = $dir . ( '' !== $path ? '/' . ltrim( $path, '/' ) : '' );
+						foreach ( $paths as $base => $alias ) {
+							if ( $relative === $base || str_starts_with( $relative, $base . '/' ) ) {
+								$compact = $alias . substr( $relative, strlen( $base ) );
+								return $asset_url( $compact, $relative ) ?? $url . '/' . $relative;
+							}
+						}
+						return $url . '/' . $relative;
 					}
-					$dir = dirname( substr( $plugin, strlen( $prefix ) ) );
-					return $url . '/' . $dir . ( '' !== $path ? '/' . ltrim( $path, '/' ) : '' );
+					return $result;
 				},
 				10,
 				3

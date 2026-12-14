@@ -16,7 +16,7 @@ services:
     tmpfs:
       - /var/lib/mysql
   wordpress:
-    image: ${SP_WP_IMAGE:-wordpress:7.1.0-php8.5-apache}
+    image: ${SP_WP_IMAGE:-wordpress:7.2.0-php8.5-apache}
     depends_on:
       db:
         condition: service_healthy

@@ -4,26 +4,26 @@
   "maintainedBy": "SpacePress (in-tree under runtime/admin/)",
   "historicalOrigin": "Adapted from Automattic CIAB Admin / next-admin (GPL-2.0-or-later); maintained directly in this repository.",
   "wordpressPackages": {
-    "release": "Gutenberg v23.9.0 (2026-08-26 stable npm publish)",
+    "release": "WPDS and its dependencies (2026-12-02 stable npm publish), editor based on Gutenberg v23.9.0 (2026-08-26)",
     "allowPrereleaseCanaries": false,
     "keyPins": {
-      "@wordpress/admin-ui": "2.9.0",
+      "@wordpress/admin-ui": "3.3.0",
       "@wordpress/block-editor": "17.0.0",
-      "@wordpress/components": "40.0.0",
+      "@wordpress/components": "45.1.0",
       "@wordpress/core-data": "7.54.0",
-      "@wordpress/dataviews": "18.1.0",
+      "@wordpress/dataviews": "22.2.0",
       "@wordpress/editor": "14.54.0",
-      "@wordpress/element": "8.6.0",
-      "@wordpress/fields": "0.46.0",
-      "@wordpress/i18n": "6.27.0",
-      "@wordpress/icons": "15.5.0",
-      "@wordpress/route": "0.20.0",
-      "@wordpress/theme": "2.0.0",
-      "@wordpress/ui": "0.21.0"
+      "@wordpress/element": "10.3.0",
+      "@wordpress/fields": "0.53.0",
+      "@wordpress/i18n": "7.3.0",
+      "@wordpress/icons": "21.1.0",
+      "@wordpress/route": "0.27.0",
+      "@wordpress/theme": "5.1.0",
+      "@wordpress/ui": "0.28.0"
     }
   },
-  "workspaceSha256": "075349275e1050dcbc64c7b9e39179cf08f897601246ef0b9e20205cb17aa467",
-  "lockfileSha256": "d29c6fdbac0e4e1d73f2133f883bcbca87214626dec78afce5fb237e21c61927",
+  "workspaceSha256": "98f617b6679efb966341f491c2a15f4f7bb8d4d89838fdce31fc79b067c0ede4",
+  "lockfileSha256": "a9fb54c31950b45c3851e857441a8a26df21f68614f52f10e982be593f1b1f18",
   "privateApiBoundary": {
     "adr": "docs/decisions/2026-12-03-admin-upstream-decoupling.md",
     "unlockedPackages": [

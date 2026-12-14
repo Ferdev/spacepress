@@ -131,12 +131,13 @@ function SiteEditor( {
 		},
 		[ navigate, editLink, requestedEditLink ]
 	);
-	const { page, site, styleRef, focusRef, revisionsRef, styled, setStyled } = usePageCanvas( postType, postId, isPreview );
+	const { page, site, body, setBody, deck, styleRef, focusRef, revisionsRef, styled, setStyled } = usePageCanvas( postType, postId, isPreview );
 	const contentRef = useMergeRefs( [
 		styleRef,
 		focusRef,
 		isPreview ? inertRef : null,
 		iframeBodyRef,
+		setBody,
 	] );
 	const linkRef = useRef< HTMLAnchorElement >( null );
 	const linkProps = useLinkProps( { to: editLink } );
@@ -224,7 +225,7 @@ function SiteEditor( {
 			>
 				{ ! isPreview && (
 					<BackButton>
-						<PageNavigation page={ page } site={ site } styled={ styled } setStyled={ setStyled }>
+						<PageNavigation page={ page } site={ site } body={ body } deck={ deck } styled={ styled } setStyled={ setStyled }>
 							<EditorNavigation to={ backPath( postType, postId, editLink ) } />
 						</PageNavigation>
 					</BackButton>

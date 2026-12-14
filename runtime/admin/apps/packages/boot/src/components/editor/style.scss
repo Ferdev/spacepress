@@ -56,3 +56,58 @@ $header-height: variables.$header-height;
 		display: none;
 	}
 }
+
+.spacepress-section-focus {
+	display: flex;
+	align-items: center;
+	border-inline: 1px solid var( --sp-border );
+	padding-inline: 4px;
+
+	&:dir(rtl) svg { transform: scaleX(-1); }
+}
+
+.spacepress-section-focus__position {
+	font: var( --wpds-typography-font-weight-emphasis ) 13px/32px var( --sp-font-sans );
+	font-variant-numeric: tabular-nums;
+	background: transparent;
+	color: var( --sp-fg );
+	border: none;
+	border-radius: var( --sp-radius-md );
+	padding-inline: 6px;
+	cursor: pointer;
+
+	&:hover, &[aria-pressed="true"] { background: var( --sp-muted-hover ); }
+}
+
+// Give the page controls their own row before they crowd out Save.
+@media (max-width: 1080px) {
+	body.spacepress-admin .editor-header:has(.spacepress-section-focus) {
+		display: grid;
+		grid-template: auto auto / auto 1fr auto;
+		height: auto;
+		gap: 0;
+		padding: 4px;
+
+		.editor-header__toolbar { grid-area: 1 / 1; }
+		.editor-header__center { grid-area: 1 / 2; }
+		.editor-header__settings { grid-area: 1 / 3; }
+		.editor-header__back-button {
+			grid-area: 2 / 1 / 3 / -1;
+			margin: 0;
+			min-width: 0;
+			overflow-x: auto;
+		}
+
+		.spacepress-page-navigation {
+			padding: 4px;
+			width: max-content;
+			margin-inline: auto;
+		}
+
+		@media (max-width: 450px) {
+			.editor-header__center { display: none; }
+			.spacepress-page-navigation { gap: 0; }
+			.spacepress-section-focus { padding: 0; }
+		}
+	}
+}

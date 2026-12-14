@@ -1,15 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import apiFetch from '@wordpress/api-fetch';
-import {
-	Button,
-	Notice,
-	Spinner,
-	TextControl,
-} from '@wordpress/components';
+import { Notice } from '@wordpress/components';
+import { Button, InputControl, Spinner, Tabs } from '@wordpress/ui';
+import { buttonProps, PeopleView } from '@spacepress/admin-ui';
+import '@spacepress/admin-ui/styles.css';
 import { __ } from '@wordpress/i18n';
 import { Page } from '@spacepress-admin/admin-toolkit';
-import { PeopleView } from '@spacepress/admin-ui';
-import '@spacepress/admin-ui/styles.css';
+import { IdentityRows, isRow, type Row } from './identity-rows';
 import { PersonActions, useIdentityPeople } from './people';
 import './style.scss';
 
@@ -20,8 +17,6 @@ type TabKey =
 	| 'sessions'
 	| 'authentication'
 	| 'security-events';
-
-type Row = Record< string, unknown >;
 
 const TABS: Array< { key: TabKey; label: string } > = [
 	{ key: 'people', label: __( 'People', 'spacepress-admin' ) },
@@ -50,24 +45,6 @@ function errorMessage( err: unknown ): string {
 		}
 	}
 	return __( 'Unable to complete request.', 'spacepress-admin' );
-}
-
-function formatTs( value: unknown ): string {
-	if ( value === null || value === undefined || value === '' ) {
-		return '—';
-	}
-	const num = typeof value === 'number' ? value : Number( value );
-	const date =
-		! Number.isNaN( num ) && num > 1_000_000_000
-			? new Date( num > 1e12 ? num : num * 1000 )
-			: new Date( String( value ) );
-	if ( Number.isNaN( date.getTime() ) ) {
-		return String( value );
-	}
-	return new Intl.DateTimeFormat( undefined, {
-		dateStyle: 'medium',
-		timeStyle: 'short',
-	} ).format( date );
 }
 
 async function identityRequest< T = unknown >(
@@ -100,8 +77,13 @@ export default function IdentityStage() {
 	const [ loaded, setLoaded ] = useState< { tab: TabKey; value: unknown } | null >(
 		null
 	);
-	const [ loading, setLoading ] = useState( true );
-	const [ busy, setBusy ] = useState( false );
+	const [ phase, setPhase ] = useState< 'loading' | 'ready' | 'saving' | 'failed' >( 'ready' );
+	const people = useIdentityPeople( tab === 'people' );
+	const loading = tab === 'people' ? people.view.loading : phase === 'loading';
+	const saving = phase === 'saving';
+	const busy = tab === 'people'
+		? saving || loading || Boolean( people.view.error )
+		: phase !== 'ready';
 	const [ error, setError ] = useState( '' );
 	const [ notice, setNotice ] = useState( '' );
 	const [ revision, setRevision ] = useState( 0 );
@@ -110,16 +92,18 @@ export default function IdentityStage() {
 	const [ appName, setAppName ] = useState( '' );
 	const [ appRedirect, setAppRedirect ] = useState( '' );
 	const [ appOrigin, setAppOrigin ] = useState( '' );
-	const [ createdSecret, setCreatedSecret ] = useState< string | null >( null );
+	const attempts = useRef( new Map< string, string >() );
 
-	const people = useIdentityPeople( tab === 'people' );
-	const reload = () => {
+	function reload() {
 		if ( tab === 'people' ) {
 			people.refresh();
-		} else {
-			setRevision( ( r ) => r + 1 );
+			setPhase( 'ready' );
+			return;
 		}
-	};
+		// Keep actions locked until the refreshed rows replace the previous ones.
+		setPhase( 'loading' );
+		setRevision( ( r ) => r + 1 );
+	}
 
 	useEffect( () => {
 		setError( '' );
@@ -128,20 +112,18 @@ export default function IdentityStage() {
 			return;
 		}
 		let active = true;
-		setLoading( true );
 		setLoaded( ( prev ) => ( prev?.tab === tab ? prev : null ) );
 		identityRequest( tab )
 			.then( ( res ) => {
 				if ( active ) {
 					setLoaded( { tab, value: res } );
-					setLoading( false );
+					setPhase( 'ready' );
 				}
 			} )
 			.catch( ( err: unknown ) => {
 				if ( active ) {
-					setLoaded( null );
 					setError( errorMessage( err ) );
-					setLoading( false );
+					setPhase( 'failed' );
 				}
 			} );
 		return () => {
@@ -153,7 +135,10 @@ export default function IdentityStage() {
 		fn: () => Promise< unknown >,
 		successMessage: string
 	) => {
-		setBusy( true );
+		if ( busy ) {
+			return;
+		}
+		setPhase( 'saving' );
 		setError( '' );
 		setNotice( '' );
 		try {
@@ -162,8 +147,7 @@ export default function IdentityStage() {
 			reload();
 		} catch ( err: unknown ) {
 			setError( errorMessage( err ) );
-		} finally {
-			setBusy( false );
+			setPhase( 'ready' );
 		}
 	};
 
@@ -175,14 +159,14 @@ export default function IdentityStage() {
 					renderActions={ ( person ) => (
 						<PersonActions
 							user={ people.users.get( person.id ) }
-							busy={ busy || people.view.loading }
+							busy={ busy }
 							run={ runMutation }
 						/>
 					) }
 				/>
 			);
 		}
-		if ( loading ) {
+		if ( loading && loaded?.tab !== tab ) {
 			return (
 				<div className="sp-identity-loading">
 					<Spinner />
@@ -195,69 +179,37 @@ export default function IdentityStage() {
 		}
 		const data = loaded.value;
 
-		if ( tab === 'organizations' ) {
-			const rows = Array.isArray( data ) ? ( data as Row[] ) : [];
-			return (
-				<div className="sp-identity-table-wrap">
-					<table className="sp-identity-table">
-						<thead>
-							<tr>
-								<th>{ __( 'Name', 'spacepress-admin' ) }</th>
-								<th>{ __( 'Slug', 'spacepress-admin' ) }</th>
-								<th>{ __( 'Created', 'spacepress-admin' ) }</th>
-							</tr>
-						</thead>
-						<tbody>
-							{ rows.length === 0 ? (
-								<tr>
-									<td colSpan={ 3 } className="sp-identity-muted">
-										{ __( 'No organizations yet.', 'spacepress-admin' ) }
-									</td>
-								</tr>
-							) : (
-								rows.map( ( org, idx ) => (
-									<tr key={ String( org.id ?? idx ) }>
-										<td>
-											<strong>{ String( org.name ?? '—' ) }</strong>
-										</td>
-										<td className="sp-identity-code">
-											{ String( org.slug ?? org.id ?? '—' ) }
-										</td>
-										<td>{ formatTs( org.created_at ) }</td>
-									</tr>
-								) )
-							) }
-						</tbody>
-					</table>
-				</div>
-			);
-		}
+		const rows = Array.isArray( data ) ? data.filter( isRow ) : [];
 
+		if ( tab === 'organizations' || tab === 'security-events' ) {
+			return <IdentityRows section={ tab } rows={ rows } loading={ loading } />;
+		}
 		if ( tab === 'applications' ) {
-			const rows = Array.isArray( data ) ? ( data as Row[] ) : [];
+			const application = {
+				name: appName.trim(),
+				redirect_uri: appRedirect.trim(),
+				origin: appOrigin.trim(),
+			};
+			const disabled = busy || ! application.name || ! application.redirect_uri || ! application.origin;
 			return (
 				<>
 					<form
 						className="sp-identity-card"
 						onSubmit={ ( e ) => {
 							e.preventDefault();
-							if ( ! appName.trim() || ! appRedirect.trim() || ! appOrigin.trim() ) {
+							if ( disabled ) {
 								return;
 							}
 							void runMutation( async () => {
-								const created = await identityRequest< Row >(
-									'applications',
-									'POST',
-									{
-										name: appName.trim(),
-										redirect_uri: appRedirect.trim(),
-										origin: appOrigin.trim(),
-										idempotency_key: randomIdempotencyKey(),
-									}
-								);
-								if ( created && typeof created.client_secret === 'string' ) {
-									setCreatedSecret( created.client_secret );
-								}
+								// The server may have registered the application before a response was lost.
+								const payload = JSON.stringify( application );
+								const key = attempts.current.get( payload ) ?? randomIdempotencyKey();
+								attempts.current.set( payload, key );
+								await identityRequest( 'applications', 'POST', {
+									...application,
+									idempotency_key: key,
+								} );
+								attempts.current.clear();
 								setAppName( '' );
 								setAppRedirect( '' );
 								setAppOrigin( '' );
@@ -266,371 +218,235 @@ export default function IdentityStage() {
 					>
 						<h3>{ __( 'Register OAuth Application', 'spacepress-admin' ) }</h3>
 						<div className="sp-identity-form-grid">
-							<TextControl
+							<InputControl
+								className="sp-ui-field"
 								label={ __( 'Name', 'spacepress-admin' ) }
+								disabled={ saving }
 								value={ appName }
-								onChange={ setAppName }
+								onValueChange={ setAppName }
 								placeholder="My Client App"
 							/>
-							<TextControl
+							<InputControl
+								className="sp-ui-field"
 								label={ __( 'Redirect URI', 'spacepress-admin' ) }
+								disabled={ saving }
 								value={ appRedirect }
-								onChange={ setAppRedirect }
+								onValueChange={ setAppRedirect }
 								placeholder="https://app.example.com/callback"
 							/>
-							<TextControl
+							<InputControl
+								className="sp-ui-field"
 								label={ __( 'Allowed Origin', 'spacepress-admin' ) }
+								disabled={ saving }
 								value={ appOrigin }
-								onChange={ setAppOrigin }
+								onValueChange={ setAppOrigin }
 								placeholder="https://app.example.com"
 							/>
 							<Button
 								type="submit"
-								variant="primary"
-								disabled={
-									busy ||
-									! appName.trim() ||
-									! appRedirect.trim() ||
-									! appOrigin.trim()
-								}
+								{ ...buttonProps( 'primary' ) }
+								disabled={ disabled }
 							>
 								{ __( 'Add Application', 'spacepress-admin' ) }
 							</Button>
 						</div>
-						{ createdSecret && (
-							<Notice
-								status="warning"
-								isDismissible
-								onRemove={ () => setCreatedSecret( null ) }
-							>
-								<strong>{ __( 'Client secret (shown once):', 'spacepress-admin' ) }</strong>{ ' ' }
-								<code className="sp-identity-code">{ createdSecret }</code>
-							</Notice>
-						) }
 					</form>
 
-					<div className="sp-identity-table-wrap">
-						<table className="sp-identity-table">
-							<thead>
-								<tr>
-									<th>{ __( 'Name', 'spacepress-admin' ) }</th>
-									<th>{ __( 'Client ID', 'spacepress-admin' ) }</th>
-									<th>{ __( 'Origin', 'spacepress-admin' ) }</th>
-									<th>{ __( 'Status', 'spacepress-admin' ) }</th>
-									<th>{ __( 'Actions', 'spacepress-admin' ) }</th>
-								</tr>
-							</thead>
-							<tbody>
-								{ rows.length === 0 ? (
-									<tr>
-										<td colSpan={ 5 } className="sp-identity-muted">
-											{ __( 'No OAuth applications registered.', 'spacepress-admin' ) }
-										</td>
-									</tr>
-								) : (
-									rows.map( ( app ) => {
-										const id = String( app.id ?? '' );
-										const enabled =
-											app.enabled === true ||
-											app.enabled === 1 ||
-											app.enabled === '1';
-										return (
-											<tr key={ id }>
-												<td>
-													<strong>{ String( app.name ?? '—' ) }</strong>
-												</td>
-												<td className="sp-identity-code">{ id }</td>
-												<td className="sp-identity-code">
-													{ String( app.origin ?? '—' ) }
-												</td>
-												<td>
-													<span
-														className={ `sp-identity-badge ${
-															enabled ? 'is-success' : 'is-warning'
-														}` }
-													>
-														{ enabled
-															? __( 'Enabled', 'spacepress-admin' )
-															: __( 'Disabled', 'spacepress-admin' ) }
-													</span>
-												</td>
-												<td>
-													<Button
-														variant="secondary"
-														size="small"
-														disabled={ busy }
-														onClick={ () =>
-															void runMutation(
-																() =>
-																	identityRequest(
-																		'applications/status',
-																		'POST',
-																		{ id, enabled: ! enabled }
-																	),
-																enabled
-																	? __( 'Application disabled.', 'spacepress-admin' )
-																	: __( 'Application enabled.', 'spacepress-admin' )
-															)
-														}
-													>
-														{ enabled
-															? __( 'Disable', 'spacepress-admin' )
-															: __( 'Enable', 'spacepress-admin' ) }
-													</Button>
-												</td>
-											</tr>
-										);
-									} )
-								) }
-							</tbody>
-						</table>
-					</div>
+					<IdentityRows section={ tab } rows={ rows } loading={ loading } actions={ [ {
+						id: 'status',
+						label: ( items ) => Number( items[ 0 ]?.enabled ) === 1
+							? __( 'Disable application', 'spacepress-admin' )
+							: __( 'Enable application', 'spacepress-admin' ),
+						isEligible: () => ! busy,
+						callback: ( [ item ] ) => {
+							const enabled = Number( item.enabled ) !== 1;
+							void runMutation(
+								() => identityRequest( 'applications/status', 'POST', { id: String( item.id ), enabled } ),
+								enabled
+									? __( 'Application enabled.', 'spacepress-admin' )
+									: __( 'Application disabled.', 'spacepress-admin' )
+							);
+						},
+					} ] } />
 				</>
 			);
 		}
 
 		if ( tab === 'sessions' ) {
-			const rows = Array.isArray( data ) ? ( data as Row[] ) : [];
 			return (
-				<div className="sp-identity-table-wrap">
-					<table className="sp-identity-table">
-						<thead>
-							<tr>
-								<th>{ __( 'Session', 'spacepress-admin' ) }</th>
-								<th>{ __( 'User ID', 'spacepress-admin' ) }</th>
-								<th>{ __( 'Created', 'spacepress-admin' ) }</th>
-								<th>{ __( 'Expires', 'spacepress-admin' ) }</th>
-								<th>{ __( 'Status', 'spacepress-admin' ) }</th>
-								<th>{ __( 'Actions', 'spacepress-admin' ) }</th>
-							</tr>
-						</thead>
-						<tbody>
-							{ rows.length === 0 ? (
-								<tr>
-									<td colSpan={ 6 } className="sp-identity-muted">
-										{ __( 'No sessions recorded.', 'spacepress-admin' ) }
-									</td>
-								</tr>
-							) : (
-								rows.map( ( s ) => {
-									const id = String( s.id ?? '' );
-									const userId = String( s.wp_user_id ?? '' );
-									const revoked = Boolean( s.revoked_at );
-									return (
-										<tr key={ id }>
-											<td>
-												<strong>{ String( s.label || id.slice( 0, 12 ) ) }</strong>
-											</td>
-											<td>#{ userId }</td>
-											<td>{ formatTs( s.created_at ) }</td>
-											<td>{ formatTs( s.expires_at ) }</td>
-											<td>
-												<span
-													className={ `sp-identity-badge ${
-														revoked ? 'is-error' : 'is-success'
-													}` }
-												>
-													{ revoked
-														? __( 'Revoked', 'spacepress-admin' )
-														: __( 'Active', 'spacepress-admin' ) }
-												</span>
-											</td>
-											<td>
-												{ ! revoked && (
-													<Button
-														variant="secondary"
-														size="small"
-														isDestructive
-														disabled={ busy }
-														onClick={ () =>
-															void runMutation(
-																() =>
-																	identityRequest(
-																		'sessions/revoke',
-																		'POST',
-																		{ user_id: userId, id }
-																	),
-																__( 'Session revoked.', 'spacepress-admin' )
-															)
-														}
-													>
-														{ __( 'Revoke', 'spacepress-admin' ) }
-													</Button>
-												) }
-											</td>
-										</tr>
-									);
-								} )
-							) }
-						</tbody>
-					</table>
-				</div>
+				<IdentityRows section={ tab } rows={ rows } loading={ loading } actions={ [ {
+					id: 'revoke',
+					label: __( 'Revoke session', 'spacepress-admin' ),
+					isEligible: ( item ) => ! busy && ! item.revoked_at,
+					callback: ( [ item ] ) => {
+						void runMutation(
+							() => identityRequest( 'sessions/revoke', 'POST', {
+								user_id: String( item.wp_user_id ),
+								id: String( item.id ),
+							} ),
+							__( 'Session revoked.', 'spacepress-admin' )
+						);
+					},
+				} ] } />
 			);
 		}
 
-		if ( tab === 'authentication' ) {
-			const auth =
-				data && typeof data === 'object' ? ( data as Row ) : {};
-			const providers = Array.isArray( auth.providers )
-				? auth.providers.map( String )
-				: [];
-			const callbacks =
-				auth.callbacks && typeof auth.callbacks === 'object'
-					? ( auth.callbacks as Record< string, unknown > )
-					: {};
-			const keysObj =
-				auth.keys && typeof auth.keys === 'object'
-					? ( auth.keys as { keys?: Row[] } )
-					: {};
-			const jwks = Array.isArray( keysObj.keys ) ? keysObj.keys : [];
-			return (
-				<>
-					<div className="sp-identity-card">
-						<h3>{ __( 'Sign-in Providers', 'spacepress-admin' ) }</h3>
-						{ providers.length === 0 ? (
-							<p className="sp-identity-muted">
-								{ __( 'Email & password sign-in active. No external OAuth providers configured.', 'spacepress-admin' ) }
-							</p>
-						) : (
-							<table className="sp-identity-table">
-								<thead>
-									<tr>
-										<th>{ __( 'Provider', 'spacepress-admin' ) }</th>
-										<th>{ __( 'Redirect URI', 'spacepress-admin' ) }</th>
-									</tr>
-								</thead>
-								<tbody>
-									{ providers.map( ( p ) => (
-										<tr key={ p }>
-											<td>
-												<span className="sp-identity-badge is-success">
-													{ p }
-												</span>
-											</td>
-											<td className="sp-identity-code">
-												{ String( callbacks[ p ] ?? '—' ) }
-											</td>
-										</tr>
-									) ) }
-								</tbody>
-							</table>
-						) }
-						<p className="sp-identity-muted">
-							{ __(
-								'Add Google with SP_IDENTITY_GOOGLE_CLIENT_ID and SP_IDENTITY_GOOGLE_CLIENT_SECRET, or an OpenID Connect provider with discovery and a UserInfo endpoint (Okta, Auth0, Microsoft Entra ID, Keycloak) with SP_IDENTITY_OIDC_ISSUER, SP_IDENTITY_OIDC_CLIENT_ID, SP_IDENTITY_OIDC_CLIENT_SECRET and SP_IDENTITY_OIDC_NAME. Register the redirect URI shown with the provider.',
-								'spacepress-admin'
-							) }
-						</p>
-					</div>
-					<div className="sp-identity-card">
-						<div className="sp-identity-toolbar">
-							<h3>{ __( 'Signing Keys (JWKS)', 'spacepress-admin' ) }</h3>
-							<Button
-								variant="secondary"
-								disabled={ busy }
-								onClick={ () =>
-									void runMutation(
-										() => identityRequest( 'keys/rotate', 'POST' ),
-										__( 'Signing keys rotated.', 'spacepress-admin' )
-									)
-								}
-							>
-								{ __( 'Rotate Keys', 'spacepress-admin' ) }
-							</Button>
-						</div>
-						<p className="sp-identity-muted">
-							{ jwks.length } { __( 'active signing key(s).', 'spacepress-admin' ) }
-						</p>
-						{ jwks.map( ( k, idx ) => (
-							<div key={ String( k.kid ?? idx ) } className="sp-identity-code">
-								kid: { String( k.kid ?? '—' ) } ({ String( k.alg ?? k.kty ?? '' ) })
-							</div>
-						) ) }
-					</div>
-				</>
-			);
-		}
-
-		// security-events
-		const events = Array.isArray( data ) ? ( data as Row[] ) : [];
+		const auth = isRow( data ) ? data : {};
+		const providers = Array.isArray( auth.providers )
+			? auth.providers.map( String )
+			: [];
+		const callbacks =
+			auth.callbacks && typeof auth.callbacks === 'object'
+				? ( auth.callbacks as Record< string, unknown > )
+				: {};
+		const keysObj =
+			auth.keys && typeof auth.keys === 'object'
+				? ( auth.keys as { keys?: Row[] } )
+				: {};
+		const jwks = Array.isArray( keysObj.keys ) ? keysObj.keys : [];
 		return (
-			<div className="sp-identity-table-wrap">
-				<table className="sp-identity-table">
-					<thead>
-						<tr>
-							<th>{ __( 'Event', 'spacepress-admin' ) }</th>
-							<th>{ __( 'User ID', 'spacepress-admin' ) }</th>
-							<th>{ __( 'Time', 'spacepress-admin' ) }</th>
-						</tr>
-					</thead>
-					<tbody>
-						{ events.length === 0 ? (
-							<tr>
-								<td colSpan={ 3 } className="sp-identity-muted">
-									{ __( 'No security events recorded.', 'spacepress-admin' ) }
-								</td>
-							</tr>
-						) : (
-							events.map( ( ev, idx ) => (
-								<tr key={ String( ev.id ?? idx ) }>
-									<td className="sp-identity-code">
-										{ String( ev.kind ?? ev.event ?? ev.type ?? '—' ) }
-									</td>
-									<td>{ ev.wp_user_id ? `#${ String( ev.wp_user_id ) }` : '—' }</td>
-									<td>{ formatTs( ev.created_at ?? ev.occurred_at ) }</td>
+			<>
+				<div className="sp-identity-card">
+					<h3>{ __( 'Sign-in Providers', 'spacepress-admin' ) }</h3>
+					{ providers.length === 0 ? (
+						<p className="sp-identity-muted">
+							{ __( 'Email & password sign-in active. No external OAuth providers configured.', 'spacepress-admin' ) }
+						</p>
+					) : (
+						<table className="sp-identity-table">
+							<thead>
+								<tr>
+									<th>{ __( 'Provider', 'spacepress-admin' ) }</th>
+									<th>{ __( 'Redirect URI', 'spacepress-admin' ) }</th>
 								</tr>
-							) )
+							</thead>
+							<tbody>
+								{ providers.map( ( p ) => (
+									<tr key={ p }>
+										<td>
+											<span className="sp-identity-badge is-success">
+												{ p }
+											</span>
+										</td>
+										<td className="sp-identity-code">
+											{ String( callbacks[ p ] ?? '—' ) }
+										</td>
+									</tr>
+								) ) }
+							</tbody>
+						</table>
+					) }
+					<p className="sp-identity-muted">
+						{ __(
+							'Add Google with SP_IDENTITY_GOOGLE_CLIENT_ID and SP_IDENTITY_GOOGLE_CLIENT_SECRET, or an OpenID Connect provider with discovery and a UserInfo endpoint (Okta, Auth0, Microsoft Entra ID, Keycloak) with SP_IDENTITY_OIDC_ISSUER, SP_IDENTITY_OIDC_CLIENT_ID, SP_IDENTITY_OIDC_CLIENT_SECRET and SP_IDENTITY_OIDC_NAME. Register the redirect URI shown with the provider.',
+							'spacepress-admin'
 						) }
-					</tbody>
-				</table>
-			</div>
+					</p>
+				</div>
+				<div className="sp-identity-card">
+					<div className="sp-identity-toolbar">
+						<h3>{ __( 'Signing Keys (JWKS)', 'spacepress-admin' ) }</h3>
+						<Button
+							{ ...buttonProps( 'secondary' ) }
+							disabled={ busy }
+							loading={ saving }
+							loadingAnnouncement={ __( 'Rotating keys…', 'spacepress-admin' ) }
+							onClick={ () =>
+								void runMutation(
+									() => identityRequest( 'keys/rotate', 'POST' ),
+									__( 'Signing keys rotated.', 'spacepress-admin' )
+								)
+							}
+						>
+							{ __( 'Rotate Keys', 'spacepress-admin' ) }
+						</Button>
+					</div>
+					<p className="sp-identity-muted">
+						{ jwks.length } { __( 'active signing key(s).', 'spacepress-admin' ) }
+					</p>
+					{ jwks.map( ( k, idx ) => (
+						<div key={ String( k.kid ?? idx ) } className="sp-identity-code">
+							kid: { String( k.kid ?? '—' ) } ({ String( k.alg ?? k.kty ?? '' ) })
+						</div>
+					) ) }
+				</div>
+			</>
 		);
 	};
 
 	const tabBar = (
-		<div className="sp-identity-tabs" role="tablist">
+		<Tabs.List
+			className="sp-identity-tabs"
+			aria-label={ __( 'Identity & Auth', 'spacepress-admin' ) }
+		>
 			{ TABS.map( ( item ) => (
-				<button
+				<Tabs.Tab
 					key={ item.key }
-					type="button"
-					role="tab"
-					aria-selected={ tab === item.key }
-					className={ `sp-identity-tab${ tab === item.key ? ' is-active' : '' }` }
-					onClick={ () => setTab( item.key ) }
+					value={ item.key }
+					className="sp-ui-tab"
+					disabled={ saving && item.key !== tab }
 				>
 					{ item.label }
-				</button>
+				</Tabs.Tab>
 			) ) }
-		</div>
+		</Tabs.List>
 	);
 
 	return (
-		<Page
-			title={ __( 'Identity & Auth', 'spacepress-admin' ) }
-			subTitle={ __(
-				'Accounts, organizations, OAuth applications, sessions, and security logs.',
-				'spacepress-admin'
-			) }
-			tabs={ tabBar }
-			actions={
-				<Button variant="secondary" size="compact" onClick={ reload }>
-					{ __( 'Refresh', 'spacepress-admin' ) }
-				</Button>
-			}
+		<Tabs.Root
+			className="sp-identity"
+			value={ tab }
+			onValueChange={ ( value ) => {
+				const next = TABS.find( ( item ) => item.key === value );
+				if ( next && next.key !== tab && ! saving ) {
+					setNotice( '' );
+					setPhase( next.key === 'people' ? 'ready' : 'loading' );
+					setTab( next.key );
+				}
+			} }
 		>
-			<div className="sp-identity-body">
-				{ error && (
-					<Notice status="error" isDismissible onRemove={ () => setError( '' ) }>
-						{ error }
-					</Notice>
+			<Page
+				title={ __( 'Identity & Auth', 'spacepress-admin' ) }
+				subTitle={ __(
+					'Accounts, organizations, OAuth applications, sessions, and security logs.',
+					'spacepress-admin'
 				) }
-				{ notice && (
-					<Notice status="success" isDismissible onRemove={ () => setNotice( '' ) }>
-						{ notice }
-					</Notice>
-				) }
-				{ renderBody() }
-			</div>
-		</Page>
+				tabs={ tabBar }
+				actions={
+					<Button
+						{ ...buttonProps( 'secondary', 'compact' ) }
+						disabled={ loading || saving }
+						loading={ loading && loaded?.tab === tab }
+						loadingAnnouncement={ __( 'Refreshing…', 'spacepress-admin' ) }
+						onClick={ reload }
+					>
+						{ __( 'Refresh', 'spacepress-admin' ) }
+					</Button>
+				}
+			>
+				{ TABS.map( ( item ) => (
+					<Tabs.Panel key={ item.key } value={ item.key }>
+						{ tab === item.key && (
+							<div className="sp-identity-body">
+								{ error && (
+									<Notice status="error" isDismissible={ phase !== 'failed' } onRemove={ () => setError( '' ) }>
+										{ error }
+										{ phase === 'failed' && loaded?.tab === tab && (
+											<p>{ __( 'Showing previous data. Select Refresh to try again.', 'spacepress-admin' ) }</p>
+										) }
+									</Notice>
+								) }
+								{ notice && (
+									<Notice status="success" isDismissible onRemove={ () => setNotice( '' ) }>
+										{ notice }
+									</Notice>
+								) }
+								{ renderBody() }
+							</div>
+						) }
+					</Tabs.Panel>
+				) ) }
+			</Page>
+		</Tabs.Root>
 	);
 }

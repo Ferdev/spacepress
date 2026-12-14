@@ -192,7 +192,7 @@ declare(strict_types=1);
 			$GLOBALS['wp_filter']['wp_hash_password_options'] = $hashOptions;
 		}
 	}
-	$assert( str_starts_with( $wordpressHash, '$wp$2y$' ) && wp_check_password( $legacyPassword, $wordpressHash ), 'WordPress 7.1 produces a supported SHA-384-prefixed bcrypt credential at its default cost' );
+	$assert( str_starts_with( $wordpressHash, '$wp$2y$' ) && wp_check_password( $legacyPassword, $wordpressHash ), 'WordPress produces a supported SHA-384-prefixed bcrypt credential at its default cost' );
 	$legacyUsers  = array();
 	$legacyHashes = array(
 		md5( $legacyPassword ),
