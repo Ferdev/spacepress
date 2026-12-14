@@ -8,6 +8,7 @@
 
 use SpacePress\Wp\AppRouter;
 use SpacePress\Wp\Editing;
+use SpacePress\Wp\RevisionVersions;
 
 /** Translate a browser pathname to the local path expected by editing-describe. */
 function sp_admin_app_path( string $path ): ?string {
@@ -54,8 +55,14 @@ function sp_admin_inplace_request(): ?array {
 
 /** Resolve each editor independently, including navigation within the admin app. */
 function sp_admin_page_canvas( WP_REST_Request $request ): WP_REST_Response {
-	$id     = (int) $request['id'];
-	$type   = get_post_type( $id );
+	$id      = (int) $request['id'];
+	$type    = get_post_type( $id );
+	$version = class_exists( RevisionVersions::class ) && post_type_supports( $type, 'revisions' ) ? RevisionVersions::current() : null;
+	if ( null !== $version && '1' === $request->get_param( 'history' ) ) {
+		$response = new WP_REST_Response( RevisionVersions::recent( get_post( $id ) ) );
+		$response->header( 'Cache-Control', 'private, no-store' );
+		return $response;
+	}
 	$router = AppRouter::instance();
 	$path   = 'page' === $type && method_exists( AppRouter::class, 'page_layout_path' ) ? $router?->page_layout_path( $id ) : null;
 	if ( null === $path && is_callable( array( Editing::class, 'describe' ) ) ) {
@@ -79,6 +86,7 @@ function sp_admin_page_canvas( WP_REST_Request $request ): WP_REST_Response {
 	}
 	$response = new WP_REST_Response(
 		array(
+			'versionId'   => $version,
 			'postId'      => (string) $id,
 			'postType'    => $type,
 			'layout'      => $layout,

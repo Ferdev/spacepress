@@ -25,6 +25,22 @@ Configure TSX to use `@spacepress/blocks` in `tsconfig.json`:
 }
 ```
 
+## Start an editable SpacePress project
+
+Run the importer on trusted browser source. It reads one entry and creates a new project directory. The source stays untouched. Preview the field count and warnings with `--dry-run`.
+
+```bash
+spacepress-blocks editable public/index.html --assets public --dry-run
+spacepress-blocks editable public/index.html --assets public --out site
+spacepress-blocks editable src/Report.tsx --out report
+```
+
+For HTML, each direct child of the main element becomes a block. Without a single top-level main, the importer uses the body. The layout keeps surrounding navigation and page styles. Supply only a public directory to `--assets`. Its web files can be served to visitors. Check warnings for unsupported elements, external styles and scripts. Inline handlers and inline scripts are omitted.
+
+For JSX and TSX, choose a synchronous default page function without parameters. The importer keeps its hook tree together as a React island. It moves literal copy, common image and link attributes and simple mapped lists into typed props. Computed expressions, shared lists, identifiers and handlers stay in code. Relative modules must be browser files under the entry directory. Install the generated project's React dependencies and any listed third-party packages before building. Framework loaders and server components require an adapter.
+
+Run `spacepress dev` in the new directory. Edit the page in Gutenberg and use `spacepress sync` to bring saved edits back to `sp/app/page.md`. Review the changes before publishing. The importer does not rewrite the original application.
+
 ## Authoring Blocks in TSX
 
 Standard HTML elements map directly to WordPress core blocks (for example `<p>` → `core/paragraph`, `<h2>` → `core/heading`, `<ul>` → `core/list`). Use `blockComponent()` for typed block wrappers or `<Block />` as an escape hatch for any registered or third-party block:

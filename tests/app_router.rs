@@ -998,6 +998,7 @@ fn page_md_is_a_wordpress_page() {
         .as_array()
         .unwrap();
     assert!(revisions.iter().any(|r| r["id"] == seen["history original"]));
+    assert_eq!(revisions[0]["versionId"], "build-A");
     assert!(!revisions.iter().any(|r| r["id"] == seen["history autosave"]));
     assert_eq!(seen["history dates"].as_array().unwrap().len(), 5);
     assert_eq!(

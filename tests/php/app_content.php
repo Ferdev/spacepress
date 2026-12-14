@@ -239,6 +239,7 @@ $guide = (int) $out['guide stored']['id'];
 // The first autosave is a private working copy. It cannot replace the original in revision history.
 require_once ABSPATH . 'wp-admin/includes/post.php';
 $site->actAs( 'chief' );
+$GLOBALS['SPACEFAST_SPACEPRESS_CONTEXT']['version_id'] = 'build-A';
 $autosave = wp_create_post_autosave(
 	array(
 		'post_ID'      => $guide,
@@ -253,6 +254,10 @@ if ( ! is_int( $autosave ) || wp_is_post_autosave( $autosave ) !== $guide ) {
 // Literal Markdown inside a serialized group would become a paragraph on the next build.
 $literal = "<!-- wp:group -->\n<div class=\"wp-block-group\">\n\n**Literal**\n\n</div>\n<!-- /wp:group -->";
 $edit( 'chief', array( 'ID' => $guide, 'post_content' => $literal ) );
+unset( $GLOBALS['SPACEFAST_SPACEPRESS_CONTEXT']['version_id'] );
+if ( get_post_meta( $guide, '_sp_spacefast_version', true ) || get_post_meta( $autosave, '_sp_spacefast_version', true ) ) {
+	throw new RuntimeException( 'Only saved revisions carry the serving build.' );
+}
 $originals = array_filter(
 	wp_get_post_revisions( $guide ),
 	static fn ( WP_Post $revision ): bool => ! wp_is_post_autosave( $revision ) && $revision->post_content === $source['content']

@@ -20,6 +20,10 @@ const PACKAGE: &[(&str, &str)] = &[
         include_str!("../packages/frontend/package-lock.json"),
     ),
     ("src/index.mjs", include_str!("../packages/frontend/src/index.mjs")),
+    (
+        "src/react-fields.mjs",
+        include_str!("../packages/frontend/src/react-fields.mjs"),
+    ),
     ("src/index.d.ts", include_str!("../packages/frontend/src/index.d.ts")),
     ("app.mjs", include_str!("../types/spacepress/stubs/app.mjs")),
     ("ui/index.mjs", include_str!("../packages/ui/src/index.mjs")),

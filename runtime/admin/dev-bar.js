@@ -52,7 +52,16 @@
 			window.removeEventListener( 'message', receive );
 			dialog.close();
 			dialog.remove();
-			location.reload();
+			// A presentation can use pushState for a slide that has no server
+			// route. Reload the document we edited and restore its active slide.
+			const back = new URL( url.searchParams.get( 'return' ) || '/', location.origin );
+			const slide = document.querySelector( '.slide.is-active[data-slug]' );
+			if ( slide && back.origin === location.origin && back.pathname !== location.pathname ) {
+				back.hash = slide.dataset.slug;
+				location.replace( back.href );
+			} else {
+				location.reload();
+			}
 		}
 		function receive( event ) {
 			if ( event.source !== frame.contentWindow || event.origin !== location.origin ) return;

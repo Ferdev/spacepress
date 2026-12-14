@@ -425,6 +425,8 @@ pub struct Program {
     /// `sp/app/`: the route table, and each route file's module by its path relative to `sp/`.
     pub app: crate::app::Table,
     pub app_files: Vec<(String, usize)>,
+    /// Normalized Markdown read once for block discovery and content compilation.
+    pub(crate) page_sources: HashMap<String, String>,
     /// `emails/` templates by their app-relative path (`emails/welcome.tsx`), outside
     /// underscore-prefixed folders, which hold shared parts.
     pub emails: Vec<(String, usize)>,
@@ -864,6 +866,7 @@ pub fn react_island_inputs(project: &Path) -> std::result::Result<Vec<ReactIslan
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "app".into());
     let app_name = extract_app_name(&program, &default_name);
+    let tags = crate::content_blocks::page_tags(&program);
     let mut inputs = Vec::new();
     let mut targets: HashMap<(usize, String), String> = HashMap::new();
     let mut seen_ids = std::collections::HashSet::new();
@@ -877,6 +880,7 @@ pub fn react_island_inputs(project: &Path) -> std::result::Result<Vec<ReactIslan
         };
         let source = rel.to_string_lossy().replace('\\', "/");
         let mut block_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut explicit_blocks = false;
         let mut loading: Option<String> = None;
         let mut ssr_enabled = true;
         let mut local_inits: HashMap<&str, &Expr> = HashMap::new();
@@ -921,6 +925,7 @@ pub fn react_island_inputs(project: &Path) -> std::result::Result<Vec<ReactIslan
             let resolved = resolve_local(init, &local_inits);
             match name.as_str() {
                 "blocks" => {
+                    explicit_blocks = true;
                     if let ExprKind::Array(elems) = &resolved.kind {
                         for el in elems {
                             if let ArrEl::Item(item) = el
@@ -974,7 +979,10 @@ pub fn react_island_inputs(project: &Path) -> std::result::Result<Vec<ReactIslan
                 id = format!("island-{base_slug}-{suffix}");
                 suffix += 1;
             }
-            let is_block = block_names.contains(&display_name);
+            let is_block = block_names.contains(&display_name)
+                || (!explicit_blocks
+                    && tags.contains(display_name.as_str())
+                    && program.components.iter().any(|(_, id)| *id == module.id));
             let block_name = is_block.then(|| format!("{app_name}/{}", crate::content_blocks::kebab(&display_name)));
             if ssr_enabled {
                 targets.insert((module.id, export_key.clone()), namespace.clone());
@@ -1150,6 +1158,7 @@ fn load_with_styles(fs: Rc<dyn Fs>, entry: &Path, discover_styles: bool) -> std:
         components: Vec::new(),
         app: crate::app::Table::default(),
         app_files: Vec::new(),
+        page_sources: HashMap::new(),
         emails: Vec::new(),
         assets: HashMap::new(),
     };
@@ -1273,6 +1282,20 @@ fn load_with_styles(fs: Rc<dyn Fs>, entry: &Path, discover_styles: bool) -> std:
                 {
                     Ok(module) => program.app_files.push((relative, module)),
                     Err(d) => diagnostics.push(d.phase(diag::Code::Import)),
+                }
+            }
+            for route in &table.routes {
+                if route.file.ends_with(crate::content_page::FILE) {
+                    match scoped.read_to_string(&sp_dir.join(&route.file)) {
+                        Ok(text) => {
+                            program
+                                .page_sources
+                                .insert(route.file.clone(), text.replace("\r\n", "\n"));
+                        }
+                        Err(e) => diagnostics.push(
+                            Diag::new(Span::NONE, format!("can't read {}: {e}", route.file)).phase(diag::Code::Schema),
+                        ),
+                    }
                 }
             }
             program.app = table;

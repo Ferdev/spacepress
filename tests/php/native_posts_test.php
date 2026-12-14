@@ -267,6 +267,59 @@ check( 'a visitor with a valid cookie reads the body on core’s route', 200 ===
 [$status, $body] = $read( $zero );
 check( 'WordPress treats an exact password of "0" as public', 200 === $status && str_contains( $body, 'Zero body' ), array( $status, $body ) );
 
+// Bindings read the post supplied by core. No field value travels in the block or editor script.
+$bound = static function ( int $id, string $key, array $context = array(), array $args = array() ): string {
+	$binding = array( 'source' => 'spacepress/field', 'args' => array( 'key' => $key ) + $args );
+	$attrs   = array( 'metadata' => array( 'bindings' => array( 'content' => $binding ) ) );
+	$block   = parse_blocks( '<!-- wp:paragraph ' . wp_json_encode( $attrs ) . ' --><p>Fallback</p><!-- /wp:paragraph -->' )[0];
+	return wp_strip_all_tags( ( new WP_Block( $block, $context + array( 'postId' => $id, 'postType' => get_post_type( $id ) ) ) )->render() );
+};
+wp_set_current_user( $wp->userId( 'alice' ) );
+$edit_field = static function ( string $key, string $value ) use ( $apiId ): int {
+	$request = new WP_REST_Request( 'POST', "/wp/v2/posts/$apiId" );
+	$request->set_body_params( array( 'meta' => array( $key => $value ) ) );
+	return rest_do_request( $request )->get_status();
+};
+$GLOBALS['SPACEFAST_SPACEPRESS_CONTEXT']['version_id'] = 'build-A';
+eq( 'normal editor saves persist a bound field', $edit_field( 'tagline', 'Original' ), 200 );
+$GLOBALS['SPACEFAST_SPACEPRESS_CONTEXT']['version_id'] = 'build-B';
+eq( 'a field-only edit saves', $edit_field( 'tagline', 'New & <b>literal</b>' ), 200 );
+unset( $GLOBALS['SPACEFAST_SPACEPRESS_CONTEXT']['version_id'] );
+$history = new WP_REST_Request( 'GET', "/wp/v2/posts/$apiId/revisions" );
+$history->set_query_params( array( 'context' => 'edit', 'per_page' => 2 ) );
+$versions = rest_do_request( $history )->get_data();
+eq( 'each field-only revision preserves its own value', array_column( array_column( $versions, 'meta' ), 'tagline' ), array( 'New & <b>literal</b>', 'Original' ) );
+$recent = array_slice( \SpacePress\Wp\RevisionVersions::recent( get_post( $apiId ) ), 0, 2 );
+eq( 'the history links each of those revisions to its serving version', array_column( $recent, 'versionId', 'id' ), array(
+	$versions[0]['id'] => 'build-B',
+	$versions[1]['id'] => 'build-A',
+) );
+update_post_meta( $apiId, 'sp_internal', 'Restricted' );
+update_post_meta( $apiId, 'sp_imprint', 'Imprint' );
+eq( 'the save still applies update rules', $edit_field( 'imprint', 'Overwrite' ), 403 );
+\SpacePress\Wp\FieldBindings::enqueue();
+$before = wp_scripts()->get_data( 'spacepress-field-bindings', 'before' );
+$fields = json_decode( substr( $before[0], strlen( 'window.spFieldBindings = ' ), -1 ), true );
+eq( 'the catalogue includes no hidden fields or values', $fields['post'], array(
+	'tagline' => array( 'label' => 'tagline', 'writable' => true ),
+	'imprint' => array( 'label' => 'imprint', 'writable' => false ),
+) );
+wp_set_current_user( 0 );
+eq( 'an anonymous visitor sees escaped text', $bound( $apiId, 'tagline' ), 'New &amp; &lt;b&gt;literal&lt;/b&gt;' );
+eq( 'a write-restricted field is readable', $bound( $apiId, 'imprint' ), 'Imprint' );
+eq( 'a hidden field uses the fallback', $bound( $apiId, 'internal' ), 'Fallback' );
+eq( 'a non-text field uses the fallback', $bound( $apiId, 'minutes' ), 'Fallback' );
+eq( 'the context must match the type', $bound( $apiId, 'tagline', array( 'postType' => 'sp_notes' ) ), 'Fallback' );
+eq( 'query-loop records are outside current-post bindings', $bound( $apiId, 'tagline', array( 'queryId' => 0 ) ), 'Fallback' );
+wp_set_current_user( $wp->userId( 'ed' ) );
+eq( 'an authorized viewer sees the field', $bound( $apiId, 'internal' ), 'Restricted' );
+wp_set_current_user( 0 );
+$filtered = wp_insert_post( array( 'post_status' => 'publish', 'post_title' => 'Hidden by app' ) );
+foreach ( array( $draftId, $locked, $private, $filtered ) as $unreadable ) {
+	update_post_meta( $unreadable, 'sp_tagline', 'Not public' );
+	eq( 'a binding cannot expose a protected row or read another post from args', $bound( $unreadable, 'tagline', array(), array( 'postId' => $apiId ) ), 'Fallback' );
+}
+
 // Slugs are WordPress's: a taken one is made unique, as in the block editor.
 [$sa, $a] = $wp->call(
 	'POST',
@@ -341,6 +394,7 @@ check(
 	&& 'Note excerpt' === ( $note['excerpt'] ?? null ) && ( $note['mood'] ?? null ) === 'calm',
 	array( $s, $note )
 );
+eq( 'a collection reads its own post type', $bound( (int) $note['id'], 'mood' ), 'calm' );
 check( 'a collection has comments on', comments_open( (int) ( $note['id'] ?? 0 ) ), null );
 check( 'a collection item\'s URL follows its url', str_contains( (string) get_permalink( (int) ( $note['id'] ?? 0 ) ), '/notes/a-note' ), get_permalink( (int) ( $note['id'] ?? 0 ) ) );
 check( 'posts are not in the collection', $db->findFirst( 'notes', array( 'where' => array( 'id' => $hello ) ) ) === null, null );

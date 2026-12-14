@@ -1417,3 +1417,101 @@ export function Card({
         built.functions_php
     );
 }
+
+#[test]
+fn markdown_selects_typed_server_and_react_blocks_without_registration_code() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "spacepress.config.ts", r#"export default { name: "canvas" };"#);
+    write(
+        root,
+        "sp/components/Panel.tsx",
+        r#"import "./panel.css";
+export default function Panel({ title, children }: { title: string; children?: JSX.Element }) {
+  return <section><h2>{title}</h2>{children}</section>;
+}
+export function LayoutHelper({ onPick }: { onPick: () => void }) { return <div />; }
+"#,
+    );
+    write(root, "sp/components/panel.css", ".panel { color: red }");
+    write(
+        root,
+        "sp/components/Cards.tsx",
+        r#""use client";
+export const islandRuntime = "react";
+type CardProps = { tone: "light" | "dark"; plans: { name: string; image?: string }[] };
+export const PricingCard = ({ tone, plans }: CardProps) =>
+  <section className={tone}>{plans.map(plan => <p key={plan.name}>{plan.name}</p>)}</section>;
+export function Example({ text }: { text: string }) { return <p>{text}</p>; }
+"#,
+    );
+    write(
+        root,
+        "sp/app/page.md",
+        r#"# Products
+
+   <Panel title="Plans">
+~~~tsx
+<Example text="Nested example" />
+~~~
+<PricingCard tone="light" plans={[{"name":"Basic"}]} />
+   </Panel>
+
+```tsx
+<Example text="Example only" />
+```
+
+Inline <Example text="As prose" />.
+"#,
+    );
+    let inputs = loader::react_island_inputs(root).unwrap();
+    let card = inputs.iter().find(|i| i.export_name == "PricingCard").unwrap();
+    assert_eq!(card.block_name.as_deref(), Some("canvas/pricing-card"));
+    assert!(card.is_block);
+    assert!(!inputs.iter().find(|i| i.export_name == "Example").unwrap().is_block);
+    let built = compile_ok(root);
+    let blocks = &built.schema.blocks;
+    assert_eq!(blocks.len(), 2);
+    let panel = blocks.iter().find(|b| b.tag == "Panel").unwrap();
+    assert!(panel.children);
+    assert_eq!(panel.required, ["title"]);
+    assert_eq!(panel.fields["title"]["kind"], "text");
+    assert_eq!(built.schema.app.as_ref().unwrap().routes[0].styles.len(), 1);
+    let pricing = blocks.iter().find(|b| b.tag == "PricingCard").unwrap();
+    assert_eq!(pricing.react_island.as_deref(), Some("canvas/PricingCard"));
+    assert_eq!(pricing.name, card.block_name.as_deref().unwrap());
+    assert_eq!(pricing.fields["tone"]["options"], serde_json::json!(["light", "dark"]));
+    assert_eq!(pricing.fields["plans"]["item"]["fields"]["image"]["kind"], "media");
+}
+
+#[test]
+fn explicit_block_lists_win_and_ambiguous_page_components_need_an_owner() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "spacepress.config.ts", r#"export default { name: "canvas" };"#);
+    let card = r#"export function Card({ text }: { text: string }) { return <p>{text}</p>; }"#;
+    write(root, "sp/components/One.tsx", card);
+    write(root, "sp/components/Two.tsx", card);
+    write(root, "sp/app/page.md", "# About\n\n<Card text=\"One\" />\n");
+    let err = compile_err(root);
+    assert!(
+        err.contains("<Card>") && err.contains("One.tsx") && err.contains("Two.tsx"),
+        "{err}"
+    );
+    write(
+        root,
+        "sp/components/Two.tsx",
+        &format!("export const blocks = [\"Card\"];\n{card}"),
+    );
+    let built = compile_ok(root);
+    assert_eq!(built.schema.blocks.len(), 1);
+    assert_eq!(built.schema.blocks[0].component, "components/Two.tsx#Card");
+    write(
+        root,
+        "sp/components/Two.tsx",
+        &format!("export const blocks = [];\n{card}"),
+    );
+    let built = compile_ok(root);
+    assert_eq!(built.schema.blocks.len(), 1);
+    assert_eq!(built.schema.blocks[0].component, "components/One.tsx#Card");
+}

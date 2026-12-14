@@ -263,6 +263,36 @@ title: Grid example
   await expect(tree.getByText('Conclusion', { exact: true })).toHaveCSS('color', 'rgb(20, 20, 20)');
   await tree.getByText('Intro', { exact: true }).click();
   await expect(canvas.locator('.slide:visible')).toHaveText(['Intro']);
+  await action('Toggle List View').click();
+  const mode = action('Editing mode');
+  const library = action('Component library');
+  await expect(mode).toBeInViewport({ ratio: 1 });
+  await expect(library).toBeInViewport({ ratio: 1 });
+  const switchTo = async (name) => {
+    await mode.click();
+    await host.getByRole('menuitemradio', { name, exact: true }).click();
+    await expect(canvas.locator('body')).toHaveAttribute('data-sp-editor-mode', name.toLowerCase());
+  };
+  await switchTo('Content');
+  await expect(placement).toBeHidden();
+  await expect(action('Duplicate slide')).toBeHidden();
+  const intro = canvas.getByText('Intro', { exact: true });
+  await intro.click();
+  await expect(intro).toHaveAttribute('contenteditable', /true|plaintext-only/);
+  await page.keyboard.press('Escape');
+  await switchTo('Design');
+  await expect(action('Duplicate slide')).toBeVisible();
+  await library.click();
+  const components = host.getByRole('dialog', { name: 'Component library' });
+  const sample = components.frameLocator('iframe').locator('.slide');
+  await expect(sample).toHaveText('Intro');
+  await expect(sample).toHaveCSS('color', 'rgb(17, 119, 68)');
+  await components.getByRole('button', { name: 'Insert Deck Slide' }).click();
+  await expect(canvas.locator('.slide')).toHaveText(['Intro', 'Intro', 'Conclusion']);
+  await expect(action('Toggle List View')).toHaveText('2 / 3');
+  await action('Undo').first().click();
+  await expect(canvas.locator('.slide')).toHaveText(['Intro', 'Conclusion']);
+
   // The dialog closes before the page reloads. Edit can still belong to the old document.
   const deckReload = page.waitForEvent('load');
   await nav.getByRole('button', { name: 'Back to page' }).click();

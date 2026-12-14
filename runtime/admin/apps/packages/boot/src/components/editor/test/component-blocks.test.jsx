@@ -1,4 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import { InnerBlocks, useBlockProps } from '@wordpress/block-editor';
+import * as blocks from '@wordpress/blocks';
 import * as components from '@wordpress/components';
 import * as element from '@wordpress/element';
 import * as i18n from '@wordpress/i18n';
@@ -6,7 +8,7 @@ import * as url from '@wordpress/url';
 
 // Load the editor script with real WordPress controls. Only the surrounding
 // editor slots, network and the app's compiled React adapter are fixtures.
-const blocks = {};
+jest.mock( '@wordpress/fields', () => ( {} ) );
 const apiFetch = jest.fn();
 const card = {
 	tag: 'PriceCard',
@@ -22,12 +24,10 @@ const card = {
 beforeAll( () => {
 	window.wp = {
 		components, element, i18n, url, apiFetch,
-		blocks: {
-			getBlockType: ( name ) => blocks[ name ],
-			registerBlockType: ( name, type ) => { blocks[ name ] = type; },
-		},
+		blocks,
 		blockEditor: {
-			useBlockProps: ( props ) => props,
+			InnerBlocks,
+			useBlockProps: Object.assign( ( props ) => props, { save: useBlockProps.save } ),
 			InspectorControls: ( { children } ) => <aside>{ children }</aside>,
 			BlockControls: element.Fragment,
 			MediaUpload: () => null,
@@ -37,6 +37,16 @@ beforeAll( () => {
 	};
 	window.spContentBlocks = {
 		'demo/price-card': card,
+		'demo/panel': { tag: 'Panel', reactIsland: 'demo/Panel', attributes: { title: { type: 'string' } }, children: true },
+		'demo/intro': {
+			tag: 'Intro',
+			reactIsland: 'demo/Intro',
+			attributes: { banner: { type: 'object' } },
+			fields: { banner: { kind: 'object', label: 'Banner', fields: {
+				title: { kind: 'text', label: 'Title' },
+				layout: { kind: 'choice', label: 'Layout', options: [ 'center', 'left' ] },
+			} } },
+		},
 		'demo/badge': { tag: 'Badge', reactIsland: 'demo/Badge', fields: {} },
 	};
 	window.spInline = require( '../../../../../../../../SpacePress/Content/client/inline' );
@@ -44,7 +54,7 @@ beforeAll( () => {
 } );
 
 it( 'distinguishes components by content in List View and preserves their type in the inspector', () => {
-	const { title, __experimentalLabel: label } = blocks[ 'demo/price-card' ];
+	const { title, __experimentalLabel: label } = blocks.getBlockType( 'demo/price-card' );
 	expect( title ).toBe( 'Price Card' );
 	const attributes = { title: {}, headline: 'Business plan' };
 	expect( label( attributes, { context: 'list-view' } ) ).toBe( 'Business plan' );
@@ -53,7 +63,7 @@ it( 'distinguishes components by content in List View and preserves their type i
 
 function Card() {
 	const [ attributes, setAttributes ] = element.useState( { size: 'small' } );
-	const Edit = blocks[ 'demo/price-card' ].edit;
+	const Edit = blocks.getBlockType( 'demo/price-card' ).edit;
 	return <Edit attributes={ attributes } setAttributes={ ( patch ) => setAttributes( { ...attributes, ...patch } ) } />;
 }
 
@@ -84,7 +94,7 @@ it( 'edits the live React preview from both the block toolbar and inspector', as
 
 it( 'picks up a React adapter loaded before the listener attaches and skips empty settings', () => {
 	window.spReactBlocks = {};
-	const Badge = blocks[ 'demo/badge' ].edit;
+	const Badge = blocks.getBlockType( 'demo/badge' ).edit;
 	function App() {
 		element.useLayoutEffect( () => {
 			window.spReactBlocks[ 'demo/badge' ] = {
@@ -104,7 +114,7 @@ it( 'picks up a React adapter loaded before the listener attaches and skips empt
 
 it( 'renders revision previews with only the component attributes accepted by WordPress', async () => {
 	window.spReactBlocks = {};
-	const Edit = blocks[ 'demo/price-card' ].edit;
+	const Edit = blocks.getBlockType( 'demo/price-card' ).edit;
 	const attributes = Object.freeze( { size: 'large', tone: 'dark', __revisionDiffStatus: 'added' } );
 	apiFetch.mockImplementationOnce( async ( { data } ) => {
 		if ( '__revisionDiffStatus' in data.attributes ) throw new Error( 'rest_additional_properties_forbidden' );
@@ -131,4 +141,64 @@ it( 'retries an empty preview and keeps the last preview and settings after a fa
 	fireEvent.click( screen.getByRole( 'button', { name: 'Retry preview' } ) );
 	expect( await screen.findByText( 'large card' ) ).toBeInTheDocument();
 	expect( screen.queryByRole( 'button', { name: 'Retry preview' } ) ).toBeNull();
+} );
+
+it( 'edits a nested React prop without losing the caret, leaving app clicks to Interact', () => {
+	const Edit = blocks.getBlockType( 'demo/intro' ).edit;
+	function Intro() {
+		const [ attributes, setAttributes ] = element.useState( { banner: { title: 'Plans', layout: 'left' } } );
+		return <Edit attributes={ attributes } setAttributes={ setAttributes } />;
+	}
+	window.spReactBlocks = {
+		'demo/intro': {
+			mount( node, props, children, slot, field ) {
+				const button = node.ownerDocument.createElement( 'button' );
+				button.dataset.spEdit = field( [ 'banner', 'title' ], 'text' );
+				button.onclick = () => { button.dataset.clicked = 'yes'; };
+				node.append( button );
+				expect( field( [ 'banner', 'layout' ], 'text' ) ).toBeUndefined();
+				expect( field( [ 'banner', 'title', 'length' ], 'text' ) ).toBeUndefined();
+				const update = ( values ) => { button.textContent = values.banner.title; };
+				update( props );
+				return { update, unmount: () => {} };
+			},
+		},
+	};
+	render( <Intro /> );
+	const button = screen.getByRole( 'button', { name: 'Plans' } );
+	fireEvent.click( button );
+	expect( button ).toHaveFocus();
+	expect( button.dataset.clicked ).toBeUndefined();
+	button.textContent = 'Rates';
+	const cursor = button.firstChild;
+	fireEvent.input( button );
+	expect( button.firstChild ).toBe( cursor );
+	expect( screen.getByLabelText( 'Title' ) ).toHaveValue( 'Rates' );
+	expect( screen.getByLabelText( 'Layout' ) ).toHaveValue( 'left' );
+	fireEvent.blur( button );
+	fireEvent.change( screen.getByLabelText( 'Title' ), { target: { value: 'Costs' } } );
+	expect( button ).toHaveTextContent( 'Costs' );
+	document.body.dataset.spEditorMode = 'interact';
+	try {
+		fireEvent.click( button );
+		expect( button.dataset.clicked ).toBe( 'yes' );
+		expect( button ).not.toHaveAttribute( 'contenteditable' );
+	} finally {
+		delete document.body.dataset.spEditorMode;
+	}
+} );
+
+it( 'upgrades Markdown React children to a valid island without dropping their blocks or props', () => {
+	window.spReactBlocks = { 'demo/price-card': { renderHtml: ( props ) => '<strong>' + props.size + '</strong>' } };
+	const markdown = '<!-- wp:demo/panel {"title":"Offers"} --><!-- wp:demo/price-card {"size":"large"} /--><!-- /wp:demo/panel -->';
+	const [ panel ] = blocks.parse( markdown, { __unstableSkipMigrationLogs: true } );
+	expect( panel.isValid ).toBe( true );
+	const saved = blocks.serialize( [ panel ] );
+	expect( saved ).toContain( 'data-sp-react-island="demo/Panel"' );
+	expect( saved ).toContain( '<sp-slot' );
+	expect( saved ).toContain( '<strong>large</strong>' );
+	expect( blocks.parse( saved ) ).toMatchObject( [ {
+		name: 'demo/panel', isValid: true, attributes: { title: 'Offers' },
+		innerBlocks: [ { name: 'demo/price-card', isValid: true, attributes: { size: 'large' } } ],
+	} ] );
 } );

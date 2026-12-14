@@ -1,7 +1,7 @@
 //! Components in Markdown (docs/decisions/2026-11-13-components-in-markdown.md).
 //!
-//! A server component in `sp/components/` whose file says `export const blocks = ["Callout"]`
-//! is one content may use. Each one becomes a dynamic block, `<app>/<kebab-name>`: the editor
+//! A page can name a component from `sp/components/` directly. An explicit `export const blocks`
+//! controls which exports that file offers. Each becomes a dynamic block, `<app>/<kebab-name>`: the editor
 //! inserts it, a Markdown file writes it as `<Callout type="warning">…</Callout>`, and the site
 //! renders it through the component. Its attributes are the component's props, typed from the
 //! component's own annotation; `children` is the block's inner content.
@@ -19,6 +19,57 @@
 use crate::diag::{Diag, Span};
 use crate::types::Ty;
 use serde_json::{Map, Value, json};
+
+/// A component tag on its own line also requests its editor bundle when it is a
+/// React island. Only app source can opt a component in. Examples in code blocks
+/// and metadata are not declarations. The runtime validates the prop values.
+pub(crate) fn page_tags(program: &crate::loader::Program) -> std::collections::HashSet<&str> {
+    use std::sync::LazyLock;
+    static TAG: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r#"^ {0,3}<([A-Z][a-zA-Z0-9]*)(?:[ \t]+[a-z][a-zA-Z0-9]*(?:=(?:"[^"]*"|\{.*\}))?)*[ \t]*/?>[ \t]*$"#,
+        )
+        .unwrap()
+    });
+    let mut tags = std::collections::HashSet::new();
+    if program.components.is_empty() {
+        return tags;
+    }
+    for text in program.page_sources.values() {
+        let mut lines = text.lines();
+        if text.starts_with("---\n") {
+            lines.next();
+            lines.find(|line| *line == "---");
+        }
+        // Like Content\Code::fence, recognize fences even immediately inside a
+        // component. CommonMark alone treats such a component as one raw HTML block.
+        let mut fence: Option<&str> = None;
+        let mut comment = false;
+        for line in lines {
+            if comment || (fence.is_none() && line.trim_start().starts_with("<!--")) {
+                comment = !line.contains("-->");
+                continue;
+            }
+            if line.starts_with("    ") {
+                continue;
+            }
+            let trimmed = line.trim_start_matches(' ');
+            if let Some(marker) = fence {
+                if trimmed.starts_with(marker) && trimmed.trim_end().trim_start_matches(&marker[..1]).is_empty() {
+                    fence = None;
+                }
+            } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                let rest = trimmed.trim_start_matches(&trimmed[..1]);
+                if !trimmed.starts_with('`') || !rest.contains('`') {
+                    fence = Some(&trimmed[..trimmed.len() - rest.len()]);
+                }
+            } else if let Some(found) = TAG.captures(line) {
+                tags.insert(found.get(1).unwrap().as_str());
+            }
+        }
+    }
+    tags
+}
 
 /// One block a Markdown page may use.
 #[derive(Debug, Clone)]

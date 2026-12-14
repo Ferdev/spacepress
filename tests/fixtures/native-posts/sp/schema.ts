@@ -5,6 +5,9 @@ import { collection, extend, f } from "spacepress";
 export const posts = extend("posts", {
   fields: {
     cover: f.media({ accept: "image" }).optional(),
+    tagline: f.text().optional(),
+    internal: f.text().optional().access({ read: "editor", update: "editor" }),
+    imprint: f.text().optional().access({ update: "editor" }),
     minutes: f.integer().min(1).optional(),
   },
   sync: "content/posts/*.md",

@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import apiFetch from '@wordpress/api-fetch';
-import { mountSiteLayout } from './site-layout';
+import { mountCanvasStyles, onCanvasLoad } from './site-layout';
 import { BlockPlacement } from './block-placement';
 import { SectionFocus } from './section-focus';
+import { ModePicker, type useCanvasMode } from './canvas-mode';
+import { ComponentLibrary } from './component-library';
+import { RevisionVersions } from './revision-versions';
 import { NewFromPage } from './new-from-page';
 import { IconButton } from '@wordpress/ui';
 import { arrowLeft, styles } from '@wordpress/icons';
@@ -18,6 +21,7 @@ import { isEmbedded } from '../../embed';
 import { returnPath } from '../../return-link';
 
 type SiteLayout = {
+	versionId?: string | null;
 	postId: string;
 	postType: string;
 	styles: string[];
@@ -96,32 +100,8 @@ export function usePageCanvas( postType: string, postId: string, preview: boolea
 	}, [ page, postType, postId ] );
 	const { selectBlock } = useDispatch( blockStore );
 	const mountStyles = useCallback( ( body: HTMLElement ) => {
-		const doc = body.ownerDocument;
-		// App CSS can style the document canvas, never wp-admin itself.
-		if ( ! styled || doc === document || ( ! site && ! page ) ) return;
-		const unmount = site?.layout ? mountSiteLayout( body, site.layout ) : undefined;
-		const canvas = doc.createElement( 'style' );
-		canvas.textContent = `
-			.is-root-container > .sp-inline-block { max-width: none }
-			.is-root-container:not(.is-preview-mode) .sp-inline-preview [data-sp-edit] { cursor: text }
-			.is-root-container:not(.is-preview-mode) .sp-inline-preview [data-sp-edit]:is(:focus-visible, :hover) {
-				outline: 1px dashed currentColor;
-				outline-offset: 3px;
-			}
-		`;
-		doc.head.append( canvas );
-		const sheets = ( site?.styles.length ? site.styles : page?.styles ?? [] ).map( ( href ) => {
-			const link = doc.createElement( 'link' );
-			link.rel = 'stylesheet';
-			link.href = href;
-			doc.head.append( link );
-			return link;
-		} );
-		return () => {
-			unmount?.();
-			canvas.remove();
-			sheets.forEach( ( link ) => link.remove() );
-		};
+		if ( ! styled || ( ! site && ! page ) ) return;
+		return mountCanvasStyles( body, site?.layout, site?.styles.length ? site.styles : page?.styles ?? [] );
 	}, [ page, site, styled ] );
 	const revisionBlock = useRef< number | null >( null );
 	const lastSelection = useRef< number | null >( null );
@@ -134,41 +114,15 @@ export function usePageCanvas( postType: string, postId: string, preview: boolea
 			unmount?.();
 		};
 	}, [ mountStyles ] );
-	// Gutenberg's RevisionsCanvas mounts a separate VisualEditor with its own
-	// contentRef. Its React portal creates the body after the iframe loads.
 	const revisionsRef = useRefEffect( ( root: HTMLElement ) => {
 		if ( ! site && ! page ) return;
-		const selector = '.editor-revisions-canvas__content iframe[name="editor-canvas"]';
-		let dispose: ( () => void ) | undefined;
-		function attach() {
-			const doc = root.querySelector< HTMLIFrameElement >( selector )?.contentDocument;
-			dispose?.();
-			dispose = undefined;
-			if ( ! doc ) return;
-			const observer = new MutationObserver( mount );
-			function mount() {
-				const body = doc?.querySelector< HTMLElement >( 'body.editor-styles-wrapper' );
-				if ( ! body ) return;
-				observer.disconnect();
-				const unmount = mountStyles( body );
-				const index = lastSelection.current ?? page?.block ?? null;
-				revisionBlock.current = index;
-				const cancel = index === null ? undefined : revealAtIndex( body, index );
-				dispose = () => { cancel?.(); unmount?.(); };
-			}
-			dispose = () => observer.disconnect();
-			observer.observe( doc, { childList: true, subtree: true } );
-			mount();
-		}
-		function loaded( event: Event ) {
-			if ( event.target instanceof HTMLIFrameElement && event.target.name === 'editor-canvas' ) attach();
-		}
-		root.addEventListener( 'load', loaded, true );
-		attach();
-		return () => {
-			root.removeEventListener( 'load', loaded, true );
-			dispose?.();
-		};
+		return onCanvasLoad( root, '.editor-revisions-canvas__content iframe[name="editor-canvas"]', ( body ) => {
+			const unmount = mountStyles( body );
+			const index = lastSelection.current ?? page?.block ?? null;
+			revisionBlock.current = index;
+			const cancel = index === null ? undefined : revealAtIndex( body, index );
+			return () => { cancel?.(); unmount?.(); };
+		} );
 	}, [ mountStyles, page, site ] );
 	const focusRef = useRefEffect( ( body: HTMLElement ) => {
 		const index = revisionBlock.current;
@@ -195,7 +149,8 @@ export function usePageCanvas( postType: string, postId: string, preview: boolea
 	return { page, site, body, setBody, deck: presentation === page, styleRef, focusRef, revisionsRef, styled, setStyled };
 }
 
-export function PageNavigation( { page, site, styled, setStyled, body, deck, children }: {
+export function PageNavigation( { page, site, styled, setStyled, body, deck, canvas, children }: {
+	canvas: ReturnType< typeof useCanvasMode >;
 	body: HTMLElement | null;
 	deck: boolean;
 	page: PageEditing | null;
@@ -222,14 +177,20 @@ export function PageNavigation( { page, site, styled, setStyled, body, deck, chi
 				<IconButton variant="minimal" tone="neutral" icon={ arrowLeft }
 					label={ __( 'Back to page', 'spacepress-admin' ) } onClick={ leave } />
 			) : children }
+			{ body && <ModePicker { ...canvas } /> }
 			{ ( site?.layout || site?.styles.length || page?.styles.length ) ? (
 				<IconButton variant="minimal" tone="neutral" icon={ styles }
 					label={ __( 'Use page styles', 'spacepress-admin' ) }
 					aria-pressed={ styled } onClick={ () => setStyled( ! styled ) } />
 			) : null }
-			{ page && body && <SectionFocus key={ page.postId } body={ body } deck={ deck } initial={ page.block } /> }
-			<BlockPlacement />
+			{ page && body && <SectionFocus key={ page.postId } body={ body } deck={ deck }
+				initial={ page.block } design={ canvas.mode === 'design' } /> }
+			{ canvas.mode === 'design' && <>
+				{ body && <ComponentLibrary layout={ site?.layout } styles={ site?.styles.length ? site.styles : page?.styles ?? [] } /> }
+				<BlockPlacement />
+			</> }
 			{ site?.canCopyPage && <NewFromPage postId={ site.postId } postType={ site.postType } /> }
+			{ site?.versionId && <RevisionVersions key={ site.postId } postId={ site.postId } current={ site.versionId } /> }
 			{ page?.history && <PostLastRevision /> }
 		</nav>
 	);

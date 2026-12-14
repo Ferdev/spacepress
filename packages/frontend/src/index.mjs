@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import tailwind from '@tailwindcss/vite';
+import { reactFields } from './react-fields.mjs';
 import { build, createFilter, createServer, normalizePath, transformWithOxc } from 'vite';
 
 const assetDirectory = 'spacepress-assets';
@@ -691,13 +692,15 @@ export function register(namespace, component, loading) {
 }
 `;
 
-function reactBlockEditorSource(island, importSpecifier) {
+function reactBlockEditorSource(island, source) {
+  const importSpecifier = source + '?sp-editor=' + encodeURIComponent(island.isDefault ? 'default' : island.exportName);
   const importLine = island.isDefault
     ? `import Component from ${JSON.stringify(importSpecifier)};`
     : `import { ${island.exportName} as Component } from ${JSON.stringify(importSpecifier)};`;
   return `import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
+import { Fields } from "virtual:spacepress/fields";
 ${importLine}
 
 const BLOCK_NAME = ${JSON.stringify(island.blockName)};
@@ -716,13 +719,16 @@ function withSlot(props, hasChildren, onSlot) {
 
 const registry = (window.spReactBlocks = window.spReactBlocks || {});
 registry[BLOCK_NAME] = {
-  mount(container, props, hasChildren, onSlot) {
+  mount(container, props, hasChildren, onSlot, field) {
     const root = createRoot(container);
-    root.render(createElement(Component, withSlot(props, hasChildren, onSlot)));
+    const value = { resolve: field };
+    function update(values) {
+      root.render(createElement(Fields.Provider, { value },
+        createElement(Component, withSlot(values, hasChildren, onSlot))));
+    }
+    update(props);
     return {
-      update(nextProps) {
-        root.render(createElement(Component, withSlot(nextProps, hasChildren, onSlot)));
-      },
+      update,
       unmount() {
         root.unmount();
         if (typeof onSlot === "function") onSlot(null);
@@ -911,7 +917,7 @@ export async function buildReactIslands({ root = process.cwd(), dir, islands = [
           base: './',
           publicDir: false,
           envPrefix: 'PUBLIC_',
-          plugins: [tailwind()],
+          plugins: [tailwind(), reactFields()],
           oxc: { jsx: { runtime: 'automatic' } },
           resolve: frontendResolve(root),
           build: {
