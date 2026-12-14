@@ -199,7 +199,7 @@ final class App {
 			// A slow upstream download must not hold the handler's transaction open.
 			if ( isset( $response['download'] ) ) {
 				$anonymous = null === $user && ! isset( $headers['authorization'] ) && ! isset( $headers['cookie'] );
-				return $this->db->current( static fn () => Media\Files::public_download( $response['download'], $match['route'], $method, $path, $anonymous )->http() );
+				return $this->db->current( static fn () => Media\Files::public_download( $response['download'], $match['route'], $method, $path, $anonymous, $headers )->http() );
 			}
 		} catch ( \Throwable $e ) {
 			$response                     = self::respond( $e );
