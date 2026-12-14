@@ -19,7 +19,17 @@ If a plugin hides a collection's taxonomy from core REST, SpacePress uses its ow
 
 In local development, sign in from the bar on the public page and choose **Edit**. On a Space, use **Edit** in the Space Bar. For supported records, Gutenberg opens at the visible top-level block. Choose **Back to page** after saving. **Revisions** lets you compare saved versions when the content type keeps them.
 
-The canvas shows the compiled site layout and page styles where available. Navigation, footers and other layout elements provide context and stay outside the saved blocks. Scripts and interactive navigation stay inactive. Toggle **Use page styles** to work without the surrounding design.
+The canvas shows the compiled site layout and page styles where available. Navigation, footers and other layout elements provide context and stay outside the saved blocks. Layout scripts and navigation stay inactive. Toggle **Use page styles** to work without the surrounding design.
+
+Use **Editing mode** to choose how the canvas responds.
+
+| Mode | What you can do |
+| --- | --- |
+| Content | Edit text, images, links and props while keeping the block layout locked. |
+| Design | Insert, duplicate and move blocks subject to the document's locks. |
+| Interact | Try React controls with the current draft props. Press Escape or choose **Back to editing** to return. Native form navigation and link navigation are suppressed. App handlers run and can write real data. |
+
+In Design, open **Component library** to preview a registered component in the site's styles. The library uses the first reusable example of each type on the page, or the component's initial field values when no example is available. Inserting a copy gives it independent fields. The library respects the target container's allowed blocks and single-use rules.
 
 Select a block and open **Block placement** to select its parent or a child, insert a block or move it relative to a destination. Pick the destination on the canvas or in List View. Block locks and container rules still apply. For control over rows and columns, select a Grid and switch item position to **Manual**. This uses Gutenberg's experimental grid controls.
 
@@ -30,6 +40,14 @@ For a deck with one block per slide, **Focus slide** starts automatically when t
 To reuse an entire page, save first and choose **Create page from this**. Give the copy a title and an optional slug. Open the new draft to edit or publish it separately. The draft keeps the saved blocks and available layout. It lives in WordPress and has its own revision history. Creating a copy leaves your project files unchanged.
 
 Pages rendered entirely by application code need editable content before Gutenberg can change them. Use a `page.md` document with core blocks or registered components for content you want editors to change.
+
+### Collection fields and history
+
+In a block that supports bindings, choose **Collection fields** and select a text field from the current post-backed record. The binding stores its field key. Editing the value updates the record's draft and uses its normal save, permissions and revision checks. Query loops, custom tables and fields with conditional read rules are excluded. Review a revision to see the values saved at that time.
+
+On a hosted site that supplies a Spacefast version ID, **Spacefast version history** shows the current build and the five most recent saved revisions, excluding autosaves. Select a dated entry to open Gutenberg's comparison when visual revisions are available. Earlier saves without an ID show **Build unknown**. Saving or restoring content leaves the running build in place.
+
+Sync editable pages before publishing code that changes their source. A sync writes the saved content back to the project. It leaves React state, handlers and the surrounding layout in code. Review conflicts before pushing. The next publish creates a Spacefast version.
 
 ## Sidebar icons
 

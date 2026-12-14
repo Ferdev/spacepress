@@ -542,7 +542,9 @@ has the whole example, including Tailwind stylesheets.
 
 ## Components as blocks
 
-A file in `sp/components/` can list components that content may use as blocks:
+Write a component tag on its own line in `page.md`. SpacePress finds a matching typed function in `sp/components/`, including a named default export. Each tag becomes a block that you can edit in Gutenberg. Reusing the same component on different pages gives each instance its own props.
+
+Use `export const blocks` to resolve duplicate names, make components available before a page uses them, or restrict which exports a file offers. An empty list opts the file out of discovery. For example, this file exposes only `Pricing`.
 
 ```tsx
 // sp/components/pricing.tsx
@@ -586,6 +588,8 @@ component as the site renders it, and it needs no editor code:
 | An image whose `src` is a prop | the prop, picked from the Media Library; an empty `imageAlt` or `alt` beside it gets the picture's alt text |
 | A link whose `href` is a prop | its label in place, and its URL in a popover |
 | An item of a list prop | the item's fields in place, with move up, move down, duplicate, add and remove |
+
+For a React island, the editor mounts the component and tracks direct prop references in JSX, including simple mapped list items. An expression such as `formatPrice(price)` stays in code. Edit its input in the sidebar. Hooks, event handlers and fetched data stay in the application. Saving stores the block props and any inner blocks. The editor's field annotations stay out of public markup.
 
 Choices and booleans are in the block toolbar. Every prop, nested ones too, is
 also a field in the sidebar. That is where you edit a prop the preview doesn't

@@ -30,6 +30,7 @@
     "test:refresh": "node --test test/refresh.browser.mjs"
   },
   "dependencies": {
+    "@babel/core": "7.29.13",
     "@tailwindcss/vite": "4.3.3",
     "@vitejs/plugin-react": "5.2.0",
     "@vitejs/plugin-vue": "6.0.11",

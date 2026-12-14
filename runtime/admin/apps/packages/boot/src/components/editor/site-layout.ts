@@ -31,7 +31,7 @@ function copy( doc: Document, node: Node ): Node | null {
 	return element;
 }
 
-export function mountSiteLayout( body: HTMLElement, html: string ) {
+function mountSiteLayout( body: HTMLElement, html: string, component: boolean ) {
 	const doc = body.ownerDocument;
 	const template = doc.createElement( 'template' );
 	template.innerHTML = html;
@@ -49,6 +49,8 @@ export function mountSiteLayout( body: HTMLElement, html: string ) {
 	}
 	const added = Array.from( classes ).filter( ( token ) => ! body.classList.contains( token ) );
 	body.classList.add( ...added );
+	// The inserter preview needs the layout's selectors, without the page chrome.
+	if ( component ) return () => body.classList.remove( ...added );
 	const surround = ( nodes: Node[] ) => {
 		const group = doc.createElement( 'div' );
 		group.setAttribute( 'data-sp-layout', '' );
@@ -68,5 +70,65 @@ export function mountSiteLayout( body: HTMLElement, html: string ) {
 		start.remove();
 		end.remove();
 		body.classList.remove( ...added );
+	};
+}
+
+export function mountCanvasStyles( body: HTMLElement, layout: string | null | undefined, styles: string[], component = false ) {
+	const doc = body.ownerDocument;
+	// App CSS can style the document canvas, never wp-admin itself.
+	if ( doc === document ) return;
+	const unmount = layout ? mountSiteLayout( body, layout, component ) : undefined;
+	const canvas = doc.createElement( 'style' );
+	canvas.textContent = `
+		.is-root-container > :is(.sp-inline-block, .sp-react-island-block) { max-width: none }
+		.is-root-container:not(.is-preview-mode) :is(.sp-inline-preview, .sp-react-island-canvas) [data-sp-edit] { cursor: text }
+		.is-root-container:not(.is-preview-mode) :is(.sp-inline-preview, .sp-react-island-canvas) [data-sp-edit]:is(:focus-visible, :hover) {
+			outline: 1px dashed currentColor;
+			outline-offset: 3px;
+		}
+	`;
+	doc.head.append( canvas );
+	const sheets = styles.map( ( href ) => {
+		const link = doc.createElement( 'link' );
+		link.rel = 'stylesheet';
+		link.href = href;
+		doc.head.append( link );
+		return link;
+	} );
+	return () => {
+		unmount?.();
+		canvas.remove();
+		sheets.forEach( ( link ) => link.remove() );
+	};
+}
+
+// Revisions and BlockPreview mount their own canvases without a contentRef.
+// Gutenberg's React portal creates the body after the iframe loads.
+export function onCanvasLoad( root: HTMLElement, selector: string, apply: ( body: HTMLElement ) => ( () => void ) | undefined ) {
+	let dispose: ( () => void ) | undefined;
+	function attach() {
+		const doc = root.querySelector< HTMLIFrameElement >( selector )?.contentDocument;
+		dispose?.();
+		dispose = undefined;
+		if ( ! doc ) return;
+		const observer = new MutationObserver( mount );
+		function mount() {
+			const body = doc?.querySelector< HTMLElement >( 'body.editor-styles-wrapper' );
+			if ( ! body ) return;
+			observer.disconnect();
+			dispose = apply( body );
+		}
+		dispose = () => observer.disconnect();
+		observer.observe( doc, { childList: true, subtree: true } );
+		mount();
+	}
+	function loaded( event: Event ) {
+		if ( event.target instanceof HTMLIFrameElement && event.target.matches( selector ) ) attach();
+	}
+	root.addEventListener( 'load', loaded, true );
+	attach();
+	return () => {
+		root.removeEventListener( 'load', loaded, true );
+		dispose?.();
 	};
 }

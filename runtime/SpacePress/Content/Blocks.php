@@ -14,7 +14,7 @@ use WP_HTML_Tag_Processor as Tags;
 /**
  * Components in Markdown (docs/decisions/2026-11-13-components-in-markdown.md).
  *
- * A server component its file lists in `export const blocks = ["Callout"]` is one block in the
+ * A component discovered from a page or listed in `export const blocks` is one block in the
  * editor and one tag in a Markdown file:
  *
  *     <Callout type="warning" title="Heads up">
@@ -219,7 +219,7 @@ final class Blocks {
 		$attributes = self::attributes( $spec );
 		$props      = array();
 		foreach ( $attrs as $key => $value ) {
-			if ( isset( $attributes[ $key ] ) && null !== $value && '' !== $value ) {
+			if ( isset( $attributes[ $key ] ) && null !== $value && ( '' !== $value || in_array( $key, $spec['required'] ?? array(), true ) ) ) {
 				$props[ $key ] = $value;
 			}
 		}
@@ -377,17 +377,17 @@ final class Blocks {
 	 * @param callable(string): string $convert Markdown to stored blocks
 	 */
 	public static function toBlocks( string $markdown, callable $convert ): string { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Preserve the existing PHP method name.
-		if ( self::all() === array() || ! preg_match( '/^<[A-Z]/m', $markdown ) ) {
+		if ( self::all() === array() || ! preg_match( '/^ {0,3}<[A-Z]/m', $markdown ) ) {
 			return $convert( $markdown );
 		}
-		$lines = explode( "\n", $markdown );
-		$out   = '';
-		$text  = array();
-		$fence = null;
+		$lines   = explode( "\n", $markdown );
+		$out     = '';
+		$text    = array();
+		$fence   = null;
+		$comment = false;
 		for ( $i = 0, $n = count( $lines ); $i < $n; $i++ ) {
-			$line  = $lines[ $i ];
-			$fence = Code::fence( $line, $fence );
-			$open  = null === $fence ? self::open_tag( $line ) : null;
+			$line = $lines[ $i ];
+			$open = self::markup_line( $line, $fence, $comment ) ? self::open_tag( $line ) : null;
 			if ( null === $open ) {
 				$text[] = $line;
 				continue;
@@ -402,12 +402,12 @@ final class Blocks {
 			if ( ! $self_closing ) {
 				$depth = 1;
 				for ( $i++; $i < $n; $i++ ) {
-					$fence  = Code::fence( $lines[ $i ], $fence );
-					$nested = null === $fence ? self::open_tag( $lines[ $i ] ) : null;
+					$markup = self::markup_line( $lines[ $i ], $fence, $comment );
+					$nested = $markup ? self::open_tag( $lines[ $i ] ) : null;
 					if ( null !== $nested && $nested[0] === $tag && ! $nested[2] ) {
 						++$depth;
 					}
-					if ( null === $fence && 1 === preg_match( "#^ {0,3}</$tag>\\s*\$#", $lines[ $i ] ) && 0 === --$depth ) {
+					if ( $markup && 1 === preg_match( "#^ {0,3}</$tag>\\s*\$#", $lines[ $i ] ) && 0 === --$depth ) {
 						break;
 					}
 					$inner[] = $lines[ $i ];
@@ -425,6 +425,16 @@ final class Blocks {
 		}
 
 		return $out . self::flush( $text, $convert );
+	}
+
+	/** Keep examples in comments and fenced code out of both tag and depth scans. */
+	private static function markup_line( string $line, ?string &$fence, bool &$comment ): bool {
+		if ( $comment || ( null === $fence && str_starts_with( ltrim( $line ), '<!--' ) ) ) {
+			$comment = ! str_contains( $line, '-->' );
+			return false;
+		}
+		$fence = Code::fence( $line, $fence );
+		return null === $fence;
 	}
 
 	/** @param list<string> $lines */
@@ -628,14 +638,47 @@ final class Blocks {
 		foreach ( $blocks as $i => $block ) {
 			$spec = $all[ $block['blockName'] ?? '' ] ?? null;
 			if ( null !== $spec && is_array( $block['attrs'] ?? null ) ) {
+				// Gutenberg omits registered defaults from the comment.
+				$block['attrs'] += self::props( $spec, array() );
 				foreach ( $block['attrs'] as $key => $value ) {
 					$blocks[ $i ]['attrs'][ $key ] = self::complete( $value, $spec['attributes'][ $key ] ?? array() );
 				}
+			}
+			if ( isset( $spec['reactIsland'] ) && self::generated_wrapper( $block, $spec ) ) {
+				$blocks[ $i ]['innerHTML']    = '';
+				$blocks[ $i ]['innerContent'] = array_fill( 0, count( $block['innerBlocks'] ), null );
 			}
 			$blocks[ $i ]['innerBlocks'] = self::completed( $block['innerBlocks'] ?? array() );
 		}
 
 		return $blocks;
+	}
+
+	/** React save() caches these props as SSR or surrounds the real children with a slot. */
+	private static function generated_wrapper( array $block, array $spec ): bool {
+		$html = $block['innerHTML'];
+		if ( ! self::is_saved_react_island( $html, $spec['reactIsland'] ) ) {
+			return false;
+		}
+		$wrapper = new Tags( $html );
+		if ( ! $wrapper->next_tag( 'DIV' ) ) {
+			return false;
+		}
+		$props = json_decode( (string) $wrapper->get_attribute( 'data-sp-props' ), true );
+		if ( ! is_array( $props ) ) {
+			return false;
+		}
+		ksort( $props );
+		ksort( $block['attrs'] );
+		if ( $props !== $block['attrs'] ) {
+			return false;
+		}
+		if ( empty( $spec['children'] ) ) {
+			return empty( $block['innerBlocks'] ) && '1' === $wrapper->get_attribute( 'data-sp-ssr' ) && 1 === self::roots( $html );
+		}
+
+		return '1' === $wrapper->get_attribute( 'data-sp-has-children' ) &&
+			1 === preg_match( '~^\s*<div[^>]*>\s*<sp-slot style="display:contents;?">\s*</sp-slot>\s*</div>\s*$~', $html );
 	}
 
 	/**

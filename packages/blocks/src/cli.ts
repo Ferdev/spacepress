@@ -7,6 +7,7 @@ import { formatDiagnostic, hasErrors } from "./diagnostics.ts";
 
 const USAGE = `usage:
   spacepress-blocks content <file.tsx> [--out <file.html>] [--json] [--verbose]
+  spacepress-blocks editable <file.html|file.tsx|file.jsx> [--assets <public-dir>] [--out <new-dir> | --dry-run] [--json]
   spacepress-blocks import <file.html> [--title <title>] [--out <new-page.md>] [--json]
 
 Compile TSX to Gutenberg blocks or import HTML as a draft SpacePress page.
@@ -15,6 +16,8 @@ Source errors include file:line:column and exit 1. Import only creates new files
 
 interface Options {
   out?: string;
+  assets?: string;
+  dryRun?: boolean;
   title?: string;
   json: boolean;
   verbose: boolean;
@@ -25,13 +28,15 @@ function parse(argv: readonly string[]): Options {
   const options: Options = { json: false, verbose: false, positional: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
-    if (arg === "--out" || arg === "--title") {
+    if (arg === "--out" || arg === "--title" || arg === "--assets") {
       const value = argv[i + 1];
-      if (value === undefined || value.startsWith("-") || value.trim() === "") throw new Error(arg === "--out" ? "--out needs a path" : "--title needs text");
+      if (value === undefined || value.startsWith("-") || value.trim() === "") throw new Error(arg + (arg === "--title" ? " needs text" : " needs a path"));
       if (arg === "--out") options.out = value;
+      else if (arg === "--assets") options.assets = value;
       else options.title = value;
       i += 1;
-    } else if (arg === "--json") options.json = true;
+    } else if (arg === "--dry-run") options.dryRun = true;
+    else if (arg === "--json") options.json = true;
     else if (arg === "--verbose") options.verbose = true;
     else if (arg.startsWith("-")) throw new Error(`unknown flag ${arg}`);
     else options.positional.push(arg);
@@ -49,7 +54,21 @@ export async function main(argv: readonly string[], io: { stdout: (s: string) =>
     return 2;
   }
   const [command, file] = options.positional;
-  if ((command !== "content" && command !== "import") || (command === "content" && options.title !== undefined) || file === undefined || options.positional.length !== 2) {
+  if (command === "editable" && file && options.positional.length === 2) {
+    try {
+      const { editableProject } = await import("./compiler/editable.ts");
+      const result = await editableProject(file, options);
+      io.stdout(options.json ? JSON.stringify(result) + "\n" :
+        [result.title + " · " + result.blocks + " blocks · " + result.fields + " editable fields", ...result.warnings,
+          result.dryRun ? "Dry run. No files written." : "Created " + options.out].join("\n") + "\n");
+      return 0;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      io.stderr((options.json ? JSON.stringify({ error: message }) : message) + "\n");
+      return 1;
+    }
+  }
+  if (options.assets || options.dryRun || (command !== "content" && command !== "import") || (command === "content" && options.title !== undefined) || file === undefined || options.positional.length !== 2) {
     io.stderr(`${USAGE}\n`);
     return 2;
   }

@@ -518,6 +518,10 @@ foreach ( array(
 	}
 }
 // A tag inside a code fence is code, not a block.
+$commented = \SpacePress\Sync\Markdown::toBlocks( "<!--\n<Example />\n-->\n\n<Callout type=\"note\">\n<!--\n</Callout>\n<Example />\n-->\n\nKept\n</Callout>\n" );
+if ( ! str_contains( $commented, 'Kept' ) || 1 !== substr_count( $commented, '<!-- wp:docskind/callout ' ) ) {
+	throw new RuntimeException( 'Example tags inside comments changed the surrounding component.' );
+}
 $out['blocks fenced'] = \SpacePress\Sync\Markdown::toBlocks( "```md\n<Callout type=\"note\">\n```\n" );
 // Inside a block too: a fenced tag with an expression prop, or a fenced closing tag, is code.
 foreach ( array(
@@ -525,8 +529,8 @@ foreach ( array(
 	'info string' => "<Callout type=\"note\">\n```md\n```tsx\n</Callout>\n```\n</Callout>\n",
 	// A backtick in a ``` info string makes the line text, not a fence.
 	'not a fence' => "<Callout type=\"note\">\n``` a`b\n</Callout>\n",
-	// Indented four spaces, a tag is code in a list item, not a component.
-	'indented' => "<Callout type=\"note\">\n1. Run:\n\n    <Shell search={entries()}>\n</Callout>\n",
+	// Three spaces still open a component. Four keep the nested tag as code in a list item.
+	'indented' => "   <Callout type=\"note\">\n1. Run:\n\n    <Shell search={entries()}>\n   </Callout>\n",
 	'unclosed fence' => "<Callout type=\"note\">\n```\ncode\n</Callout>\n",
 ) as $case => $markdown ) {
 	try {

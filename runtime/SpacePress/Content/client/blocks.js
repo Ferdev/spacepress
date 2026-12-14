@@ -166,10 +166,39 @@
 		};
 	}
 
+	// Only paths declared by the component schema may be edited. A JSX
+	// expression such as items.length is not a field of an individual item.
+	function reactField(fields, segments, kind) {
+		let field = { kind: 'object', fields };
+		for (const segment of segments) {
+			if (field.kind === 'list' && Number.isInteger(segment) && segment >= 0) {
+				field = field.item;
+			} else if (field.kind === 'object' && typeof segment === 'string' && Object.hasOwn(field.fields, segment)) {
+				field = field.fields[segment];
+			} else {
+				return undefined;
+			}
+		}
+		if (kind === 'item' ? typeof segments.at(-1) !== 'number' : field.kind !== 'text' && field.kind !== kind) {
+			return undefined;
+		}
+		return segments.join('.');
+	}
+
+	function editingCanvas(event) {
+		const { target, currentTarget } = event;
+		const slot = target.closest?.('[data-sp-children]');
+		// Nested Gutenberg blocks own their own events.
+		return !(slot && currentTarget.contains(slot)) &&
+			currentTarget.ownerDocument.body.dataset.spEditorMode !== 'interact' &&
+			!currentTarget.closest('.is-preview-mode');
+	}
+
 	function edit(name, spec) {
 		const fields = spec.fields || {};
-		return function Edit({ attributes, setAttributes, isSelected }) {
-			const blockProps = useBlockProps({ className: 'sp-inline-block' });
+		return function Edit({ attributes, setAttributes, isSelected, clientId, adapter }) {
+			const blockProps = useBlockProps({ className: adapter ? 'sp-react-island-block' : 'sp-inline-block' });
+			const mounted = useRef(null);
 			const container = useRef(null);
 			const [editing, setEditing] = useState(null);
 			const [link, setLink] = useState(null);
@@ -178,8 +207,26 @@
 			const media = useRef({ open: null, path: null });
 			// Gutenberg adds editor-only attributes such as __revisionDiffStatus. The REST
 			// renderer accepts only registered properties, even when comparing revisions.
-			const props = Object.fromEntries(Object.entries(attributes).filter(([key]) => Object.hasOwn(spec.attributes, key)));
-			const preview = usePreview(name, props, editing !== null);
+			const props = Object.fromEntries(Object.entries(attributes).filter(([key]) => Object.hasOwn(spec.attributes || {}, key)));
+			const preview = usePreview(name, props, !!adapter || editing !== null);
+
+			// Keep the app's React root (and its state) across prop changes. While
+			// typing, Gutenberg owns the draft and the browser owns the caret.
+			useLayoutEffect(() => {
+				if (!adapter) return;
+				const slotRef = spec.children ? setSlot : undefined;
+				const field = (segments, kind) => reactField(fields, segments, kind);
+				const instance = adapter.mount(container.current, props, !!spec.children, slotRef, field);
+				mounted.current = instance;
+				return () => {
+					mounted.current = null;
+					instance.unmount();
+				};
+			}, [adapter]);
+
+			useLayoutEffect(() => {
+				if (editing === null) mounted.current?.update(props);
+			}, [JSON.stringify(props), editing]);
 
 			// Edits that finish later (typing, a picked image) apply to the attributes as they are then.
 			const latest = useRef(attributes);
@@ -190,7 +237,7 @@
 			// The preview's HTML is placed by hand, so React never re-renders over a prop being typed.
 			useLayoutEffect(() => {
 				const node = container.current;
-				if (!node || preview.html === null) {
+				if (adapter || !node || preview.html === null) {
 					return;
 				}
 				// Annotated in an inert template first, so no marked URL is ever fetched.
@@ -266,36 +313,58 @@
 			}
 
 			function onClick(event) {
+				if (!editingCanvas(event)) return;
 				const target = event.target;
 				if (!target || !target.closest) {
 					return;
+				}
+				if (adapter) {
+					// Capture outside the app root so clicking a label inside a
+					// button selects the block without running the app's handler.
+					event.stopPropagation();
+					event.preventDefault();
+					if (!isSelected && clientId) wp.data.dispatch('core/block-editor').selectBlock(clientId);
 				}
 				const anchor = target.closest('a, [data-sp-edit-url]');
 				if (anchor) {
 					// A link in the editor never navigates.
 					event.preventDefault();
 				}
-				const owner = target.closest('[data-sp-edit-item]');
-				setItem(owner ? { path: owner.getAttribute('data-sp-edit-item'), anchor: owner } : null);
+				const text = target.closest('[data-sp-edit]');
 				const url = target.closest('[data-sp-edit-url]');
-				setLink(url ? { path: url.getAttribute('data-sp-edit-url'), anchor: url } : null);
 				const picture = target.closest('[data-sp-edit-media]');
+				const owner = target.closest('[data-sp-edit-item]');
+				// A mapped React child may render its own root element. Its
+				// forwarded field still identifies the owning item unambiguously.
+				const path = text?.dataset.spEdit || picture?.dataset.spEditMedia || url?.dataset.spEditUrl;
+				const entry = adapter && path && inline.lists(path, fields).at(-1);
+				const itemPath = entry ? entry.join('.') : owner?.dataset.spEditItem;
+				setItem(itemPath ? { path: itemPath, anchor: owner?.dataset.spEditItem === itemPath ? owner : target } : null);
+				setLink(url ? { path: url.dataset.spEditUrl, anchor: url } : null);
 				if (picture && media.current.open) {
 					media.current.path = picture.getAttribute('data-sp-edit-media');
 					media.current.open();
 					return;
 				}
-				const text = target.closest('[data-sp-edit]');
 				if (text) {
 					startText(text, event);
 				}
 			}
 
 			function onKeyDown(event) {
-				if (event.key === 'Enter' && event.target.matches && event.target.matches('[data-sp-edit]') && !event.target.isContentEditable) {
+				if (!editingCanvas(event)) return;
+				if (event.key === 'Enter' && !event.isComposing && !event.target.isContentEditable &&
+					event.target.matches?.('[data-sp-edit], [data-sp-edit-media], [data-sp-edit-url]')) {
 					event.preventDefault();
-					startText(event.target);
+					onClick(event);
 				}
+			}
+
+			function suppressInteraction(event) {
+				if (!editingCanvas(event) || event.target.isContentEditable) return;
+				event.stopPropagation();
+				if (event.type === 'submit' || event.type === 'auxclick' ||
+					(event.key !== 'Tab' && event.target.matches?.('input, textarea, select'))) event.preventDefault();
 			}
 
 			const listPath = item && item.path.slice(0, item.path.lastIndexOf('.'));
@@ -331,15 +400,29 @@
 				el(
 					'div',
 					blockProps,
-					el('div', { ref: container, className: 'sp-inline-preview', onClick, onKeyDown }),
-					preview.error
+					adapter
+						? el('div', {
+								ref: container,
+								className: 'sp-react-island-canvas',
+								onClickCapture: onClick,
+								onAuxClickCapture: suppressInteraction,
+								onSubmitCapture: suppressInteraction,
+								onPointerDownCapture: suppressInteraction,
+								onMouseDownCapture: suppressInteraction,
+								onKeyDownCapture: (event) => {
+									suppressInteraction(event);
+									onKeyDown(event);
+								},
+							})
+						: el('div', { ref: container, className: 'sp-inline-preview', onClick, onKeyDown }),
+					adapter ? null : preview.error
 						? el(Notice, {
 								status: 'warning',
 								isDismissible: false,
 								actions: [{ label: __('Retry preview'), onClick: preview.retry }],
 							}, preview.html === null ? __('Could not load the block preview.') : __('The block preview is out of date.'))
 						: preview.html === null ? el(Spinner) : null,
-					spec.children ? (slot ? createPortal(el(InnerBlocks), slot) : preview.html === null && !preview.error ? null : el(InnerBlocks)) : null
+					spec.children ? (slot ? createPortal(el(InnerBlocks), slot) : adapter || (preview.html === null && !preview.error) ? null : el(InnerBlocks)) : null
 				),
 				isSelected && link && link.anchor && link.anchor.isConnected
 					? el(
@@ -368,69 +451,19 @@
 	}
 
 	function reactEdit(name, spec) {
-		const fallbackEdit = edit(name, spec);
+		const Edit = edit(name, spec);
+		const current = () => window.spReactBlocks?.[name];
 		return function ReactIslandEdit(props) {
-			const { attributes, setAttributes } = props;
-			const blockProps = useBlockProps({ className: 'sp-react-island-block' });
-			const container = useRef(null);
-			const mounted = useRef(null);
-			const [slot, setSlot] = useState(null);
-			const [ready, setReady] = useState(() => !!(window.spReactBlocks && window.spReactBlocks[name]));
-
+			const [adapter, setAdapter] = useState(current);
 			useEffect(() => {
-				if (ready) {
-					return undefined;
-				}
-				const onReady = () => {
-					if (window.spReactBlocks?.[name]) {
-						setReady(true);
-					}
-				};
+				if (adapter) return;
+				const onReady = () => setAdapter(current());
 				window.addEventListener('sp:react-block-ready', onReady);
 				// The module can finish loading between render and this effect.
 				onReady();
 				return () => window.removeEventListener('sp:react-block-ready', onReady);
-			}, [ready]);
-
-			useLayoutEffect(() => {
-				const adapter = window.spReactBlocks && window.spReactBlocks[name];
-				const node = container.current;
-				if (!ready || !adapter || !node) {
-					return undefined;
-				}
-				const onSlot = spec.children ? (el) => setSlot(el) : undefined;
-				const instance = adapter.mount(node, attributes, !!spec.children, onSlot);
-				mounted.current = instance;
-				return () => {
-					mounted.current = null;
-					instance.unmount();
-					if (spec.children) {
-						setSlot(null);
-					}
-				};
-			}, [ready]);
-
-			useLayoutEffect(() => {
-				if (mounted.current) {
-					mounted.current.update(attributes);
-				}
-			}, [JSON.stringify(attributes)]);
-
-			if (!ready) {
-				return el(fallbackEdit, props);
-			}
-
-			return el(
-				Fragment,
-				null,
-				settings(spec, attributes, setAttributes),
-				el(
-					'div',
-					blockProps,
-					el('div', { ref: container, className: 'sp-react-island-canvas' }),
-					spec.children ? (slot ? createPortal(el(InnerBlocks), slot) : null) : null
-				)
-			);
+			}, [adapter]);
+			return el(Edit, { ...props, adapter });
 		};
 	}
 
@@ -474,6 +507,10 @@
 		if (getBlockType(name)) {
 			continue;
 		}
+		// Synced Markdown saves just the props and any inner blocks. Recognize
+		// that format before the first React save adds the island wrapper.
+		const saveContent = () => spec.children ? el(InnerBlocks.Content) : null;
+		const attributes = spec.attributes || {};
 		registerBlockType(name, {
 			apiVersion: 3,
 			title: blockTitle(spec.tag),
@@ -484,14 +521,12 @@
 					.find((value) => typeof value === 'string' && value.trim());
 			},
 			category: 'design',
-			attributes: spec.attributes,
+			attributes,
 			edit: spec.reactIsland ? reactEdit(name, spec) : edit(name, spec),
-			// Synced Markdown and editors without the adapter saved the attributes
-			// alone. Accept that empty body without masking invalid nonempty markup.
-			deprecated: spec.reactIsland && !spec.children ? [{ attributes: spec.attributes, save: () => null }] : [],
+			deprecated: spec.reactIsland ? [{ attributes, save: saveContent }] : [],
 			// Tier 3 React island blocks serialize static SSR HTML on save() for frontend hydrateRoot();
 			// Server TSX dynamic blocks render on the server and save only inner blocks.
-			save: spec.reactIsland ? reactSave(name, spec) : () => (spec.children ? el(InnerBlocks.Content) : null),
+			save: spec.reactIsland ? reactSave(name, spec) : saveContent,
 		});
 	}
 })(window.wp, window.spInline);

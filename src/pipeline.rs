@@ -805,8 +805,8 @@ pub(crate) fn build_with_options(
 /// The capital is React's own rule for what a JSX tag can name; other exports are helpers and are
 /// ignored, as in any module.
 ///
-/// A file may also say which of its components content can use as blocks:
-/// `export const blocks = ["Callout"]` (`crate::content_blocks`).
+/// Markdown pages select their blocks by tag. An explicit `export const blocks`
+/// is authoritative for the file and takes precedence over other matching names.
 /// Registers component and email template roots and returns the content blocks. A file that
 /// fails is reported in `diagnostics` and skipped; the other files' roots are still registered.
 fn components(
@@ -829,6 +829,8 @@ fn components(
         }
     };
     let mut blocks = Vec::new();
+    let tags = crate::content_blocks::page_tags(program);
+    let mut candidates = Vec::new();
     // `"use client"` components compile first: a server component that renders one, in a file
     // that sorts before it, then calls its compiled body instead of compiling it as a plain helper.
     let mut client_roots = Vec::new();
@@ -881,8 +883,22 @@ fn components(
         }
         for (export, value) in &exports {
             let Value::Closure(closure) = value else { continue };
-            if !export.starts_with(|c: char| c.is_ascii_uppercase()) {
+            let mut name = export.as_str();
+            // An unreferenced default export is not a new compilation root.
+            if name == "default" {
+                let Some(display) = closure.func.name.as_deref() else {
+                    continue;
+                };
+                if !tags.contains(display) || exports.contains_key(display) || exports.contains_key("blocks") {
+                    continue;
+                }
+                name = display;
+            }
+            if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
                 continue;
+            }
+            if tags.contains(name) && !exports.contains_key("blocks") && closure.func.module == *module {
+                candidates.push((name.to_owned(), path, closure.func.clone()));
             }
             let stem = path.trim_end_matches(".tsx");
             let roots = if program.modules[*module].is_browser_component() {
@@ -893,12 +909,44 @@ fn components(
             roots.push(extract::Root {
                 closure: closure.clone(),
                 slot: Slot::Component {
-                    name: format!("{path}#{export}"),
+                    name: format!("{path}#{name}"),
                 },
-                name: format!("component__{}__{export}", extract::slugify_name(stem).replace('-', "_")),
+                name: format!("component__{}__{name}", extract::slugify_name(stem).replace('-', "_")),
                 plugin: None,
             });
         }
+    }
+    let explicit: std::collections::HashSet<_> = blocks
+        .iter()
+        .filter_map(|(component, _)| component.rsplit_once('#').map(|(_, tag)| tag.to_owned()))
+        .collect();
+    let mut owners = std::collections::HashMap::new();
+    for (tag, path, func) in candidates {
+        if explicit.contains(&tag) {
+            continue;
+        }
+        if let Some(other) = owners.insert(tag.clone(), path) {
+            diagnostics.push(
+                Diag::new(func.span, format!("<{tag}> could refer to {other} or {path}"))
+                    .help(format!(
+                        "export const blocks = [\"{tag}\"] from the file that owns the block"
+                    ))
+                    .phase(diag::Code::Schema),
+            );
+            continue;
+        }
+        if func.params.len() > 1 || func.params.first().is_some_and(|p| p.ann.is_none() || p.rest) {
+            diagnostics.push(
+                Diag::new(
+                    func.span,
+                    format!("<{tag}> needs a typed props object to use it in page.md"),
+                )
+                .help("annotate the component's props with the fields the editor can change")
+                .phase(diag::Code::Schema),
+            );
+            continue;
+        }
+        blocks.push((format!("{path}#{tag}"), func.span));
     }
     // A `"use client"` component an installed package exports compiles too, though no file in
     // sp/components/ re-exports it: a page may import it from the package directly.

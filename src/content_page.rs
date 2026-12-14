@@ -131,14 +131,10 @@ pub fn register(program: &loader::Program, ext: &mut extract::Extracted) -> Resu
             continue;
         }
         let path = first.join(&route.file);
-        let text = program
-            .project
-            .read_to_string(&*program.fs, &path)
-            .map_err(|e| Diag::new(Span::NONE, format!("can't read {}: {e}", route.file)))?
-            .replace("\r\n", "\n");
-        let file = crate::diag::register_file(&path, &text);
+        let text = &program.page_sources[&route.file];
+        let file = crate::diag::register_file(&path, text);
         let at = |line: usize| {
-            let start = offset(&text, line);
+            let start = offset(text, line);
             Span {
                 file,
                 start,
@@ -160,7 +156,7 @@ pub fn register(program: &loader::Program, ext: &mut extract::Extracted) -> Resu
             );
         }
         let (front, body) = if text.starts_with("---\n") {
-            let doc = crate::sync::front_matter::parse_document(&text).map_err(|e| Diag::new(at(e.line), e.message))?;
+            let doc = crate::sync::front_matter::parse_document(text).map_err(|e| Diag::new(at(e.line), e.message))?;
             (doc.front, doc.body)
         } else {
             (serde_json::Map::new(), text.clone())
@@ -171,7 +167,7 @@ pub fn register(program: &loader::Program, ext: &mut extract::Extracted) -> Resu
                     .map(|s| format!("did you mean `{s}`? "))
                     .unwrap_or_default();
                 return Err(Diag::new(
-                    at(key_line(&text, key)),
+                    at(key_line(text, key)),
                     format!("page.md has no front matter key `{key}`"),
                 )
                 .help(format!("{hint}a page.md takes {}", KEYS.join(", "))));
@@ -181,7 +177,7 @@ pub fn register(program: &loader::Program, ext: &mut extract::Extracted) -> Resu
             match front.get(key) {
                 None | Some(Value::Null) => Ok(None),
                 Some(Value::String(s)) if !s.trim().is_empty() => Ok(Some(s.trim().to_string())),
-                Some(_) => Err(Diag::new(at(key_line(&text, key)), format!("`{key}` must be text"))
+                Some(_) => Err(Diag::new(at(key_line(text, key)), format!("`{key}` must be text"))
                     .help(format!("write `{key}: Some words`"))),
             }
         };
@@ -201,7 +197,7 @@ pub fn register(program: &loader::Program, ext: &mut extract::Extracted) -> Resu
             Some(Value::String(s)) if s == "draft" => true,
             Some(_) => {
                 return Err(
-                    Diag::new(at(key_line(&text, "status")), "`status` must be published or draft")
+                    Diag::new(at(key_line(text, "status")), "`status` must be published or draft")
                         .help("write `status: draft` to keep the page from visitors; leave it out to publish"),
                 );
             }
@@ -221,7 +217,7 @@ pub fn register(program: &loader::Program, ext: &mut extract::Extracted) -> Resu
             }
             Some(_) => {
                 return Err(Diag::new(
-                    at(key_line(&text, "robots")),
+                    at(key_line(text, "robots")),
                     "`robots` must be { index?: boolean, follow?: boolean }",
                 )
                 .help("write `robots: { index: false }`"));
@@ -237,11 +233,11 @@ pub fn register(program: &loader::Program, ext: &mut extract::Extracted) -> Resu
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')) =>
             {
-                Some((id, at(key_line(&text, "id"))))
+                Some((id, at(key_line(text, "id"))))
             }
             Some(_) => {
                 return Err(
-                    Diag::new(at(key_line(&text, "id")), "`id` is letters, digits, `.`, `-` and `_`")
+                    Diag::new(at(key_line(text, "id")), "`id` is letters, digits, `.`, `-` and `_`")
                         .help("write `id: about.colophon`"),
                 );
             }

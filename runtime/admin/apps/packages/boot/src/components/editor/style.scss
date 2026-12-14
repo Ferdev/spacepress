@@ -80,8 +80,8 @@ $header-height: variables.$header-height;
 }
 
 // Give the page controls their own row before they crowd out Save.
-@media (max-width: 1080px) {
-	body.spacepress-admin .editor-header:has(.spacepress-section-focus) {
+@media (max-width: 1220px) {
+	body.spacepress-admin .editor-header:has(.spacepress-page-navigation) {
 		display: grid;
 		grid-template: auto auto / auto 1fr auto;
 		height: auto;
@@ -109,5 +109,79 @@ $header-height: variables.$header-height;
 			.spacepress-page-navigation { gap: 0; }
 			.spacepress-section-focus { padding: 0; }
 		}
+	}
+}
+
+.spacepress-interact-exit {
+	position: absolute;
+	inset-block-start: 16px;
+	inset-inline-end: 16px;
+	z-index: 1;
+	border-radius: var( --sp-button-radius );
+	box-shadow: 0 0 0 2px var( --sp-bg );
+}
+
+.spacepress-components {
+	display: grid;
+	grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr);
+	gap: 20px;
+	height: min(52vh, 480px);
+
+	&__browse, &__detail {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		min-height: 0;
+	}
+
+	&__detail { align-items: flex-end; }
+
+	&__list {
+		overflow-y: auto;
+		padding: 2px;
+
+		button {
+			display: block;
+			text-align: start;
+			width: 100%;
+			padding: 10px 12px;
+			color: var( --sp-fg );
+			background: transparent;
+			border: 0;
+			border-radius: var( --sp-radius-md );
+			font: inherit;
+			cursor: pointer;
+
+			&:hover { background: var( --sp-muted-hover ); }
+			&[aria-pressed="true"] { background: var( --sp-muted ); font-weight: 600; }
+			&:focus-visible { outline: 2px solid currentColor; }
+		}
+
+		span {
+			display: block;
+			font-size: 12px;
+			font-weight: 400;
+			color: var( --sp-muted-fg );
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+	}
+
+	&__preview {
+		flex: 1;
+		width: 100%;
+		overflow: auto;
+		background: var( --sp-card );
+		border: 1px solid var( --sp-border );
+		border-radius: var( --sp-radius-md );
+		align-content: center;
+		pointer-events: none;
+	}
+
+	@media (max-width: 600px) {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: 1fr 1fr;
+		height: 70dvh;
 	}
 }

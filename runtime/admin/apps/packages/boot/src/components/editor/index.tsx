@@ -13,7 +13,9 @@ import { addFilter, removeFilter } from '@wordpress/hooks';
 import { useMediaQuery, useMergeRefs, useRefEffect, usePrevious } from '@wordpress/compose';
 import '../media-modal';
 import './content-fields-panel';
+import './field-binding-revision';
 import { PageNavigation, usePageCanvas } from './page-canvas';
+import { InteractExit, useCanvasMode } from './canvas-mode';
 import './style.scss';
 import { useNavigateToEntity } from './use-navigate-to-entity';
 import useIconLabelsPreference from './use-icon-labels-preference';
@@ -132,6 +134,7 @@ function SiteEditor( {
 		[ navigate, editLink, requestedEditLink ]
 	);
 	const { page, site, body, setBody, deck, styleRef, focusRef, revisionsRef, styled, setStyled } = usePageCanvas( postType, postId, isPreview );
+	const canvas = useCanvasMode( body, postType, postId, isPreview );
 	const contentRef = useMergeRefs( [
 		styleRef,
 		focusRef,
@@ -204,9 +207,14 @@ function SiteEditor( {
 				availableTemplates: {},
 				defaultRenderingMode: 'post-only',
 			} ),
-			isPreviewMode: isPreview,
+			// Gutenberg merges settings between renders, so explicitly restore
+			// the document's own permissions when leaving Content.
+			templateLock: canvas.mode === 'content' && settings.templateLock !== 'contentOnly' ? 'all' : settings.templateLock,
+			canLockBlocks: canvas.mode === 'content' ? false : settings.canLockBlocks ?? true,
+			codeEditingEnabled: canvas.mode === 'content' ? false : settings.codeEditingEnabled ?? true,
+			isPreviewMode: isPreview || canvas.mode === 'interact',
 		};
-	}, [ settings, isPreview, contentOnly, navigationEditorSettings ] );
+	}, [ settings, isPreview, contentOnly, navigationEditorSettings, canvas.mode ] );
 
 	if ( ! postType || ! postId ) {
 		return null;
@@ -225,13 +233,14 @@ function SiteEditor( {
 			>
 				{ ! isPreview && (
 					<BackButton>
-						<PageNavigation page={ page } site={ site } body={ body } deck={ deck } styled={ styled } setStyled={ setStyled }>
+						<PageNavigation canvas={ canvas } page={ page } site={ site } body={ body } deck={ deck } styled={ styled } setStyled={ setStyled }>
 							<EditorNavigation to={ backPath( postType, postId, editLink ) } />
 						</PageNavigation>
 					</BackButton>
 				) }
 				<PreferencesModal />
 			</Editor>
+			{ canvas.mode === 'interact' && <InteractExit body={ body } exit={ canvas.exit } /> }
 			<FullscreenMode isActive={ ! isPreview } />
 			{ isPreview && requestedEditLink !== null && (
 				<a

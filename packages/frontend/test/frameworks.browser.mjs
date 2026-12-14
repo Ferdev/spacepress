@@ -255,3 +255,89 @@ test('React islands reuse their root across router updates and release it on rem
   assert.equal(await dialogs.count(), 0);
   assert.deepEqual(errors, []);
 });
+
+test('React blocks map direct fields in the editor without changing saved or hydrated markup', async (t) => {
+  const root = await mkdtemp(fileURLToPath(new URL('./.frontend-fields-', import.meta.url)));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, 'sp/components'), { recursive: true });
+  const source = 'sp/components/Pricing.tsx';
+  await writeFile(path.join(root, source), `
+    import { useState } from 'react';
+    import { Link as PageLink } from 'spacepress/app';
+    const Label = ({ children }) => <em>{children}</em>;
+    function Header({ heading }) { return <header><Label>{heading}</Label></header>; }
+    export default function Pricing({ title: label, plans, banner }) {
+      const [clicks, addClick] = useState(0);
+      const { photo: image } = banner;
+      return <section>
+        <h2>{label}</h2><i>{label.toUpperCase()}</i>
+        <Header heading={label} /><Header heading={label.toUpperCase()} />
+        <button onClick={() => addClick(clicks + 1)}>Count {clicks}</button>
+        <img src={image} alt="" />
+        <img src={image} {...{ src: '/override.jpg' }} alt="" />
+        {plans.map(({name, link, features}, index) =>
+          <article key={index}>
+            <Header heading={name} />
+            <a href={link}>Choose {name}!</a>
+            <PageLink href={link}>{name}</PageLink>
+            {features.map((feature, index) => <p key={index}>{feature}</p>)}
+          </article>)}
+        {plans.filter(p => p.name).map(({name}) => <strong key={name}>{name}</strong>)}
+      </section>;
+    }
+  `);
+  const manifest = await buildReactIslands({
+    root, dir: 'sp', logLevel: 'silent',
+    islands: [{ id: 'price', namespace: 'test/Pricing', source, exportName: 'default', isDefault: true, isBlock: true, blockName: 'test/pricing' }],
+  });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const price = manifest['test/Pricing'];
+  const html = `<!doctype html>
+    <main data-sp-react-island="test/Pricing" data-sp-props='{"title":"Public","banner":{},"plans":[]}'></main>
+    <div id="canvas"></div>
+    <script type="module" src="${price.scripts[0]}"></script>
+    <script type="module" src="${price.blockScripts[0]}"></script>`;
+  await page.route('http://fields.test/**', (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: html });
+    if (!pathname.startsWith('/spacepress-islands/')) return route.abort();
+    return route.fulfill({ path: path.join(root, 'public', pathname), contentType: 'text/javascript' });
+  });
+  await page.goto('http://fields.test/');
+  await page.getByRole('heading', { name: 'Public' }).waitFor();
+  assert.equal(await page.locator('main [data-sp-edit]').count(), 0);
+  const saved = await page.evaluate(() => {
+    const adapter = window.spReactBlocks['test/pricing'];
+    const props = {
+      title: 'Plans', banner: { photo: '/banner.jpg' },
+      plans: [{ name: 'Premium', link: '/premium', features: ['Kit', 'Guide'] }, { name: 'Basic', link: '/basic', features: ['Guide'] }],
+    };
+    const instance = adapter.mount(document.querySelector('#canvas'), props, false, undefined, (path) => path.join('.'));
+    window.changeTitle = () => instance.update({ ...props, title: 'Packages' });
+    return adapter.renderHtml(props, false);
+  });
+  assert.doesNotMatch(saved, /data-sp-edit/);
+  assert.match(saved, /Choose <!-- -->Premium<!-- -->!/);
+  const canvas = page.locator('#canvas');
+  await canvas.locator('h2[data-sp-edit="title"]').waitFor({ timeout: 5000 });
+  assert.deepEqual(await canvas.locator('img').evaluateAll((nodes) => nodes.map((node) => node.dataset.spEditMedia ?? null)),
+    ['banner.photo', null]);
+  assert.equal(await canvas.locator('a').first().getAttribute('data-sp-edit-url'), 'plans.0.link');
+  assert.equal(await canvas.locator('a[data-sp-edit="plans.1.name"]').getAttribute('data-sp-edit-url'), 'plans.1.link');
+  assert.equal(await canvas.locator('a [data-sp-edit="plans.1.name"]').textContent(), 'Basic');
+  assert.deepEqual(await canvas.locator('em').evaluateAll((nodes) => nodes.map((node) => node.dataset.spEdit ?? null)),
+    ['title', null, 'plans.0.name', 'plans.1.name']);
+  assert.equal(await canvas.locator('article').last().getAttribute('data-sp-edit-item'), 'plans.1');
+  assert.equal(await canvas.locator('[data-sp-edit="plans.0.features.1"]').textContent(), 'Guide');
+  assert.equal(await canvas.locator('i[data-sp-edit], strong[data-sp-edit], button [data-sp-edit]').count(), 0);
+  await canvas.getByRole('button', { name: 'Count 0' }).click();
+  await canvas.getByRole('button', { name: 'Count 1' }).waitFor();
+  await page.evaluate(() => window.changeTitle());
+  await canvas.getByRole('heading', { name: 'Packages' }).waitFor();
+  assert.equal(await canvas.getByRole('button').textContent(), 'Count 1');
+  assert.deepEqual(errors, []);
+});

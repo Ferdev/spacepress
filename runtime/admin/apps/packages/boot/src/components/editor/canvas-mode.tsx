@@ -1,0 +1,106 @@
+import { useLayoutEffect, useState } from 'react';
+import { Button, DropdownMenu, MenuGroup, MenuItem } from '@wordpress/components';
+import { __ } from '@wordpress/i18n';
+import { brush, chevronDown, play, typography } from '@wordpress/icons';
+
+type Mode = 'content' | 'design' | 'interact';
+
+export function useCanvasMode( body: HTMLElement | null, postType: string, postId: string, preview: boolean ) {
+	const [ editing, setEditing ] = useState< 'content' | 'design' >( 'design' );
+	const [ interacting, setInteracting ] = useState( false );
+	useLayoutEffect( () => {
+		setEditing( 'design' );
+		setInteracting( false );
+	}, [ postType, postId, preview ] );
+
+	const mode: Mode = interacting ? 'interact' : editing;
+	function choose( next: Mode ) {
+		if ( next !== 'interact' ) setEditing( next );
+		setInteracting( next === 'interact' );
+	}
+
+	useLayoutEffect( () => {
+		if ( ! body || preview ) return;
+		body.dataset.spEditorMode = mode;
+		return () => { delete body.dataset.spEditorMode; };
+	}, [ body, preview, mode ] );
+
+	return { mode, choose, exit: () => setInteracting( false ) };
+}
+
+export function ModePicker( { mode, choose }: { mode: Mode; choose: ( mode: Mode ) => void } ) {
+	const options = {
+		content: { icon: typography, title: __( 'Content', 'spacepress-admin' ), info: __( 'Edit fields and keep the layout in place.', 'spacepress-admin' ) },
+		design: { icon: brush, title: __( 'Design', 'spacepress-admin' ), info: __( 'Insert, move and style blocks.', 'spacepress-admin' ) },
+		interact: { icon: play, title: __( 'Interact', 'spacepress-admin' ), info: __( 'Try live components. App actions can affect real data.', 'spacepress-admin' ) },
+	};
+	return (
+		<DropdownMenu label={ __( 'Editing mode', 'spacepress-admin' ) }
+			text={ options[ mode ].title } icon={ chevronDown }
+			toggleProps={ { size: 'compact', iconPosition: 'right' } }>
+			{ ( { onClose } ) => (
+				<MenuGroup>
+					{ ( [ 'content', 'design', 'interact' ] as const ).map( ( value ) => (
+						<MenuItem key={ value } role="menuitemradio" aria-label={ options[ value ].title } isSelected={ value === mode }
+							icon={ options[ value ].icon } info={ options[ value ].info }
+							onClick={ () => { onClose(); choose( value ); } }>
+							{ options[ value ].title }
+						</MenuItem>
+					) ) }
+				</MenuGroup>
+			) }
+		</DropdownMenu>
+	);
+}
+
+// Gutenberg's preview hides the entire header and turns off its edit shortcuts.
+// Keep an exit outside that header and leave local React interactions enabled.
+export function InteractExit( { body, exit }: { body: HTMLElement | null; exit: () => void } ) {
+	useLayoutEffect( () => {
+		const doc = body?.ownerDocument;
+		// Gutenberg's preview disables all descendants of each block. Let
+		// interactive islands receive clicks even when page styling is off.
+		const style = doc?.createElement( 'style' );
+		if ( doc && style ) {
+			style.textContent = `
+				body[data-sp-editor-mode="interact"] .is-preview-mode .sp-react-island-block > .sp-react-island-canvas {
+					pointer-events: auto;
+				}
+			`;
+			doc.head.append( style );
+		}
+		function escape( event: KeyboardEvent ) {
+			if ( event.key === 'Escape' && ! event.isComposing && ! event.defaultPrevented ) {
+				event.preventDefault();
+				exit();
+			}
+		}
+		function preventNavigation( event: Event ) {
+			const target = event.target as Element | null;
+			if ( event.type === 'submit' || target?.closest( 'a[href], area[href]' ) ) {
+				event.preventDefault();
+				// App handlers still receive the event. Only native navigation is suppressed.
+			}
+		}
+		document.addEventListener( 'keydown', escape );
+		doc?.addEventListener( 'keydown', escape );
+		doc?.addEventListener( 'click', preventNavigation, true );
+		doc?.addEventListener( 'auxclick', preventNavigation, true );
+		doc?.addEventListener( 'submit', preventNavigation, true );
+		return () => {
+			style?.remove();
+			document.removeEventListener( 'keydown', escape );
+			doc?.removeEventListener( 'keydown', escape );
+			doc?.removeEventListener( 'click', preventNavigation, true );
+			doc?.removeEventListener( 'auxclick', preventNavigation, true );
+			doc?.removeEventListener( 'submit', preventNavigation, true );
+		};
+	}, [ body, exit ] );
+	return (
+		<div className="spacepress-interact-exit">
+			<Button variant="primary" size="compact" onClick={ exit } shortcut="Esc">
+				{ __( 'Back to editing', 'spacepress-admin' ) }
+			</Button>
+		</div>
+	);
+}

@@ -30,7 +30,8 @@ function blockAtEdge( doc: Document, backwards: boolean ) {
 
 // Focus is a view of Gutenberg's existing document. Keep the entire tree
 // mounted so List View, nested selections and undo keep their client IDs.
-export function SectionFocus( { body, deck, initial }: {
+export function SectionFocus( { body, deck, initial, design }: {
+	design: boolean;
 	body: HTMLElement;
 	deck: boolean;
 	initial: number | null;
@@ -74,6 +75,9 @@ export function SectionFocus( { body, deck, initial }: {
 		`;
 		if ( deck ) {
 			style.textContent += `
+				body.editor-styles-wrapper:has( .is-root-container > ${ active } ),
+				.is-root-container:has(> ${ active }) { margin: 0 !important; padding: 0 !important }
+				.is-root-container > ${ active } { max-width: none !important; width: 100% }
 				.is-root-container:has(> ${ active }) { min-height: 100dvh; align-content: center }
 				.is-root-container > ${ active } > :is(.sp-inline-preview, .sp-react-island-canvas) > .slide {
 					min-height: 100dvh;
@@ -130,7 +134,7 @@ export function SectionFocus( { body, deck, initial }: {
 				<IconButton variant="minimal" tone="neutral" icon={ chevronRight }
 					label={ deck ? __( 'Next slide', 'spacepress-admin' ) : __( 'Next section', 'spacepress-admin' ) }
 					disabled={ index === order.length - 1 } onClick={ () => void selectBlock( order[ index + 1 ], null ) } />
-				{ canDuplicate && <IconButton variant="minimal" tone="neutral" icon={ plusCircle }
+				{ design && canDuplicate && <IconButton variant="minimal" tone="neutral" icon={ plusCircle }
 					label={ deck ? __( 'Duplicate slide', 'spacepress-admin' ) : __( 'Duplicate section', 'spacepress-admin' ) }
 					onClick={ () => void duplicateBlocks( [ current ] ) } /> }
 			</> }

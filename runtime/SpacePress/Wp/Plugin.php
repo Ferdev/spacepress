@@ -281,8 +281,9 @@ final class Plugin {
 		// Code blocks: highlighted with their title and marked lines, grouped into tabs (no script).
 		add_filter( 'render_block_core/code', array( \SpacePress\Content\Code::class, 'render' ), 10, 2 );
 		add_filter( 'the_content', array( \SpacePress\Content\Code::class, 'groups' ), 20 );
-		// Components content may use as blocks (sp/components: `export const blocks`).
+		// Component blocks and current-record fields for the block editor.
 		add_action( 'init', array( \SpacePress\Content\Blocks::class, 'register' ), 5 );
+		add_action( 'init', array( FieldBindings::class, 'register' ), 5 );
 		ContentPages::register( $this );
 		RoutePages::register( $this );
 		// Before KindUrls, whose rewrite rules include each kind's feed.
@@ -360,6 +361,7 @@ final class Plugin {
 		add_filter( 'wp_revisions_to_keep', array( $this, 'revisionsToKeep' ), PHP_INT_MAX, 2 );
 		add_filter( 'wp_save_post_revision_post_has_changed', array( $this, 'revisionHasChanged' ), 10, 3 );
 		add_action( '_wp_put_post_revision', array( $this, 'snapshotRevision' ), 10, 2 );
+		add_action( '_wp_put_post_revision', array( RevisionVersions::class, 'stamp' ), 10, 2 );
 		add_action( 'before_delete_post', array( $this, 'beforeEditorDelete' ), 10, 2 );
 		add_action( 'deleted_post', array( $this, 'afterEditorDelete' ), 10, 2 );
 	}
