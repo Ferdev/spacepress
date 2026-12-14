@@ -461,7 +461,7 @@ describe("@spacepress/admin-ui components", () => {
     const sent: unknown[] = [];
     const client = makeClient(({ path, method, body }) => {
       if (path === "/wp/v2/users/27?context=view&_fields=id,name") {
-        return { status: 200, headers: {}, body: { id: 27, name: "System" } };
+        return { status: 200, headers: {}, body: { id: 27, name: "Alex &amp; Sam" } };
       }
       if (path === "/wp/v2/users/28?context=view&_fields=id,name") {
         return { status: 403, headers: {}, body: { message: "Private user" } };
@@ -478,14 +478,14 @@ describe("@spacepress/admin-ui components", () => {
     const user = userEvent.setup();
     const { rerender } = render(note("1"));
     const publishing = within(await screen.findByRole("group", { name: "Publishing" }));
-    expect(await publishing.findByText("System")).toBeVisible();
+    expect(await publishing.findByText("Alex & Sam")).toBeVisible();
     expect(publishing.getByText("Author")).toBeVisible();
     await user.type(screen.getByRole("textbox", { name: "Title" }), " draft");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(sent).toEqual([{ title: "First draft" }]));
     rerender(note("2"));
     expect(await screen.findByDisplayValue("Next")).toBeEnabled();
-    expect(screen.queryByText("System")).not.toBeInTheDocument();
+    expect(screen.queryByText("Alex & Sam")).not.toBeInTheDocument();
     expect(screen.queryByText("Private user")).not.toBeInTheDocument();
     expect(screen.queryByText("Author")).not.toBeInTheDocument();
   });
@@ -647,6 +647,56 @@ describe("@spacepress/admin-ui components", () => {
       expect(savedResults).toEqual([{ title: "Updated", meta: { fixed: true } }]),
     );
     expect(states[states.length - 1]?.dirty).toBe(false);
+  });
+
+  test.each(["native", "facade"])("the %s list resolves visible post authors in one scoped request", async (source) => {
+    const collection = {
+      ...NOTES,
+      columns: { ...NOTES.columns, ...columns({ author: { type: "integer", system: true, readOnly: true } }) },
+    };
+    const rows = [
+      { id: 1, title: "First", author: 27 },
+      { id: 2, title: "Second", author: 14 },
+      { id: 3, title: "Third", author: 27 },
+      { id: 4, title: "Private", author: 35 },
+    ];
+    const lookups: URLSearchParams[] = [];
+    const client = makeClient(({ path }) => {
+      const url = new URL(path, "https://example.test");
+      if (url.pathname === "/wp/v2/users") {
+        lookups.push(url.searchParams);
+        return { status: 200, headers: {}, body: [{ id: 14, name: "Sam &lt;Lee&gt;" }, { id: 27, name: "Alex" }] };
+      }
+      if (url.pathname === "/wp/v2/notes") return { status: 200, headers: {}, body: rows };
+      if (url.pathname === "/spacepress/v1/notes") return { status: 200, headers: {}, body: { data: rows } };
+      throw new Error(`Unexpected request ${path}`);
+    }, source === "native" ? { native: { notes: { path: "/wp/v2/notes", postType: "note", terms: {} } } } : {});
+    const list = (visibleColumns: string[]) => (
+      <AdminClientProvider client={client}>
+        <CollectionList
+          collection={collection}
+          query={{}}
+          onQueryChange={() => undefined}
+          onCreate={() => undefined}
+          onEdit={() => undefined}
+          visibleColumns={visibleColumns}
+        />
+      </AdminClientProvider>
+    );
+    const { rerender } = render(list([]));
+    await screen.findByRole("button", { name: "First" });
+    expect(lookups).toEqual([]);
+    rerender(list(["author"]));
+    await screen.findByText("Sam <Lee>");
+    const authors = screen.getAllByRole("row").slice(1).map((row) =>
+      within(row).getAllByRole("cell").at(-2)?.textContent,
+    );
+    expect(authors).toEqual(["Alex", "Sam <Lee>", "Alex", "—"]);
+    expect(lookups.map((q) => Object.fromEntries(q))).toEqual([
+      { context: "view", _fields: "id,name", include: "27,14,35", per_page: "3" },
+    ]);
+    expect(screen.queryByRole("button", { name: "Author" })).toBeNull();
+    expect(collectionListOptions(client, collection, { orderBy: "author" }).orderBy).toBe("id");
   });
 
   test("CollectionList supports status tabs, search, sorting, column visibility, links, and delete", async () => {

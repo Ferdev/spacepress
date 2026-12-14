@@ -4,7 +4,10 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 
 import { buttonProps } from "./buttonProps.js";
 import { AdminApiError } from "../client.js";
-import { allowed, defaults, isRow, singularLabel, text, type Collection, type Row } from "../model.js";
+import {
+  allowed, authorDisplayName, defaults, hasPostAuthor, isAuthorId, isRow, singularLabel,
+  type Collection, type Row,
+} from "../model.js";
 import { DocumentForm, DocumentHeader, type DocumentChangeHandle } from "./DocumentForm.js";
 import { LoadingState, useAdminClient, useAsyncLoad, type LoadState } from "./context.js";
 
@@ -62,8 +65,8 @@ function PostAuthor({ id }: { id: number }) {
   const client = useAdminClient();
   const author = useAsyncLoad(async (signal) => {
     const user = await client.requestJson({ path: `/wp/v2/users/${id}?context=view&_fields=id,name`, signal });
-    return isRow(user) && user.id === id ? text(user.name)?.trim() : undefined;
-  }, [client, id]);
+    return isRow(user) && user.id === id ? authorDisplayName(user.name) : undefined;
+  }, [client, client.role, id]);
   if (author.kind !== "ready" || !author.value) return null;
   return (
     <div className="sp-ui-field">
@@ -76,8 +79,7 @@ function PostAuthor({ id }: { id: number }) {
 function publishingGroup(c: Collection, row?: Row) {
   const keys = ["status", "publishedAt"].filter((key) => c.columns[key]?.system);
   const id = row?.author;
-  const footer = c.kindType === "post" && c.columns.author?.system && c.columns.author.generated &&
-    typeof id === "number" && Number.isSafeInteger(id) && id > 0
+  const footer = hasPostAuthor(c) && isAuthorId(id)
     ? <PostAuthor id={id} />
     : undefined;
   return keys.length || footer ? { legend: "Publishing", keys, footer } : undefined;
