@@ -6,11 +6,8 @@ namespace SpacePress\Wp;
 final class Platform {
 
 	/**
-	 * The oldest WordPress SpacePress boots on: 7.1, the release Spacefast runs
-	 * (docs/decisions/2026-11-17-wordpress-7-1-floor.md). Where 7.2 adds an API (entity fields and
-	 * actions, the Secrets API, core's content abilities), SpacePress uses it when present. Compared
-	 * with PHP's version_compare against the whole version string, so 7.1.x, 7.2's pre-releases and
-	 * later pass, and 7.0.x and 7.1's own pre-releases don't.
+	 * Use core's entity registries and content abilities when available. Compare the full
+	 * version string so prereleases of the minimum supported WordPress do not pass.
 	 */
 	public const WORDPRESS = '7.1';
 	public const PHP       = '8.2';

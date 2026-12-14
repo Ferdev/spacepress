@@ -26,8 +26,8 @@ if ( -1 !== (int) ini_get( 'memory_limit' ) && (int) ini_get( 'memory_limit' ) <
 	ini_set( 'memory_limit', '512M' );
 }
 
-const WP_CORE_VERSION     = '7.1';
-const WP_CORE_SHA256      = 'd1ae02b5ae18428031ffc3943659fa87ab361d827f4aa804adf9276e4dc75df6';
+const WP_CORE_VERSION     = '7.2';
+const WP_CORE_SHA256      = '1c2cc8b25bf47aedc0bf5efcdd3188280cadab326ef40f2f90f84940517889a7';
 const WP_SQLITE_VERSION   = '3.1.2';
 const WP_SQLITE_SHA256    = '04c43be5e200a1633499f7577f3fdc25345d389e1a8ffa64dbd6a4eacfbaaaf6';
 const WP_CLI_PHAR_VERSION = '2.12.0';
