@@ -22,6 +22,7 @@ import {
 	HOST_THEME_PRESETS,
 	setHostThemeColorSettings,
 } from '@spacepress-admin/admin-toolkit';
+import { checkHostContrast } from './host-contrast';
 
 export type HostTheme = 'light' | 'dark';
 
@@ -78,6 +79,16 @@ export function applyHostTheme( next: HostTheme | undefined, colors?: unknown ):
 		} else if ( hostColors.delete( name ) ) {
 			root.style.removeProperty( name );
 		}
+	}
+	if ( hostColors.size ) {
+		checkHostContrast( ( ...roles ) => {
+			for ( const role of roles.length ? roles : COLOR_ROLES ) {
+				const name = `--sp-admin-${ role }`;
+				if ( hostColors.delete( name ) ) {
+					root.style.removeProperty( name );
+				}
+			}
+		} );
 	}
 }
 

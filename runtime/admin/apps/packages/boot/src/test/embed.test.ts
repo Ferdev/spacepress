@@ -1,5 +1,8 @@
 const mockSetHostTheme = jest.fn();
 
+// The WordPress browser journey exercises resolved CSS colors and contrast.
+jest.mock( '../host-contrast', () => ( { checkHostContrast: () => {} } ) );
+
 jest.mock( '@spacepress-admin/admin-toolkit', () => ( {
 	HOST_THEME_PRESETS: {
 		light: { app: { background: '#fcfcfc' } },

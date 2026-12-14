@@ -169,6 +169,62 @@ test('normal WordPress login reaches the shipped admin and root navigation', asy
 // The subdirectory lane proves mounting/login/navigation with the same owner. Writes are
 // exercised once on the standard install, alongside the API's existing storage/access owners.
 if (!subdir) {
+	test('embedded editor keeps controls readable when a host sends incomplete or low-contrast colors', async ({page}) => {
+		await login(page, 'admin');
+		await page.route(`${site}/theme-host`, route => route.fulfill({
+			contentType: 'text/html',
+			body: `<iframe title="Events" src="${site}/wp-admin/admin.php?page=spacepress-admin&amp;p=/collections/events&amp;embed=1&amp;theme=dark"></iframe>`,
+		}));
+		await page.goto(`${site}/theme-host`);
+		const frame = page.frameLocator('iframe[title="Events"]');
+		const create = frame.getByRole('button', { name: 'New Event', exact: true });
+		await expect(create).toBeEnabled();
+		const send = (colors: Record<string, string>) => page.evaluate((values) => {
+			window.frames[0].postMessage({ type: 'spacepress:theme', theme: 'light', colors: values }, location.origin);
+		}, colors);
+		const root = frame.locator('html');
+		await send({
+			primary: '#124578', destructive: '#ffccdd', ring: 'transparent',
+			background: '#161616', foreground: '#161616',
+			'destructive-text': '#ffeeee', 'destructive-soft': '#ffeeee',
+		});
+		await expect(root).toHaveCSS('color-scheme', 'light');
+		await expect(create).toHaveCSS('background-color', 'rgb(30, 254, 87)');
+		await expect(create).toHaveCSS('color', 'rgb(20, 20, 20)');
+		const override = (role: string) => root.evaluate((el, name) => el.style.getPropertyValue('--sp-admin-' + name), role);
+		for (const role of ['destructive', 'ring', 'background', 'foreground', 'destructive-soft', 'destructive-text']) {
+			expect(await override(role)).toBe('');
+		}
+
+		// Black on #777 passes at rest but fails on the darker hover fill.
+		await send({ primary: '#777', 'primary-foreground': 'black', ring: '#235486' });
+		await expect.poll(() => override('ring')).toBe('#235486');
+		await expect(create).toHaveCSS('background-color', 'rgb(30, 254, 87)');
+
+		await send({ 'muted-foreground': 'transparent', primary: '#124578', 'primary-foreground': 'white' });
+		await expect(create).toHaveCSS('background-color', 'rgb(18, 69, 120)');
+		expect(await override('muted-foreground')).toBe('');
+		await send({ popover: '#8f8f8f', destructive: '#ffccdd', 'destructive-foreground': '#321021' });
+		await expect.poll(() => override('destructive')).toBe('#ffccdd');
+		expect(await override('popover')).toBe('');
+
+		await send({
+			'destructive-text': '#eb0e00', 'destructive-soft': 'color-mix(in oklch, #eb0e00 12%, white)',
+			destructive: '#ffccdd', 'destructive-foreground': '#321021', card: '#f6f6f6',
+		});
+		await expect.poll(() => override('card')).toBe('#f6f6f6');
+		expect(await override('destructive-text')).toBe('');
+		expect(await override('destructive')).toBe('#ffccdd');
+
+		await send({ primary: '#124578', 'primary-foreground': '#fff', ring: 'color-mix(in srgb, black 80%, transparent)' });
+		await expect(create).toHaveCSS('background-color', 'rgb(18, 69, 120)');
+		await expect(create).toHaveCSS('color', 'rgb(255, 255, 255)');
+		await create.focus();
+		await expect(create).toHaveCSS('outline-color', 'color(srgb 0 0 0 / 0.8)');
+		await send({});
+		await expect.poll(() => override('primary')).toBe('');
+		await expect(create).toHaveCSS('color', 'rgb(20, 20, 20)');
+	});
 	test('shared control colors and sizing reach nested themes, menus and dialogs', async ({ page, request }) => {
 		const title = `Theme journey ${Date.now()}`;
 		const event = await request.post(`${site}/wp-json/spacepress/v1/events`, {
