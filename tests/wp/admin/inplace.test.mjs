@@ -32,13 +32,19 @@ test('edit the visible block, insert content, review revisions and return to the
   `);
   await writeFile(join(app, 'sp/app/page.css'), '.paper .slide { min-height: 100vh; color: rgb(17, 119, 68) }');
   await writeFile(join(app, 'sp/components/slides.tsx'), `
-    export const blocks = ["Slide"];
+    export const blocks = ["Slide", "DeckSlide"];
+    export function DeckSlide({ title }: { title: string }) {
+      return <section className="slide" data-slug="chapter"><h2>{title}</h2></section>;
+    }
     export function Slide({ text }: { text: string }) {
       return <section className="slide"><h2>{text}</h2></section>;
     }
   `);
   await writeFile(join(app, 'sp/app/about/page.md'),
     '---\ntitle: About\n---\n\n<Slide text="Opening" />\n\n<Slide text="Mission" />\n\nFirst paragraph.\n');
+  await mkdir(join(app, 'sp/app/deck'));
+  await writeFile(join(app, 'sp/app/deck/page.md'),
+    '---\ntitle: Deck\n---\n\n<DeckSlide title="Intro" />\n\n<DeckSlide title="Conclusion" />\n');
   await mkdir(join(app, 'sp/app/grid'));
   await writeFile(join(app, 'sp/app/grid/page.md'), `---
 title: Grid example
@@ -114,7 +120,28 @@ title: Grid example
   await expect(canvas.locator('header a')).not.toHaveAttribute('href');
   await expect(canvas.locator('footer')).toHaveText('Site footer');
   const placement = host.getByRole('button', { name: 'Block placement', exact: true });
+  const action = (name) => host.getByRole('button', { name, exact: true });
+  const focus = action('Focus section');
+  await expect(focus).toHaveAttribute('aria-pressed', 'false');
+  await focus.click();
+  await expect(canvas.locator('.slide:visible')).toHaveText(['Mission']);
+  await action('Previous section').click();
+  await expect(canvas.locator('.slide:visible')).toHaveText(['Opening']);
+  await expect(action('Previous section')).toBeDisabled();
+  await action('Next section').click();
+  await expect(canvas.locator('.slide:visible')).toHaveText(['Mission']);
+  await focus.click();
+  await expect(canvas.locator('.slide:visible')).toHaveCount(2);
+  await expect(selected).toBeInViewport();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const inserter = action('Block Inserter');
+  await inserter.click();
+  const tile = host.locator('.block-editor-block-types-list__item').first();
+  await expect(tile.locator('.block-editor-block-types-list__item-title')).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expect(tile.locator('svg').first()).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expect(inserter).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await placement.click();
+  await expect(tile).toBeHidden();
   await expect(host.getByRole('menuitem', { name: 'Insert after' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(selected).toHaveCSS('color', 'rgb(17, 119, 68)');
@@ -123,12 +150,30 @@ title: Grid example
   await expect(canvas.locator('header')).toHaveCount(0);
   await expect(selected).not.toHaveCSS('color', 'rgb(17, 119, 68)');
   await styles.click();
-  const heading = selected.getByText('Mission', { exact: true });
-  await heading.click();
+  const heading = selected.locator('[data-sp-edit="text"]');
+  const middle = await heading.evaluate((el) => {
+    const range = el.ownerDocument.createRange();
+    range.setStart(el.firstChild, 3);
+    range.setEnd(el.firstChild, 4);
+    const letter = range.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    return { x: letter.left - box.left + 1, y: letter.top - box.top + letter.height / 2 };
+  });
+  await heading.click({ position: middle });
+  await page.keyboard.type('X');
+  await expect(heading).toHaveText('MisXsion');
   await heading.fill('Edited mission');
   await page.keyboard.press('Enter');
   await expect(selected).toHaveText('Edited mission');
-  await canvas.locator('.is-selected[data-block]').focus();
+  await focus.click();
+  await action('Duplicate section').click();
+  await expect(canvas.locator('.slide')).toHaveCount(3);
+  await expect(action('Toggle List View')).toHaveText('3 / 4');
+  await expect(canvas.locator('.slide:visible')).toHaveText(['Edited mission']);
+  await action('Undo').first().click();
+  await expect(canvas.locator('.slide')).toHaveCount(2);
+  await focus.click();
+  await canvas.locator('.slide').last().evaluate((el) => el.closest('[data-block]').focus());
   await page.keyboard.press('ControlOrMeta+Shift+d');
   await expect(canvas.locator('.slide')).toHaveCount(3);
   const added = canvas.locator('.slide').last().getByText('Edited mission', { exact: true });
@@ -139,6 +184,18 @@ title: Grid example
   await page.keyboard.press('End');
   await page.keyboard.press('Enter');
   await page.keyboard.type('New paragraph.');
+  await focus.click();
+  const paragraph = canvas.locator('.is-root-container > p:visible');
+  await paragraph.click();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Backspace');
+  await expect(paragraph).toHaveText('New paragraph.');
+  await action('Previous section').click();
+  await paragraph.click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Delete');
+  await expect(paragraph).toHaveText('First paragraph.');
+  await focus.click();
   await host.getByRole('button', { name: 'Save', exact: true }).first().click();
   await host.getByText('updated.', { exact: false }).first().waitFor();
   const nav = host.getByRole('navigation', { name: 'Page editing' });
@@ -172,6 +229,23 @@ title: Grid example
   await expect(page.getByText('New slide', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(url + '/about/?section=slides');
   await expect(page.getByText('New paragraph.', { exact: true })).toBeVisible();
+
+  await page.goto(url + '/deck/');
+  await page.getByText('Conclusion', { exact: true }).evaluate((node) => node.closest('.slide').scrollIntoView());
+  await edit.click();
+  await expect(action('Focus slide')).toHaveAttribute('aria-pressed', 'true', { timeout: 30000 });
+  await expect(canvas.locator('.slide:visible')).toHaveText(['Conclusion']);
+  await expect(action('Next slide')).toBeDisabled();
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect(action('Save').first()).toBeInViewport({ ratio: 1 });
+  await action('Toggle List View').click();
+  const tree = host.getByRole('treegrid');
+  await expect(tree.getByText('Conclusion', { exact: true })).toHaveCSS('color', 'rgb(20, 20, 20)');
+  await tree.getByText('Intro', { exact: true }).click();
+  await expect(canvas.locator('.slide:visible')).toHaveText(['Intro']);
+  await nav.getByRole('button', { name: 'Back to page' }).click();
+  await expect(edit).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   await page.goto(url + '/grid/');
   await page.getByRole('link', { name: 'Edit', exact: true }).click();

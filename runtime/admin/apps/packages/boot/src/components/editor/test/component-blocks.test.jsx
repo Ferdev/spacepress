@@ -43,6 +43,14 @@ beforeAll( () => {
 	require( '../../../../../../../../SpacePress/Content/client/blocks' );
 } );
 
+it( 'distinguishes components by content in List View and preserves their type in the inspector', () => {
+	const { title, __experimentalLabel: label } = blocks[ 'demo/price-card' ];
+	expect( title ).toBe( 'Price Card' );
+	const attributes = { title: {}, headline: 'Business plan' };
+	expect( label( attributes, { context: 'list-view' } ) ).toBe( 'Business plan' );
+	expect( label( attributes, { context: 'visual' } ) ).toBeUndefined();
+} );
+
 function Card() {
 	const [ attributes, setAttributes ] = element.useState( { size: 'small' } );
 	const Edit = blocks[ 'demo/price-card' ].edit;
