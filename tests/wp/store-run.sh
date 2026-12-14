@@ -147,15 +147,20 @@ ok "the older build serves after the newer one initialized"
 # The host keeps the builds of every version it still serves; here both versions exist.
 [[ $(gc "$first" "[\"$first\",\"$second\"]" true) == '[]' ]] || fail "gc keeping both builds removes nothing"
 dry=$(gc "$first" "[\"$first\"]" true)
-python3 - "$dry" "$second" <<'PY' || fail "dry gc lists build two's manifest, ready marker and app tree: $dry"
+python3 - "$dry" "$second" "$root" "$(json app < "$store/build/$second.json")" <<'PY' || fail "dry gc lists build two's manifests, ready marker and app tree: $dry"
 import json,sys
-removed=json.loads(sys.argv[1]); build=sys.argv[2]
-assert sorted(p.split('/')[-2] for p in removed)==['app','build','ready'], removed
-assert any(p.endswith(build+'.json') for p in removed)
+removed=json.loads(sys.argv[1]); build,root,app=sys.argv[2:]
+assert sorted(removed)==[
+    f"{root}/app/{app}",
+    f"{root}/build/{build}.json",
+    f"{root}/build/{build}.php",
+    f"{root}/ready/{build}.json",
+], removed
 PY
 [[ $(ls "$store/app" | wc -l) -eq 2 ]] || fail "dry gc removes nothing"
 [[ $(gc "$first" "[\"$first\"]" false) == "$dry" ]] || fail "gc removes what the dry run listed"
-[[ $(ls "$store/app" | wc -l) -eq 1 && $(ls "$store/build" | wc -l) -eq 1 && $(ls "$store/runtime" | wc -l) -eq 1 ]] || fail "gc keeps the kept build's runtime and app"
+[[ $(ls "$store/app" | wc -l) -eq 1 && $(ls "$store/runtime" | wc -l) -eq 1 ]] || fail "gc keeps the kept build's runtime and app"
+[[ $(ls "$store/build") == "$(printf '%s\n' "$first.json" "$first.php")" ]] || fail "gc keeps only build one's manifests"
 [[ $(action "$first" | json data.build) == one ]] || fail "the kept build still answers after gc"
 status=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "X-SpacePress-Build: $second" --data '{}' "$url/wp-json/spacepress/v1/actions/which")
 [[ $status == 404 ]] || fail "a collected build is gone, got $status"

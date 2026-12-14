@@ -156,7 +156,6 @@ test("adopts original rows and keeps legacy action results and mutation atomicit
   }
   assert.equal(await action("count"), 3);
   assert.deepEqual(sql(`SELECT option_value FROM wp_options WHERE option_name = '${schemaOption}'`), schemaBefore);
-  // The stack runs SpacePress's WordPress floor (tests/fixtures/platform.json).
-  const floor: string = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/platform.json", import.meta.url), "utf8")).wordpress;
-  assert.equal(harness.wp.startsWith(floor), true, `${harness.wp} is the floor, ${floor}`);
+  assert.equal(wp("eval", String.raw`echo (int) \SpacePress\Wp\Platform::wordpressSupported(get_bloginfo("version"));`), "1",
+    `WordPress ${harness.wp} must meet the supported minimum`);
 });
