@@ -255,7 +255,7 @@ body.spacepress-admin .spacepress-editor-navigation {
 
 		.editor-header__settings { padding: 0; }
 		.editor-header__settings,
-		.editor-document-tools__left { gap: clamp(2px, 5vw - 15px, 10px); }
+		.editor-document-tools__left { gap: clamp(0px, 5vw - 16px, 10px); }
 		padding-inline: clamp(0px, 10vw - 34px, 12px);
 	}
 }

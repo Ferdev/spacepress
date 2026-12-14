@@ -42,6 +42,7 @@ async function newSession(browser: Browser, path: string, label: string, hidden:
 		await signIn(page, role);
 		await page.goto(`${site}${path}`);
 		await expect(page.getByRole('button', { name: 'View options', exact: true })).toBeVisible();
+		await expect(page.getByRole('columnheader').first()).toBeVisible();
 		await expect(page.getByRole('columnheader', { name: label, exact: true })).toHaveCount(hidden ? 0 : 1);
 	} finally {
 		await context.close();
@@ -70,12 +71,13 @@ test.beforeAll(async ({ request }) => {
 test('collection columns persist across reload and fresh sessions, separately for each user', async ({ page, browser }) => {
 	await signIn(page);
 	const path = '/wp-admin/new/collections/authors';
-	const column = 'Published At';
+	const column = 'Status';
 	await page.goto(`${site}${path}`);
 	await resetView(page);
 	await hideColumn(page, column);
 	await page.reload();
 	await expect(page.getByRole('button', { name: 'View options', exact: true })).toBeVisible();
+	await expect(page.getByRole('columnheader', { name: 'Name', exact: true })).toBeVisible();
 	await expect(page.getByRole('columnheader', { name: column, exact: true })).toHaveCount(0);
 	await newSession(browser, path, column, true);
 	await newSession(browser, path, column, false, 'editor');

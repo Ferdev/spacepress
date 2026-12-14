@@ -63,20 +63,29 @@ fn prebuilt_pages_and_the_openapi_document_answer_if_none_match() {
     assert_eq!(seen["prebuilt"], json!([200, true, true]));
     assert_eq!(seen["prebuilt validators"], validated);
     assert_eq!(seen["prebuilt twin has its own"], true);
-    assert_eq!(seen["prebuilt 304 keeps the cache policy"], true);
+    assert_eq!(
+        seen["prebuilt cache policy"],
+        json!(["cache", 304, "private, no-store, max-age=0", "no-cache"])
+    );
     // Signed in: the page renders per request, whatever the client cached.
     assert_eq!(seen["prebuilt signed in"], json!([200, false]));
     assert_eq!(seen["prebuilt head"], true);
-    // One read: the tag names the body sent even when the file changes between opens; an unreadable
-    // file renders as usual for `*` and `""`, never a 304.
+    // The tag names the body sent even when the file changes between opens.
     assert_eq!(
         seen["prebuilt replaced between reads"],
         json!([200, true, "OLD-BODY", true])
     );
-    assert_eq!(seen["prebuilt unreadable"], json!([[200, false], [200, false]]));
-    // Fewer bytes than the reported size, or empty reads that never end: rendered as usual.
-    for mode in ["prebuilt short", "prebuilt empty-read"] {
-        assert_eq!(seen[mode], json!([[200, false, null], [200, false, null]]), "{mode}");
+    // When the prebuilt read fails, the router validates the rendered page instead.
+    for mode in ["prebuilt unreadable", "prebuilt short", "prebuilt empty-read"] {
+        assert_eq!(
+            seen[mode],
+            json!([
+                [200, false, true],
+                [304, false, "", "private, no-store, max-age=0", "no-cache"],
+                [200, false]
+            ]),
+            "{mode}"
+        );
     }
     // 8 MiB with 2 MiB of memory left: streamed, not buffered.
     assert_eq!(
