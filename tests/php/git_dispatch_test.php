@@ -8,8 +8,7 @@ declare(strict_types=1);
  * `repository_dispatch` to the repository; saves in the window join it; `spacepress sync`'s own writes send
  * none; the job runs on Action Scheduler and POSTs to a local stand-in for GitHub's API. The token is
  * read from the environment, else from the Secrets API, which is never replaced by an option.
- * WordPress 7.1 has no Secrets API: a must-use plugin stands in for it there, with WordPress 7.2's
- * function names, so both halves are proven on either.
+ * On hosts without the Secrets API, test both the environment and a stand-in provider.
  */
 
 use SpacePress\Sync\GitDispatch;
@@ -144,10 +143,8 @@ $schema = array(
 		),
 	),
 );
-// WordPress 7.2's Secrets API with a provider of the test's own, as a host registers one
-// ($wp_secrets_provider): kept in a global, never in an option, so the test can tell where the token
-// went, and writable only while the test turns it on. On 7.1 the site first runs as core ships it,
-// without the API; functions with 7.2's names then stand in, there only while spTestSecretsApi is on.
+// Keep the test provider in memory so we can tell whether a token leaked into an option.
+// On hosts without this API, exercise the environment first and install the stand-in below.
 $secrets                     = <<<'PHP'
 <?php
 if (!class_exists('WP_Secrets_Provider')) {
@@ -212,13 +209,13 @@ eq( 'git-dispatch set --repo stores the repository', array( $code, $out['data'][
 eq( 'a repository that is not owner/name is refused', $wp->cli( 'git-dispatch', 'set', '--repo=../x' )[1]['error']['code'] ?? null, 'invalid_input' );
 
 if ( ! $coreSecrets ) {
-	// WordPress 7.1 as it ships: no Secrets API, so with no token in the environment a dispatch could
+	// Without a Secrets API or an environment token a dispatch could
 	// only fail. A save queues none, `status` says why, and a token is refused, never stored.
-	check( 'WordPress 7.1 has no Secrets API', ! function_exists( 'wp_get_secret' ), get_bloginfo( 'version' ) );
+	check( 'the host has no Secrets API', ! function_exists( 'wp_get_secret' ), get_bloginfo( 'version' ) );
 	$db->transaction( static fn () => $db->insert( 'docs', array( 'title' => 'Nowhere to keep a token' ), true ) );
 	eq( 'without a token or a Secrets API, a save queues nothing', count( $all() ), 0 );
 	[$code, $status] = $wp->cli( 'git-dispatch', 'status' );
-	check( '…and status says why', 0 === $code && str_contains( $status['data']['problem'] ?? '', 'SP_GITHUB_DISPATCH_TOKEN' ), $status );
+	check( 'status explains how to enable sync on save', 0 === $code && str_contains( $status['data']['problem'] ?? '', 'Set SP_GITHUB_DISPATCH_TOKEN in the environment or wp-config.php' ), $status );
 	problem( 'set --token without a Secrets API is refused', static fn () => GitDispatch::storeToken( 'ghp_secret_value' ), 409, 'secrets_unavailable' );
 	eq( '…and the token is in no option', (int) $wp->scalar( "SELECT COUNT(*) FROM {prefix}options WHERE `option_value` LIKE '%ghp_secret_value%'" ), 0 );
 	putenv( 'SP_GITHUB_DISPATCH_TOKEN=ghp_from_env' );
@@ -227,7 +224,7 @@ if ( ! $coreSecrets ) {
 	$wp->cli( 'jobs', 'cancel', $pending()[0]['id'] );
 	putenv( 'SP_GITHUB_DISPATCH_TOKEN' );
 
-	// From here, 7.2's Secrets API functions stand in.
+	// From here, stand in for the host Secrets API.
 	eval(
 		<<<'PHP'
 final class WP_Secret { public function __construct(private string $v) {} public function reveal(): string { return $this->v; } }
@@ -239,7 +236,7 @@ function wp_delete_secret(string $name) { unset($GLOBALS['spTestSecrets'][$name]
 PHP
 	);
 
-	// A Secrets API that is there but unavailable (7.2 with a broken provider or key) may hold the
+	// A Secrets API that is there but unavailable (broken provider or key) may hold the
 	// token once it is fixed: the save still queues, and the dispatch fails loudly, saying why.
 	$GLOBALS['spTestSecretsApi'] = false;
 	$db->transaction( static fn () => $db->insert( 'docs', array( 'title' => 'Broken key' ), true ) );

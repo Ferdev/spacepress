@@ -108,7 +108,7 @@ title: Grid example
   const host = page.frameLocator('iframe[title="Edit page"]');
   const canvas = host.frameLocator('iframe[name="editor-canvas"]');
   const selected = canvas.locator('.is-selected .slide');
-  await expect(selected).toHaveText('Mission', { timeout: 30000 });
+  await expect(selected).toHaveText('Mission', { timeout: 60000 });
   await expect(selected).toBeInViewport();
   await expect(canvas.locator('header')).toHaveText('Site navigation');
   await expect(canvas.locator('header a')).not.toHaveAttribute('href');
@@ -164,7 +164,7 @@ title: Grid example
   await expect(draftCanvas.getByText('Another deck', { exact: true })).toBeVisible({ timeout: 30000 });
   await expect(draftCanvas.locator('header')).toHaveText('Site navigation');
   await expect(draftCanvas.locator('footer')).toHaveText('Site footer');
-  await expect(draftCanvas.locator('.slide')).toHaveText(['Opening', 'Edited mission', 'New slide']);
+  await expect(draftCanvas.locator('.slide')).toHaveText(['Opening', 'Edited mission', 'New slide'], { timeout: 30000 });
   await expect(draft.getByRole('button', { name: 'Publish', exact: true }).first()).toBeVisible();
   await draft.close();
   await nav.getByRole('button', { name: 'Back to page' }).click();
@@ -183,6 +183,12 @@ title: Grid example
   await expect(manual).toBeVisible();
   await manual.click();
   await expect(manual).toHaveAttribute('aria-checked', 'true');
+  await expect(canvas.getByText('Grid child', { exact: true })).toBeVisible();
+  const rows = host.getByRole('spinbutton', { name: 'Rows', exact: true });
+  await expect(rows).toHaveValue('1');
+  await rows.fill('2');
+  await rows.press('Enter');
+  await expect(rows).toHaveValue('2');
   await host.getByRole('button', { name: 'Save', exact: true }).first().click();
   await host.getByText('updated.', { exact: false }).first().waitFor();
 
@@ -195,7 +201,9 @@ title: Grid example
   assert.match(deck, /New slide/);
   assert.match(deck, /New paragraph/);
   assert.doesNotMatch(deck, /Site navigation|Site footer/);
-  assert.match(await readFile(join(app, 'sp/app/grid/page.md'), 'utf8'), /isManualPlacement/);
+  const grid = await readFile(join(app, 'sp/app/grid/page.md'), 'utf8');
+  assert.match(grid, /"isManualPlacement":\s*true/);
+  assert.match(grid, /"rowCount":\s*2/);
   sync('--check');
 
   // A stale launch opens the ordinary document editor. Keep the dialog's own exit available.

@@ -46,6 +46,31 @@ wp_add_inline_script( 'spacepress-admin-gutenberg-experiments', 'window.__experi
 wp_add_inline_script( 'spacepress-admin-gutenberg-experiments', 'window.__experimentalEnableGridInteractivity = true' );
 wp_enqueue_script( 'spacepress-admin-gutenberg-experiments' );
 
+// In the WordPress 7.2 block editor, the inspector resets a missing row count
+// as fast as GridLayoutSync fills it in. Start manual placement with a row
+// in the same edit. Core still grows the grid and owns explicit row counts.
+// Limit this to the affected script build, including when a plugin replaces core.
+if ( 'c6b6c0b1f8b4b5c4748c' === ( wp_scripts()->registered['wp-block-editor']->ver ?? null ) ) {
+	wp_add_inline_script(
+		'wp-block-editor',
+		<<<'JS'
+		wp.hooks.addFilter( 'editor.BlockEdit', 'spacepress-admin/manual-grid', ( BlockEdit ) => ( props ) => {
+			if ( props.attributes.layout?.type !== 'grid' ) {
+				return wp.element.createElement( BlockEdit, props );
+			}
+			const setAttributes = ( updates ) => {
+				const layout = updates?.layout;
+				if ( layout?.type === 'grid' && layout.isManualPlacement && layout.rowCount == null ) {
+					updates = { ...updates, layout: { ...layout, rowCount: 1 } };
+				}
+				props.setAttributes( updates );
+			};
+			return wp.element.createElement( BlockEdit, { ...props, setAttributes } );
+		}, 20 );
+		JS
+	);
+}
+
 // The boot module dependencies come from the committed module build.
 $asset_file = is_file( SP_ADMIN_PLUGIN_DIR . 'build/packages/boot/index.asset.php' )
 	? include SP_ADMIN_PLUGIN_DIR . 'build/packages/boot/index.asset.php'
