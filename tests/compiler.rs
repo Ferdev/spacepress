@@ -6117,6 +6117,10 @@ fn the_openapi_document_describes_what_the_api_answers() {
                 described,
             ),
         };
+        if method == "HEAD" {
+            assert!(text.is_empty() && described.get("content").is_none());
+            return Value::Null;
+        }
         let media = content_type.split(';').next().unwrap().trim().to_string();
         let types = described["content"]
             .as_object()
@@ -6834,6 +6838,25 @@ fn the_openapi_document_describes_what_the_api_answers() {
     );
     let signed = file["data"]["url"].as_str().unwrap();
     let download = &signed[signed.find("/files/decks/").unwrap()..];
+    let issued = check(
+        "POST",
+        "/files/decks/upload",
+        Some("author"),
+        &[],
+        &json(json!({ "filename": "slides.txt", "size": 6, "sha256": file["data"]["sha256"] })),
+        200,
+    );
+    let link = issued["data"]["url"].as_str().unwrap();
+    let receipt = check(
+        "PUT",
+        &link[link.find("/files/decks/").unwrap()..],
+        None,
+        &[("Content-Type", "application/octet-stream")],
+        b"slides",
+        201,
+    );
+    assert_eq!(receipt["data"]["sha256"], file["data"]["sha256"]);
+    check("HEAD", download, None, &[], b"", 200);
     check("GET", download, None, &[], b"", 200);
     check(
         "GET",
