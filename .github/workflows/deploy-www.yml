@@ -17,6 +17,10 @@ on:
         required: false
         default: ""
         type: string
+      sync_content:
+        description: Publish reviewed docs and blog changes before the site build goes live
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -69,6 +73,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ steps.ref.outputs.ref }}
+      - name: Require a revision that supports the content sync
+        if: inputs.sync_content && hashFiles('tools/www-sync/main.rs') == ''
+        run: |
+          echo 'Choose a ref containing the reviewed website sync.'
+          exit 1
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .node-version
@@ -90,6 +99,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: npm run build --prefix www
+
+      - name: Sync reviewed docs and posts
+        if: hashFiles('tools/www-sync/main.rs') != ''
+        env:
+          SP_APP_PASSWORD: ${{ secrets.SP_APP_PASSWORD }}
+          SYNC_CONTENT: ${{ inputs.sync_content }}
+        run: cargo run --locked --example www-sync
 
       - name: Push SpacePress build
         working-directory: www

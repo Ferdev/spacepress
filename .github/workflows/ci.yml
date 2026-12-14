@@ -289,6 +289,7 @@ jobs:
         with:
           path: .sp/cache/plugins
           key: plugins-${{ runner.os }}-${{ hashFiles('tests/fixtures/platform.json') }}
+      - run: cargo test --locked --example www-sync
       - run: npm run build --prefix www
       - run: tsc --project www/tsconfig.json
       - run: node scripts/check-www-examples.mjs

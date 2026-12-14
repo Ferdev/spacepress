@@ -26,6 +26,23 @@ keeps existing editable content during a build. Resolve conflicting editor
 changes before publishing the corresponding search and Markdown files.
 The example seeder preserves custom titles and descriptions.
 
+## Deploying the reviewed website content
+
+For the December content update, run **Deploy www** with the reviewed commit
+as the ref and select **Publish reviewed docs and blog changes**. The update
+includes the storage migrations guide and the introductory blog post.
+The workflow writes content before uploading code. If a later step fails,
+rerun the same ref. Each completed record is recognized by its stored digest.
+An unexpected WordPress edit requires review before continuing.
+
+The review file in `tools/www-sync` pins each UID, the previous WordPress
+sync digest, the digest of the Git source as a canonical JSON string, and
+the expected WordPress digest after syncing to a disposable site. The old
+draft may be absent, but a trashed record must stay trashed. Release jobs
+cannot authorize writes. After the rollout, capture the agreed files and
+bases through normal sync and retire this migration before the next content
+change. The ordinary push check still runs.
+
 ## Build and run locally
 
 Install the Node.js version in `../.node-version`, Bun 1.3.14, and the Rust
