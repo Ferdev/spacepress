@@ -72,6 +72,7 @@ body.spacepress-admin {
 	.editor-document-bar__post-type-label,
 	.editor-post-content-information,
 	.editor-post-saved-state,
+	.block-editor-block-inspector .components-base-control__help,
 	.editor-post-card-panel .editor-post-card-panel__description {
 		color: var( --sp-muted-fg );
 	}
@@ -192,6 +193,8 @@ body.spacepress-admin {
 		}
 
 		.editor-header__settings { margin-inline-start: auto; }
+		// The header already provides the outside spacing for Back and Block placement.
+		.editor-header .spacepress-page-navigation { padding-inline: 0; }
 		.editor-header .editor-document-tools,
 		.editor-header .spacepress-admin-site-icon-link { margin: 0; }
 
