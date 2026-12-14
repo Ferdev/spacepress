@@ -106,8 +106,15 @@ test('import a React page, edit the mounted component and sync content without s
   await action('Save').first().click();
   await host.getByText('updated.', { exact: false }).first().waitFor();
   await action('Spacefast version history').click();
-  await expect(host.getByText('Build build-A', { exact: true }).first()).toBeVisible();
-  await page.keyboard.press('Escape');
+  const revisions = host.getByText('Build build-A', { exact: true });
+  await expect(revisions).toHaveCount(2);
+  await revisions.last().click();
+  const history = host.locator('.editor-revisions-canvas__content').frameLocator('iframe[name="editor-canvas"]');
+  await expect(history.getByText('Field notes', { exact: true }).first()).toBeVisible({ timeout: 30000 });
+  await expect(history.getByText('Returns', { exact: true }).first()).toBeVisible();
+  await action('Exit').click();
+  await expect(heading).toHaveText('Edited report');
+  await expect(item).toHaveText('Refunds');
   await action('Back to page').click();
   await expect(page.getByRole('heading', { name: 'Edited report' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Count 0' })).toBeVisible();
