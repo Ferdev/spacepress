@@ -1172,6 +1172,7 @@ impl Builder<'_> {
         let file = self.own_ref("PrivateFile");
         let owner = Access::Owner;
         let signed_in = Access::Role("authenticated".into());
+        let create = Self::rule(&bucket.access, "create", &signed_in);
         let accept = if bucket.accept.is_empty() {
             String::new()
         } else {
@@ -1197,10 +1198,57 @@ impl Builder<'_> {
                     bucket.max_bytes
                 ),
             )
-            .rule(Self::rule(&bucket.access, "create", &signed_in))
+            .rule(create)
             .body(upload("The file, as the multipart field `file`.", json!({})))
             .ok(201, envelope("The stored file, with a signed link.", file.clone()))
             .errors(&[413]),
+        );
+        let upload_path = format!("{base}/upload");
+        let digest = json!({ "type": "string", "pattern": "^[a-f0-9]{64}$" });
+        let filename = json!({ "type": "string", "minLength": 1, "maxLength": 200 });
+        let size = json!({ "type": "integer", "minimum": 0, "maximum": bucket.max_bytes });
+        self.paths.add(
+            &upload_path,
+            "post",
+            Op::new(
+                "Files",
+                format!("files.{name}.signUpload"),
+                format!("Sign an upload to {name}"),
+                format!("Requires a WordPress site account with a role and create access to this bucket. The URL grants PUT of exactly the named file until it expires.{accept}"),
+            )
+            .rule(if open(create) { &signed_in } else { create })
+            .body(body("The expected file.", json!({
+                "type": "object", "required": ["filename", "size", "sha256"],
+                "properties": { "filename": filename, "size": size, "sha256": digest }
+            })))
+            .ok(200, envelope("Upload the raw bytes to this temporary URL.", json!({
+                "type": "object", "required": ["method", "url", "expiresAt"],
+                "properties": { "method": { "const": "PUT" }, "url": { "type": "string" },
+                    "expiresAt": { "type": "string", "format": "date-time" } }
+            })))
+            .errors(&[413]),
+        );
+        let signed_query = |key: &str, description: &str| json!({ "name": key, "in": "query", "required": true, "description": description, "schema": { "type": "string" } });
+        let signature = signed_query("sig", "The link's signature.");
+        let expiry = signed_query("exp", "When the link expires, in Unix seconds.");
+        self.paths.add(
+            &upload_path,
+            "put",
+            Op::new(
+                "Files",
+                format!("files.{name}.put"),
+                format!("Use a signed {name} upload URL"),
+                "Send the exact file bytes to the issued URL. Retrying that URL with the same bytes returns the same receipt.",
+            )
+            .unauthenticated()
+            .params([signed_query("grant", "The upload grant as issued."), signature.clone()])
+            .body(json!({ "required": true, "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } } }))
+            .ok(201, envelope("File receipt without a download URL.", json!({
+                "type": "object", "required": ["id", "bucket", "filename", "size", "sha256", "mime"],
+                "properties": { "id": { "type": "integer" }, "bucket": { "const": name },
+                    "filename": filename, "size": size, "sha256": digest, "mime": { "type": "string" } }
+            })))
+            .errors(&[403, 409, 413]),
         );
         self.paths.add(
             &format!("{base}/{{id}}"),
@@ -1230,13 +1278,23 @@ impl Builder<'_> {
             .ok(200, envelope("The deleted file.", file))
             .errors(&[404]),
         );
+        self.paths.add(
+            &format!("{base}/{{id}}/download"),
+            "head",
+            Op::new(
+                "Files",
+                format!("files.{name}.head"),
+                format!("Inspect a signed {name} download"),
+                "Returns the download headers for a valid signed URL.",
+            )
+            .unauthenticated()
+            .params([id.clone(), expiry.clone(), signature.clone()])
+            .ok(200, json!({ "description": "File headers without a body." }))
+            .errors(&[403, 404]),
+        );
         self.paths.add(&format!("{base}/{{id}}/download"), "get", Op::new("Files", format!("files.{name}.download"), format!("Download a {name} file"), "The file's bytes. The link is the permission: `exp` and `sig` come from the file's `url`, and signing in does not replace them.")
             .unauthenticated()
-            .params([
-                id,
-                json!({ "name": "exp", "in": "query", "required": true, "description": "When the link expires, in Unix seconds.", "schema": { "type": "string" } }),
-                json!({ "name": "sig", "in": "query", "required": true, "description": "The link's signature.", "schema": { "type": "string" } }),
-            ])
+            .params([id, expiry, signature])
             .ok(200, json!({ "description": "The file.", "content": { "*/*": { "schema": { "type": "string", "format": "binary" } } } }))
             .errors(&[403, 404]));
     }
