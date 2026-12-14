@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type FrameLocator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { adminAt, adminRoute, submitSignIn } from './sign-in';
@@ -32,6 +32,15 @@ async function openInspector(page: Page) {
 	const toggle = page.getByRole('button', { name: 'Settings', exact: true });
 	await expect(toggle).toBeVisible();
 	if (await toggle.getAttribute('aria-pressed') !== 'true') await toggle.click();
+}
+// WordPress 7.2 groups plugin menu items under Panels. Earlier versions list them directly.
+async function openPostActions(editor: Page | FrameLocator) {
+	await editor.getByRole('button', { name: 'Options', exact: true }).click();
+	const panels = editor.getByRole('menuitem', { name: 'Panels', exact: true });
+	const view = editor.getByRole('menuitem', { name: /^View Post(?: \(opens in a new tab\))?$/ });
+	await expect(panels.or(view)).toBeVisible();
+	if (await panels.isVisible()) await panels.click();
+	return view;
 }
 test('Identity tabs support keyboard navigation and preserve the application draft', async ({page}) => {
 	await page.goto(`${site}/wp-admin/new/identity`);
@@ -215,6 +224,26 @@ if (!subdir) {
 		await expect.poll(() => override('card')).toBe('#f6f6f6');
 		expect(await override('destructive-text')).toBe('');
 		expect(await override('destructive')).toBe('#ffccdd');
+
+		// With no explicit notice surface, a host's button color supplies the tint.
+		const noticeTint = () => root.evaluate((el) => {
+			const sample = document.createElement('span');
+			sample.style.backgroundColor = 'var(--sp-destructive-soft)';
+			el.ownerDocument.body.append(sample);
+			const tint = getComputedStyle(sample).backgroundColor;
+			sample.remove();
+			return tint;
+		});
+		const pinkTint = await noticeTint();
+		await send({ destructive: 'black', 'destructive-foreground': 'white' });
+		await expect.poll(() => override('destructive')).toBe('black');
+		expect(await noticeTint()).not.toBe(pinkTint);
+
+		// Rejecting a white button also changes the tint underneath the notice.
+		await send({ destructive: 'white', 'destructive-text': '#707070', ring: '#235486' });
+		await expect.poll(() => override('ring')).toBe('#235486');
+		expect(await override('destructive')).toBe('');
+		expect(await override('destructive-text')).toBe('');
 
 		// The row title stays readable with black on gray, but its date and URL vanish on hover.
 		await send({ foreground: '#000', card: '#fff', muted: '#767676', 'muted-foreground': '#767676' });
@@ -1143,6 +1172,15 @@ test('restored native WordPress routes persist settings and published content an
     await expect(page.getByRole('heading', { name: 'Header · Section', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Go back', exact: true }))
         .toHaveAttribute('href', /design(?:%2F|\/)navigation(?:%2F|\/)list$/);
+    const canvas = page.frameLocator('iframe[name="editor-canvas"]');
+    const inspector = page.getByRole('region', { name: 'Editor settings', exact: true });
+    await canvas.locator('[data-type="core/navigation"]').focus();
+    await inspector.getByRole('tab', { name: 'Settings', exact: true }).click();
+    const overlayHelp = inspector.getByText(/^Collapses the navigation options/);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect(overlayHelp).toHaveCSS('color', 'rgb(188, 188, 188)');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect(overlayHelp).toHaveCSS('color', 'rgb(96, 96, 96)');
 
     await page.goto(`${site}/wp-admin/new/`);
     await home.getByRole('link', { name: title, exact: true }).click();
@@ -1150,7 +1188,6 @@ test('restored native WordPress routes persist settings and published content an
     await expect(page).toHaveTitle(/^Edit Post — /);
     const back = page.getByRole('link', { name: 'Go back', exact: true });
     await expect(back).toBeVisible();
-    const canvas = page.frameLocator('iframe[name="editor-canvas"]');
     const paragraph = canvas.locator('[data-type="core/paragraph"]').filter({ hasText: 'Native WordPress public body' });
     await expect(paragraph).toBeVisible();
     await expect(canvas.getByText(/deprecated Classic block/)).toHaveCount(0);
@@ -1182,12 +1219,13 @@ test('restored native WordPress routes persist settings and published content an
     await page.waitForFunction(() => !('activeViewTransition' in document && document.activeViewTransition));
     for (const width of [320, 360]) {
         await page.setViewportSize({ width, height: 844 });
+        await expect.poll(() => editorHeader.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
         await expect(save).toBeInViewport({ ratio: 1 });
         await expect(page.getByRole('link', { name: /^Preview/ })).toBeInViewport({ ratio: 1 });
         const options = page.getByRole('button', { name: 'Options', exact: true });
         await expect(options).toBeInViewport({ ratio: 1 });
-        await options.click();
-        await expect(page.getByRole('menuitem', { name: 'View Post', exact: true })).toHaveAttribute('href', post.link);
+        const view = await openPostActions(page);
+        await expect(view).toHaveAttribute('href', post.link);
         await options.click();
         await expect(options).toHaveAttribute('aria-expanded', 'false');
     }
@@ -1203,10 +1241,11 @@ test('restored native WordPress routes persist settings and published content an
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.emulateMedia({ colorScheme: 'light' });
     await page.getByRole('button', { name: 'View', exact: true }).click();
-    await expect(page.getByRole('menuitem', { name: 'Preview in new tab' })).toBeVisible();
+    const previewItem = page.getByRole('menuitem', { name: /^Preview (?:in new tab|\(opens in a new tab\))/ });
+    await expect(previewItem).toBeVisible();
     await expect(page.getByText('Show template', { exact: true })).toHaveCount(0);
     const opened = page.context().waitForEvent('page');
-    await page.getByRole('menuitem', { name: 'Preview in new tab' }).click();
+    await previewItem.click();
     const preview = await opened;
     await expect(preview.getByRole('heading', { name: `${title} saved`, exact: true })).toBeVisible();
     const previewUrl = new URL(preview.url());
@@ -1254,15 +1293,16 @@ test('restored native WordPress routes persist settings and published content an
     const embedded = host.frameLocator('iframe');
     const navigation = embedded.getByRole('navigation', { name: 'Dashboard', exact: true });
     const options = embedded.getByRole('button', { name: 'Options', exact: true });
-    await options.click();
-    const publishedLink = embedded.getByRole('menuitem', { name: 'View Post', exact: true });
+    const publishedLink = await openPostActions(embedded);
     await expect(publishedLink).toHaveAttribute('href', post.link);
     await expect(publishedLink).toHaveAttribute('target', '_blank');
     await embedded.getByRole('menuitem', { name: 'Search', exact: true }).click();
     await expect(host).toHaveTitle('palette');
     await expect(embedded.getByRole('link', { name: 'Go back' })).toHaveCount(0);
-    for (const width of [430, 390, 375, 360, 320]) {
+    for (const width of [430, 390, 375, 361, 360, 320]) {
         await host.setViewportSize({ width, height: 844 });
+        const header = embedded.locator('.editor-header');
+        await expect.poll(() => header.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
         await expect(options).toBeInViewport({ ratio: 1 });
         await expect(embedded.getByRole('link', { name: /^Preview/ })).toBeInViewport({ ratio: 1 });
         await expect(navigation.getByRole('button', { name: 'Go back' })).toBeInViewport({ ratio: 1 });

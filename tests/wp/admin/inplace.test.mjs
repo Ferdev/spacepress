@@ -263,7 +263,10 @@ title: Grid example
   await expect(tree.getByText('Conclusion', { exact: true })).toHaveCSS('color', 'rgb(20, 20, 20)');
   await tree.getByText('Intro', { exact: true }).click();
   await expect(canvas.locator('.slide:visible')).toHaveText(['Intro']);
+  // The dialog closes before the page reloads. Edit can still belong to the old document.
+  const deckReload = page.waitForEvent('load');
   await nav.getByRole('button', { name: 'Back to page' }).click();
+  await deckReload;
   await expect(edit).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 720 });
 
