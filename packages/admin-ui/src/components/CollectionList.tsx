@@ -27,8 +27,12 @@ import { buttonProps } from "./buttonProps.js";
 import { formatErrorMessage, type ListResult, type SpacepressAdminClient } from "../client.js";
 import {
   allowed,
+  authorDisplayName,
   canQueryColumn,
   collectionListColumns,
+  hasPostAuthor,
+  isAuthorId,
+  isRow,
   label as humanLabel,
   safeHref,
   singularLabel,
@@ -150,6 +154,8 @@ function isSortableColumn(c: Collection, colId: string, isNative: boolean, role:
   if (!Object.hasOwn(c.columns, colId)) return false;
   const col = c.columns[colId];
   if (!canQueryColumn(col, role)) return false;
+  // The backend can only order authors by their numeric IDs.
+  if (colId === "author" && hasPostAuthor(c)) return false;
   if (isNative) return colId === c.title;
   if (col.multiple || NON_SORTABLE_COLUMN_TYPES.has(col.type)) return false;
   if (c.kindType === "post" && c.content === colId) return false;
@@ -223,6 +229,36 @@ function renderCellValue(id: string, col: Column | undefined, value: unknown): R
   );
 }
 
+const MAX_PAGE_SIZE = 100;
+
+function usePostAuthorName(client: SpacepressAdminClient, rows: Row[] | undefined) {
+  // WordPress treats an empty include as a request for all users.
+  const ids = useMemo(
+    () => new Set(rows?.slice(0, MAX_PAGE_SIZE).map((row) => row.author).filter(isAuthorId)),
+    [rows],
+  );
+  const names = useAsyncLoad(async (signal) => {
+    const query = new URLSearchParams({
+      context: "view",
+      _fields: "id,name",
+      include: [...ids].join(","),
+      per_page: String(ids.size),
+    });
+    const users = await client.requestJson({ path: `/wp/v2/users?${query}`, signal });
+    if (!Array.isArray(users)) return;
+    const byId = new Map<number, string>();
+    for (const user of users) {
+      if (!isRow(user) || !isAuthorId(user.id) || !ids.has(user.id)) continue;
+      const name = authorDisplayName(user.name);
+      if (name) byId.set(user.id, name);
+    }
+    return byId;
+  }, [client, client.role, ids], ids.size > 0);
+
+  return (id: unknown) =>
+    names.kind === "ready" && isAuthorId(id) ? names.value?.get(id) : undefined;
+}
+
 /** Normalize the URL once for both the REST request and the host's query key. */
 export function collectionListOptions(
   client: SpacepressAdminClient,
@@ -230,7 +266,7 @@ export function collectionListOptions(
   query: CollectionListQuery,
 ) {
   const page = Math.max(1, query.page ?? 1);
-  const perPage = Math.min(100, Math.max(1, query.perPage ?? 20));
+  const perPage = Math.min(MAX_PAGE_SIZE, Math.max(1, query.perPage ?? 20));
   const canSearch = Boolean(c.title && canQueryColumn(c.columns[c.title], client.role));
   const search = canSearch ? query.search ?? "" : "";
   const statuses = ["all", ...(c.columns.status?.options ?? [])];
@@ -529,6 +565,8 @@ export function CollectionListView({
 
   const isCurrentReady = state.kind === "ready";
   const rows = isCurrentReady ? state.value.rows : [];
+  const showPostAuthor = hasPostAuthor(c) && secondaryColumns.includes("author");
+  const authorName = usePostAuthorName(client, showPostAuthor && isCurrentReady ? rows : undefined);
   const rowId = (row: Row) => String(row[c.primaryKey]);
   const selected = new Set(selectedIds);
   const visibleSelected = rows.map(rowId).filter((id) => selected.has(id));
@@ -574,7 +612,7 @@ export function CollectionListView({
 
   const perPageName = useId();
   const perPageOptions = useMemo(() => {
-    const base = [10, 20, 50, 100];
+    const base = [10, 20, 50, MAX_PAGE_SIZE];
     return base.includes(perPage) ? base : [...base, perPage].sort((a, b) => a - b);
   }, [perPage]);
 
@@ -907,9 +945,21 @@ export function CollectionListView({
                           </Button>
                         )}
                       </td>
-                      {secondaryColumns.map((colId) => (
-                        <td key={colId}>{renderCellValue(colId, c.columns[colId], row[colId])}</td>
-                      ))}
+                      {secondaryColumns.map((colId) => {
+                        if (showPostAuthor && colId === "author") {
+                          const name = authorName(row.author);
+                          return (
+                            <td key={colId}>
+                              {name ? (
+                                <bdi className="sp-ui-cell-truncate">{name}</bdi>
+                              ) : (
+                                <span className="sp-ui-cell-muted">—</span>
+                              )}
+                            </td>
+                          );
+                        }
+                        return <td key={colId}>{renderCellValue(colId, c.columns[colId], row[colId])}</td>;
+                      })}
                       <td>
                         <RowActions
                           title={titleText === "—" ? `${singular} #${id}` : titleText}
