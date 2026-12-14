@@ -103,6 +103,34 @@ A bare scalar tests equality. For example, `where: { published: true, score: { g
 | List fields | `has` for one item, `eq: []` for an empty list |
 | JSON fields | `eq` and `ne` compare the whole value. For a post-backed group, repeater or blocks field, filter on a scalar field instead. |
 
+## Load related records
+
+By default, a reference holds an ID. Use `with` to replace it with a related
+row. For example, an admin viewing the [bookmarks table](/docs/core/schema-and-storage#link-wordpress-content-to-a-sql-table)
+can request just the title of each guide.
+
+```ts
+const bookmarks = await db.bookmarks.list({
+  columns: { id: true },
+  with: { guide: { columns: { title: true } } },
+  limit: 20,
+});
+return bookmarks.map((bookmark) => ({
+  id: bookmark.id,
+  title: bookmark.guide?.title ?? "Unavailable guide",
+}));
+```
+
+- A top-level `where` filters bookmarks. A `where` inside `with.guide` filters the attached guide and keeps the bookmark. A missing or hidden guide can be `null` even when its ID is required.
+- A to-many relation returns an array. Nest `where`, `orderBy` and `limit` under that relation to select a separate list for each parent. Use another `with` there to load the next level.
+- `with: { cover: true }` loads a media field. For a [file bucket](/docs/core/actions-jobs-routes#private-files), a caller without read permission gets the file ID instead of the file object. Check for an object before reading its URL.
+
+The compiler can narrow server reads automatically when it can follow which
+fields a page, handler or helper uses. If you return an entire row, the
+caller can see every readable field on it. Use explicit `columns` to keep
+an API response small and stable as the schema grows. Access rules still
+decide which fields each visitor may read.
+
 ## Search
 
 `list({ search })` and `count({ search })` on a kind, `?search=` on its API and core list routes, `GET /search` and core's `/wp/v2/search` match words at the start of a word in the kind's searchable fields. Results keep the list's own order.

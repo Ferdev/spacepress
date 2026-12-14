@@ -16,10 +16,23 @@ Start in the directory that contains `spacepress.config.ts`. Install the Spacefa
 npm install --save-dev spacefast
 npx sf login
 npx sf whoami
+```
+
+Check the account and team in the output. Keep the project's [migration history and lockfiles](/docs/getting-started/project-structure#what-to-commit) in Git.
+
+If you use [React islands](/docs/core/pages-and-islands#publish-a-react-island-from-source)
+or configured browser entries, install your project dependencies and run
+`npx spacepress frontend` before `sf check`. Repeat this step after browser code
+changes and in a clean CI checkout. Run the check and publish from that same
+directory so the source bundle includes the generated browser files.
+
+```bash
 npx sf check
 ```
 
-Check the account and team in the output. Resolve any compiler diagnostics before uploading. Keep the project's [migration history and lockfiles](/docs/getting-started/project-structure#what-to-commit) in Git.
+Resolve any compiler diagnostics before uploading. If you also edit pages in
+WordPress, [sync saved changes](/docs/integrations/markdown-sync) before you
+publish changes to their source files.
 
 ## Publish a preview
 
@@ -29,7 +42,17 @@ For an existing Space, replace `my-space` with its ID or URL. The preview target
 npx sf publish --space my-space --target preview --wait
 ```
 
-Open the returned preview URL. Check the home page and a route that reads data. If the app has a form, submit it and check the result in the preview. Record the version ID that you tested.
+Open the returned preview URL. Check the home page and a route that reads data.
+Follow a [root-relative link](/docs/core/pages-and-islands#navigate-with-link)
+and confirm you stay on the preview host. If you use an island, interact with it,
+navigate away and return with the browser's Back button. Check that the controls
+still work and that server content appears once. For a form, submit a test entry
+and check the result in the preview. Record the version ID you tested.
+
+Spacefast provides the hosted dashboard and navigation. In
+[SpacePress Admin](/docs/operations/admin), a saved page revision can show the
+Spacefast build it came from. Restoring a page revision changes content.
+Use promotion to switch the live build.
 
 ## Promote the reviewed version
 

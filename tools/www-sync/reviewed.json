@@ -1,57 +1,57 @@
 {
   "content/docs/core/actions-jobs-routes.md": {
     "uid": "zr_cafaa9320a72607c6f4f",
-    "before": "sha256:616772b5931760b9119318467f1f19bfac526c7770effaac2017ffb9c77759f3",
-    "after": "sha256:ae382a01ad0ddc0bf27283708a9cfc242e14ff1ca2759ef27431864223bd8234",
-    "source": "sha256:c36aaefda95cbbe973673219bbe7102a2a46bbbe324953e0429cc03b1873d77b"
+    "before": "sha256:ae382a01ad0ddc0bf27283708a9cfc242e14ff1ca2759ef27431864223bd8234",
+    "after": "sha256:5ede6de3db13f586dea3434d3d77076fe38d34259b6be9fa88ce801d9ec93197",
+    "source": "sha256:6f10409d9e10d0ea5858aa8580a28a95015167308cdbf160d7db6292227a4331"
   },
   "content/docs/core/index.md": {
     "uid": "zr_d0b2392cf818d42828f0",
-    "before": "sha256:00c09d8feb566906958d05585b6e1a850ff6a844d6db84a90d398a26989abd13",
+    "before": "sha256:c72f1786343a2fdf10926dc01716b9a13bab17804f7735bb289a2a51edae5457",
     "after": "sha256:c72f1786343a2fdf10926dc01716b9a13bab17804f7735bb289a2a51edae5457",
     "source": "sha256:1bc6d2ccee612659bee04eba6b40a38e2ac4823bf1c4646df4891f31982d6283"
   },
   "content/docs/core/pages-and-islands.md": {
     "uid": "zr_8ef18da62562fe42af48",
     "before": "sha256:536ea0f643dc05774af912bff6b355e44cd4a83928a8b9c0fd705f0d12dab833",
-    "after": "sha256:7d326a1f05798f1d844d9da82ab4bd4cb1b8dcd0771819d526d867f4bddcc506",
-    "source": "sha256:d2ee8b8356b058e85488da7561b0c4851b0cd436888e921951319dde27fd9325"
+    "after": "sha256:67d20cedfadb340c008232db7d95c01616b23e780a600c66a95bf9ef6caa1219",
+    "source": "sha256:ef5a6e11ef876a1804ce0f32da69b1e48cffa48143ccdf67a519dd8c5b019432"
   },
   "content/docs/core/queries-and-access.md": {
     "uid": "zr_863af58e96e756fc5907",
     "before": "sha256:99a63b487bdeafa29f99072100aebe28a89b8b7e586ab2c5f428bf4e5e2b2c2a",
-    "after": "sha256:fd75f885d190e566e4d77bd1887536b11b57284ac60184bece21a0fff11f7e52",
-    "source": "sha256:80ee4180d58cd9ca0a4329a31e8e7da4cb02c95b37709153c47e3a90eb158b5c"
+    "after": "sha256:d74e25a6518aeefbe0bd477b80798a31dc7698c40b80701566d19f0ce01501e1",
+    "source": "sha256:15f4d3e67fa813aaf3be70de6a07afdbcef1b2c72f196c411dab331b355a61cf"
   },
   "content/docs/core/schema-and-storage.md": {
     "uid": "zr_79c58e3d26cdbacc20be",
     "before": "sha256:ce351c36e457245dff1e6497828ad5b72f4aec17b5343915eb50f11e79aae9ea",
-    "after": "sha256:edc028fa891b8dc954abc0a772348b0c2b7966db2371bf2d1d767dee52107388",
-    "source": "sha256:3197c40965367382e7e79ccea379105f4390f98a6c196fad414af8ce99c2ba0b"
+    "after": "sha256:ba148f243a75edf7b2f7a8d113f6f597f76911e9b97bc51cc4c7e168ffedfa4a",
+    "source": "sha256:fcb06d23c8611f5f8d5f31c7c7e6606e1468dee34ef4b37297c06e9141128acc"
   },
   "content/docs/getting-started/index.md": {
     "uid": "zr_cee836123fa953ed9100",
     "before": "sha256:a3aa8736e6726389cf28b708b0168f3068a27e6d8eccdcaec10898e1ff25e0a6",
-    "after": "sha256:774a2a5e28857e54d0d770aed535186bc179a339b87c5efa7ff6cfb0f18d19d6",
-    "source": "sha256:809c7b120821b24f8518c87e357c4b99a0e375b5a1bfe150fd0e3dc692a6778e"
+    "after": "sha256:424d62f7a7feac1ace2f4e7a3dcf2734ba7f374af5a9863090ba4949d3b1f7e2",
+    "source": "sha256:09ca2ab828ec736f9e282f00f638c0d321ccf9cb299a7a2934f2d448b0d20578"
   },
   "content/docs/getting-started/installation.md": {
     "uid": "zr_7920cac7a56f3e471e53",
     "before": "sha256:c2b862241b160df12ee7348f60d196163c3b2fa105af8a42cd3e4325b4b765bd",
-    "after": "sha256:a13a8685bebd872c26b33bf4a66587d81012c590fabf51ea33555388ec02ccb3",
-    "source": "sha256:38d1d031d0be6d83f1f9c3ddbb631fae099cd58e523a7e73ca838e5e6bbcf39c"
+    "after": "sha256:1d6488710e41910cd61e3ce1170d8d86b826243776dab4b07be0a6d85d6b1c14",
+    "source": "sha256:b29eb44435221b667c7ce2f13e98767b0396e72c12700c5f711485fd4548cf4c"
   },
   "content/docs/getting-started/project-structure.md": {
     "uid": "zr_e76e7a887030c99a122b",
     "before": "sha256:08d819ec9dbd563c474f63c32ae7b7f0896f7efdc25fb8e2a944c722db8d1fa9",
-    "after": "sha256:3b586a2f30bb7e606a7c5f72209a903ec29740aa23eea1cd07a295c046a60470",
-    "source": "sha256:e5196bad8d6af0b23f6a9db3dfd0912325c1bb75d0c1ca7e128e29520939c120"
+    "after": "sha256:1580c35587c346863f285c3a80db6273242de936e0e433af07beecebf86b1730",
+    "source": "sha256:0295621c0d1ad02b711e5ba76c5341215df31083898d3efe0418bef7f06d3607"
   },
   "content/docs/integrations/astro-and-clients.md": {
     "uid": "zr_989fad54379af473492f",
     "before": "sha256:8d08395791a3663e44b7a16f9ea636cd1c2c13a20d1c3dd84b2865d09ec4021b",
-    "after": "sha256:cf597bb48bd9cd13f1fb427a9ce60534021343ea41a123a7eb4015c080303a58",
-    "source": "sha256:730baa28da2a0956a1e5fc299894bfdc12328d3e5959eb2b4d7fff5967b2f4cf"
+    "after": "sha256:c7fb8db4c661ef0edb867480fe67baa112df1b57c7af9985544ca552dca48dae",
+    "source": "sha256:216d563745a2336461980d58e7427d471cd990204b59402582186eb55060702d"
   },
   "content/docs/integrations/docs-package.md": {
     "uid": "zr_6b4be474d059a9533797",
@@ -68,8 +68,8 @@
   "content/docs/integrations/markdown-sync.md": {
     "uid": "zr_b52abeed3074aa6e7cf3",
     "before": "sha256:538202f3bb9e42dc257baa66c78481567891d92c1a0b6080161882ebeab846c2",
-    "after": "sha256:fa223e85e53defbfb12e959cbc460ea19cb80181f9c142ff9911d0a9b4c640f4",
-    "source": "sha256:b6cdc40d5b9d554fe12a30000dea40c890e7d9c578f9379e0938aac53eea0a53"
+    "after": "sha256:eaed90f57e085a14319d17f954658020c8060248bdda6795bf1c12fd1c4c0129",
+    "source": "sha256:6ea858907825dabbc2ccc86fcb6dbbb238a70d26640f6fc8cf31537049d3bab4"
   },
   "content/docs/integrations/react-email.md": {
     "uid": "zr_b8218b94d9e38e5891cc",
@@ -86,32 +86,32 @@
   "content/docs/operations/admin.md": {
     "uid": "zr_626d1bb925432e521de2",
     "before": "sha256:76814d4cc1ea83b10050fcc9e0c366f3254bfd37186ed370abd3ca8ab8987eef",
-    "after": "sha256:cde5152c1681f609897601cc216af32238fb607c6c2f9910341db65eb62736fe",
-    "source": "sha256:6d23c6b88f1672ceffdf7eb16dc0200e3157b70a86d25a23e9528c6483cd48d2"
+    "after": "sha256:4738a7e7856ccec0019760682585c4c5a652c2ebf15c46f9988ea4fd06da0aca",
+    "source": "sha256:bd48ac08d151a9353a2d6c96f09e08d4a134137d7cc2bbe147744e7234c99009"
   },
   "content/docs/operations/cli-and-deploy.md": {
     "uid": "zr_3f4039830d3c09ef98d3",
     "before": "sha256:b56ff8bdec8c15334e05f1fd6edec3e00bc7f57444882c9e96a176a9cd8a2bd6",
-    "after": "sha256:8c77e5f19e7ab6aad4289d6de77b36cff6616c49b4f2382649be9730b4ce51e2",
-    "source": "sha256:d71d7f5a68a64fbbb8b1a3a7aae3c63bb6764b8898179bd86d1d3f9c54581a8a"
+    "after": "sha256:7efd802310f2c9abf09d048521066930a7f36cd1b95d2549b75390edfd9f0a48",
+    "source": "sha256:774124acfbd5626ea78eb3ff58cbc874a444626d429fbd64487cd65d74045f0c"
   },
   "content/docs/operations/deploy-self-hosted.md": {
     "uid": "zr_41c9d0b1a28e7f34c004",
     "before": "sha256:69e88ea68ad5209f85a496bf5febd8aa9540a3d6d1d41ca6960837f7efb73b03",
-    "after": "sha256:aee5ee09ddb10527f6f90e53c017b83451f4983917562a566b3ba7033b0d6338",
-    "source": "sha256:397e9f8fbd9b776e152bcc4aa3dab1678d94df683209b380859c0bfdf7d69f88"
+    "after": "sha256:3fd6bfa74a1ed2d068bb40a0f5d783ac2c349f4a346bfbb23072275a1101dd05",
+    "source": "sha256:204682d3a005e0e696c15d4818fcb0fa2e3c37f72702b8767a176d1024cfa294"
   },
   "content/docs/operations/deploy-spacefast.md": {
     "uid": "zr_41c9d0b1a28e7f34c001",
     "before": "sha256:4a30f0e48d28fe2165d3cd2108acb201b3885ba039955522d43363a04825082d",
-    "after": "sha256:14889291dbceebc553a77139e4da538ee5c095d67e090891a793c0d7532449d6",
-    "source": "sha256:99585efa7da90a37d718031d0500592c9099282d1b4e0a69b99d377fdc17502d"
+    "after": "sha256:0bf778cdb2ddbc7a8e9347d4b97b2bf7fcad481e919cb124734eb523174b4d9d",
+    "source": "sha256:45d62ec1d4aba5abaca6092445e6c395a842cea0354571e846bd57f5d050c7ee"
   },
   "content/docs/operations/deploy-wp-cloud.md": {
     "uid": "zr_41c9d0b1a28e7f34c005",
     "before": "sha256:1240da23534a5326abce79617c09c41793f601517ef0b4e3a5fb98f8dc148658",
-    "after": "sha256:fec7fcae41d50fe8bfd6faa05c3afa69f3ca5c34829fb3e8aa7606a7c16c39b0",
-    "source": "sha256:eebc2ee52f4b7fe1c440923fb0cd8c7f2f5e40591ab8a66d7e379669433095aa"
+    "after": "sha256:d7e4b79eb8a76d3282d434cee04f0c668cc1e8030074de381308b3226993e2af",
+    "source": "sha256:bfa51f7c07bef0673a3adbd27703ddb4a584a10b6b5ec09e9285f22b333661e0"
   },
   "content/docs/operations/index.md": {
     "uid": "zr_a7d6c52b331334a07c9f",
@@ -128,8 +128,8 @@
   "content/docs/reference/host-contract.md": {
     "uid": "zr_9d24b40254b01bf6ed82",
     "before": "sha256:d1f370fff96a5671ca28f8db835921b39515cf80fc8b0dfb47507306609cee95",
-    "after": "sha256:01cfe6c6d04b880c762dfbfce896634bb541aec642ce1cc4ce131691f1b5c165",
-    "source": "sha256:23ad80733f3473a921414bf105fc8fa7118c2a19764463b58b9283bb0ae605a8"
+    "after": "sha256:267265718fec782c9ee5b35fe7b530ef2f914310b7ea0e5a986b1e2bad366189",
+    "source": "sha256:874159d8907a39d273e88c4252f2bf18343f6f62f6ccdb90337352464395d8ca"
   },
   "content/docs/reference/index.md": {
     "uid": "zr_97e3f4a3a8fc2466e9dc",

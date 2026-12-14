@@ -11,12 +11,97 @@ type Release = {
 
 export const releases: Release[] = [
   {
-    id: "unreleased",
-    title: "Unreleased",
+    id: "latest",
+    title: "Latest release",
     date: "",
-    dateLabel: "On main since 1.0.1",
-    compare: "v1.0.1...main",
+    dateLabel: "Changes since 1.0.1",
+    compare: "v1.0.1...09b7164a3857ffd57147a66f796cc0b47fc6d8e2",
     changes: [
+      {
+        topic: "Upgrade",
+        href: "/docs/getting-started/installation#upgrade-an-existing-app",
+        text: "Update the project CLI, then run `spacepress generate` to recreate local types, the client, OpenAPI and theme CSS. Commit migrations and locks alongside the source.",
+      },
+      {
+        topic: "Editable imports",
+        href: "/docs/operations/admin#import-an-editable-page",
+        text: "Preview an HTML or React page with `npx spacepress-blocks editable` and `--dry-run`. Generate a project to let editors change text, images and links in Gutenberg.",
+      },
+      {
+        topic: "In-place editing",
+        href: "/docs/operations/admin#edit-the-page-you-are-viewing",
+        text: "Choose Edit on the page, then focus on one section in the site layout. Use Content to change fields, Design to move blocks and Interact to try a React component.",
+      },
+      {
+        topic: "Page history",
+        href: "/docs/integrations/markdown-sync#pull-page-edits",
+        text: "Compare saved revisions, then run `spacepress sync status --site <url>` to see which edits need to come back to Git. A push can stop for pending edits even after a successful dry run.",
+      },
+      {
+        topic: "Collection forms",
+        href: "/docs/operations/admin#work-with-collection-records",
+        text: "Choose a slug, check the saved author in Publishing and open the saved page. Collection forms and the block editor share controls for editing fields.",
+      },
+      {
+        topic: "People",
+        href: "/docs/operations/admin#manage-identity-and-access",
+        text: "Use the shared People directory to find an account. Identity shows the account actions available to the signed-in user.",
+      },
+      {
+        topic: "Site identity",
+        href: "/docs/core/schema-and-storage#site-settings",
+        text: "Set a public title, description and images in `meta` for WordPress and hosted builds. Move public defaults out of deprecated `global()` records. Page metadata can still override the defaults.",
+      },
+      {
+        topic: "Changing feeds",
+        href: "/docs/core/queries-and-access#page-a-changing-feed-by-id",
+        text: "Use `keyset: \"desc\"` and pass the returned cursor to fetch older records by ID. Newer inserts won’t shift items across pages.",
+      },
+      {
+        topic: "Related records",
+        href: "/docs/integrations/astro-and-clients#filtered-relations",
+        text: "Generated clients now type filtered relations as nullable. Guard unfiltered relations too if access rules can hide the target.",
+      },
+      {
+        topic: "Live queries",
+        href: "/docs/integrations/astro-and-clients#live-subscriptions",
+        text: "Subscriptions defer follow-up reads while a tab is hidden. Call the function returned by `subscribe()` when a view closes.",
+      },
+      {
+        topic: "Signed uploads",
+        href: "/docs/core/actions-jobs-routes#delegate-one-upload",
+        text: "Request a short-lived URL for one file and send the bytes with PUT. Retrying the same upload can recover its receipt. Local storage can reuse identical bytes across revisions.",
+      },
+      {
+        topic: "Resuming downloads",
+        href: "/docs/core/actions-jobs-routes#resume-a-verified-download",
+        text: "Send `Range` and `If-Range` with the original strong ETag. Append bytes only after checking the partial response and its starting offset.",
+      },
+      {
+        topic: "React islands",
+        href: "/docs/core/pages-and-islands#publish-a-react-island-from-source",
+        text: "Run `spacepress frontend` before a host captures source. The compiler flags missing bundles. Navigation and browser history reuse a mounted island without duplicating its server-rendered children.",
+      },
+      {
+        topic: "Rendering",
+        href: "/docs/operations/deploy-self-hosted#deploy-compiled-plugins-directly",
+        text: "Rebuild to pick up smaller PHP chunks for OPcache, direct HTML output for more JSX and fewer waits in async code. Deploy the complete plugin tree so each route can load its chunks.",
+      },
+      {
+        topic: "Database reads",
+        href: "/docs/core/queries-and-access#read-one-record-or-a-page-of-results",
+        text: "The compiler can omit unused columns across server helpers and branches. The runtime reuses prepared statements within a database session and invalidates them when the session changes.",
+      },
+      {
+        topic: "Browser caching",
+        href: "/docs/core/pages-and-islands#check-a-public-response",
+        text: "Unchanged builds keep the same asset URLs. Test a public page with `If-None-Match` to check whether the browser can reuse its copy.",
+      },
+      {
+        topic: "Prebuilt pages",
+        href: "/docs/operations/deploy-wp-cloud#serve-prebuilt-pages-with-nginx",
+        text: "Hosts can opt into a separate public mirror for nginx. Keep the private prebuild directory behind WordPress and check how the page cache handles updates.",
+      },
       {
         topic: "Collection lists",
         href: "/docs/core/pages-and-islands#list-a-collection",
@@ -29,12 +114,12 @@ export const releases: Release[] = [
       },
       {
         topic: "React links",
-        href: "https://github.com/spacefast/spacepress/tree/main/packages/cli#links-in-react-and-native-pages",
+        href: "/docs/core/pages-and-islands#navigate-with-link",
         text: "Import `Link` from `spacepress/app` in React islands. Root-relative links stay on the preview host. On native pages, use `reloadDocument` for a full page load.",
       },
       {
         topic: "Document trees",
-        href: "/docs/reference/language-support#recursive-type-aliases",
+        href: "/docs/core/pages-and-islands#render-a-nested-document",
         text: "Server components can render nested blocks with recursive TypeScript aliases. A `switch` on a field like `block.kind` narrows the available properties in each case.",
       },
       {
@@ -70,7 +155,7 @@ export const releases: Release[] = [
       {
         topic: "Playground",
         href: "/play",
-        text: "Successful builds show compiler hints and migration warnings separately from errors. Indexed WordPress fields no longer trigger advice to move them to a SQL table.",
+        text: "Choose Run in WordPress to try an async page in Playground. Async rendering works without PHP Fibers. Successful builds separate compiler hints and migration warnings from errors.",
       },
     ],
   },

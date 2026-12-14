@@ -98,6 +98,27 @@ Run `npm run status` in the project directory to check the site. Run `npm run st
 - `content/notes/` holds the [Markdown files that sync with WordPress](/docs/integrations/markdown-sync).
 - `AGENTS.md`, `.mcp.json` and the agent skills describe the project to coding agents.
 
+## Upgrade an existing app
+
+Start from a clean branch. In a project created with npm, update the local CLI and regenerate the files your editor and agents use.
+
+```bash
+npm install --save-dev spacepress@latest
+npm ls spacepress
+npx spacepress generate
+npx spacepress init
+npx spacepress check
+npx spacepress build
+```
+
+Compare the installed version with the [release notes](/changelog). If your CLI has no `generate` command, check which version npm installed. Review the package lock, agent instructions, [migration files and plugin locks](/docs/getting-started/project-structure#what-to-commit) before committing. A build writes files locally. It leaves the running site unchanged.
+
+- Move public site identity from a legacy global into [`meta`](/docs/core/schema-and-storage#site-settings).
+- Check for [missing related records](/docs/integrations/astro-and-clients#filtered-relations) before using their fields in a browser client.
+- If editors changed a page in WordPress, [review those edits](/docs/integrations/markdown-sync#pull-page-edits) before publishing.
+
+Run `npm run dev` and check a public page, a signed-in page and a form submission. Then [preview the deployment](/docs/operations/cli-and-deploy#preview-a-deployment).
+
 ## Add modules
 
 `spacepress add` copies a module into the project as files you own. It never overwrites a file.

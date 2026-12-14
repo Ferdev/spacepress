@@ -6,7 +6,11 @@ order: 4
 status: published
 publishedAt: 2026-11-21T09:12:00.000Z
 ---
-Every `spacepress build` writes two things a frontend can import from `sp/_generated/` (or `<dir>/_generated/` with `defineConfig({ dir })`). Neither contains server code.
+After cloning a project or changing the schema, run `npx spacepress generate`
+to refresh the frontend types and client locally. It leaves migrations and
+lock files alone. Both `spacepress dev` and `spacepress build` also write
+these files to `sp/_generated/` (or `<dir>/_generated/` with `defineConfig({ dir })`).
+Neither import includes server code. See [what to commit](/docs/getting-started/project-structure#what-to-commit).
 
 | File | What it is | Use it from |
 |---|---|---|
@@ -29,7 +33,7 @@ A query or mutation with `agents: false` stays off REST discovery and MCP, but t
 
 ## The typed client
 
-Run `npx spacepress build` in the [starter project](/docs/getting-started/installation). Use the generated client from a server script or external frontend. Replace the example REST root with your WordPress site's URL followed by `/wp-json`.
+Run `npx spacepress generate` in the [starter project](/docs/getting-started/installation). Use the generated client from a server script or external frontend. Replace the example REST root with your WordPress site's URL followed by `/wp-json`.
 
 ```ts
 import { createClient, SpacePressError } from "./sp/_generated/client/index.ts";
@@ -58,7 +62,58 @@ through `_live`. In a client component, use `useLive(api.notes.paginate({ keyset
 The `#sp/api` reference returns plain rows. Use `client.notes.paginate()` or a
 server query to load related records with `with`.
 
-A collection read such as `client.notes.list()` returns a `Query`. Use `await` for one response, or call `.subscribe()` for updates. Call the returned function to unsubscribe. The generated `client/README.md` covers sign-in, live updates, and uploads.
+### Filtered relations
+
+In the [blog example](https://github.com/spacefast/spacepress/tree/main/examples/blog),
+each comment has a required `postId`. Load the post with the comment and
+show its title only if the post matches the filter.
+
+```ts
+const comment = await client.comments.get(1, {
+  with: { postId: { where: { status: "published" } } },
+});
+console.log(comment.postId?.title ?? "Post unavailable");
+```
+
+The generated client types `comment.postId` as `Post | null`. A nested
+`where`, positive `offset` or `limit: 0` can exclude even a required target.
+Guard unfiltered relations too when access rules may hide the related
+record. See [loading related records](/docs/core/queries-and-access#load-related-records).
+
+### Live subscriptions
+
+Use `await` for a single response. To keep a list current, call
+`.subscribe()` on the same query. Call the returned function when
+the list closes. This example uses a Stop updates button.
+
+```ts
+function watchNotes(list: HTMLUListElement) {
+  return client.notes.list({ limit: 10 }).subscribe(
+    notes => {
+      list.replaceChildren(...notes.map(note => {
+        const item = document.createElement("li");
+        item.textContent = note.title;
+        return item;
+      }));
+    },
+    error => { list.textContent = error.message; },
+  );
+}
+
+const list = document.querySelector("ul");
+const button = document.querySelector("#stop-updates");
+if (list && button) {
+  const stop = watchNotes(list);
+  button.addEventListener("click", stop, { once: true });
+}
+```
+
+The client delivers the initial result and subsequent changes. A failed
+read calls the error handler and leaves the subscription active. Writes
+through the same client trigger a refresh. Without a live transport the
+client polls at an adaptive interval. A hidden or prerendered tab defers
+subscription reads until it becomes visible. There is no need to run a
+timer or resubscribe on every tab switch.
 
 ## React hooks
 
@@ -75,7 +130,25 @@ export const client = createClient({ url: "https://example.test/wp-json" });
 export const { useQuery, useMutation } = createHooks(React);
 ```
 
-`useQuery(client.notes.list({ limit: 20 }))` keeps a read current. `useMutation((name: string) => client.actions.greet({ name }))` wraps the starter mutation. Supply an `optimistic` callback to update cached data while a request runs. The hooks roll back that change if the request fails.
+Use the hooks inside a component. React stops the subscription on unmount.
+Pass `{ enabled: false }` as the second argument to `useQuery` to pause it.
+
+```tsx
+export function NoteList() {
+  const { data, loading, error } = useQuery(client.notes.list({ limit: 20 }));
+  if (loading) return <p>Loading notes…</p>;
+  if (error) return <p>{error.message}</p>;
+  return <ul>{data?.map(note => <li key={note.id}>{note.title}</li>)}</ul>;
+}
+```
+
+For the starter mutation, call
+`const greeting = useMutation((name: string) => client.actions.greet({ name }))`
+in the component and `await greeting.mutate("Ada")` in its event handler.
+Use `greeting.pending` to disable the submit button and `greeting.error` to
+show failures. Supply an `optimistic` callback as a mutation option to
+update cached data while a request runs. The hooks roll back that change
+if the request fails.
 
 The `spacepress` npm package also exports `spacepress/client` and `spacepress/react`. If an external app only needs the generated client, copy the complete `sp/_generated/client/` directory into it and refresh that copy each time the schema changes.
 

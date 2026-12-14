@@ -62,7 +62,7 @@ document head. A page's fields override its layouts' field by field; `links`,
 export const metadata = {
   title: { default: "Field Notes", template: "%s · Field Notes" },
   description: "Notes.",
-  canonical: "/",
+  canonical: "/", // Set this on the home page. Other pages need their own URL.
   viewport: "width=device-width, initial-scale=1, viewport-fit=cover",
   themeColor: "#030303",
   robots: { index: true, follow: true, maxImagePreview: "large" },
@@ -91,6 +91,11 @@ export const metadata = {
 };
 ```
 
+- Set `metadata.canonical` on each page that needs a preferred URL. SpacePress
+  resolves a local path against the site, applies its permalink format and uses
+  the same absolute URL for the canonical link and `og:url` when it prints Open
+  Graph tags. A `links` entry with `rel: "canonical"` supplies a fallback. The
+  dedicated field takes precedence, so avoid setting it to `"/"` in a shared layout.
 - `viewport` replaces the default `width=device-width, initial-scale=1`, and
   `themeColor` prints `<meta name="theme-color">`.
 - `robots` sets the robots meta tag: `index` and `follow` (false adds
@@ -132,6 +137,7 @@ add nonces or manage scripts see them.
 | Component | Purpose |
 |---|---|
 | `<Link>` | Navigate between pages with the WordPress Interactivity Router. |
+| `<Image>` | [Load responsive images](#responsive-imported-images) and prioritize the main image. |
 | `<Content>` | Render WordPress blocks through `the_content`. |
 | `<Html>` | Render sanitized HTML. |
 | `<CollectionLoop>` | [List a collection](#list-a-collection) through the WordPress Query Loop. |
@@ -140,6 +146,65 @@ add nonces or manage scripts see them.
 | `<LoginForm>` | Render a WordPress sign-in form. |
 | `<TemplatePart>` | Include part of the current theme. |
 | `<Live id="...">` | Mark a region for live updates. |
+
+### Navigate with Link
+
+Import `Link` from `"spacepress/app"` in a page or a React island. A root-relative
+document link keeps visitors on the current host, including an embedded preview.
+The next example uses a native server component. Its `prefetch` prop is only
+available with the WordPress router. For `sp/app/notes/page.tsx` and
+`sp/app/map/page.tsx`, the generated routes omit trailing slashes.
+WordPress applies the site's permalink format.
+
+```tsx
+import { Link } from "spacepress/app";
+
+export function Navigation() {
+  return (
+    <nav>
+      <Link href="/notes" prefetch>Notes</Link>
+      <Link href="/map" reloadDocument>Open map</Link>
+    </nav>
+  );
+}
+```
+
+Use `prefetch` to prepare a page for navigation and `reloadDocument` for a
+page that runs a script on document load. On server pages rendered per request,
+`requireAuth` tells WordPress to build a sign-in URL for signed-out visitors.
+Enforce access on the destination page too.
+
+In a React island, write `<Link href="/notes">Notes</Link>`. It renders an
+ordinary anchor. React accepts `reloadDocument` and excludes the WordPress
+options `prefetch` and `requireAuth`.
+
+### Render a nested document
+
+A server component can render a tree of unknown depth. Give the nodes a
+non-generic type alias and the component an explicit return type. In this example
+the `type` field tells TypeScript which nodes have children.
+
+```tsx
+// sp/components/Inline.tsx
+import type { JSX } from "spacepress/jsx-runtime";
+
+type TextNode =
+  | { type: "text"; value: string }
+  | { type: "strong"; children: TextNode[] };
+
+export function Inline({ node }: { node: TextNode }): JSX.Element {
+  switch (node.type) {
+    case "text":
+      return <>{node.value}</>;
+    case "strong":
+      return <strong>{node.children.map((child) => <Inline node={child} />)}</strong>;
+  }
+}
+```
+
+Pass a node to `<Inline node={node} />` in your page. The recursive reference must
+go through a field, array element or map value. Render text as a JSX expression
+so the renderer escapes it.
 
 ### List a collection
 
@@ -201,7 +266,7 @@ WordPress's wrappers around each item carry the post's id and type, not its term
 
 ### Feeds
 
-Do not write an RSS route. A collection with a permalink has WordPress's own feed below the fixed start of its pattern, and each term has one below its URL:
+A collection with a [permalink](/docs/core/schema-and-storage#permalinks-and-feeds) has WordPress's own feed below the fixed start of its pattern, and each term has one below its URL:
 
 | Permalink | Feed |
 | --- | --- |
@@ -242,7 +307,23 @@ You can also pass a `string[]` from your own data source. Only pass paths intend
 
 ### Responsive imported images
 
-Import a local JPEG, PNG, or WebP and pass its URL to `<Image>` or `<img>`. When packaging the plugin, SpacePress can produce smaller WebP files at widths of 480, 960, and 1600 pixels. The generated `srcset` includes only widths below the original that save bytes. Set `sizes` to match your layout. A priority image's preload uses the same candidates as the image. An explicit `srcSet` takes precedence.
+Import a local JPEG, PNG, or WebP and pass its URL to `<Image>` or `<img>`. When packaging the plugin, SpacePress can produce smaller WebP files at widths of 480, 960, and 1600 pixels. The generated `srcset` includes only widths below the original that save bytes. Set `sizes` to match your layout. A priority image's preload uses the same candidates as the image. On a plain `<img>`, an explicit `srcSet` takes precedence.
+
+```tsx
+// sp/app/page.tsx
+import { Image } from "spacepress/app";
+import cover from "./cover.jpg";
+
+export default function Home() {
+  return <Image src={cover} alt="The observatory at dusk" sizes="(max-width: 48rem) 100vw, 48rem" priority />;
+}
+```
+
+Reserve `priority` for the main image visible on first load. It loads eagerly
+with high fetch priority. Other `<Image>` elements default to lazy loading
+and asynchronous decoding. SpacePress fills in dimensions from the imported
+image. Rebuilding the same inputs keeps the generated asset URLs stable so
+returning visitors can reuse cached files.
 
 The original file stays available. SpacePress skips resizing for images with
 animation, transparency, rotation, high bit depth, or an embedded color
@@ -353,7 +434,7 @@ Put the island in its own `.tsx` file under `sp/components/`, start it with `"us
 Import standard React hooks (`useState`, `useEffect`, `useRef`) from `"react"`, SpacePress client hooks (`useLive`, `useMutation`, `useMount`, `useEvent`, `sharedState`, `uploadFile`) from `"spacepress/react"`, and typed references (`api`) from `"#sp/api"`. For supported hooks, SpacePress renders the initial HTML in PHP and compiles the interactive logic into a WordPress Interactivity API store. This path runs without React in the browser. [Components that import React libraries](#react-islands-with-npm-packages) use a different runtime.
 
 <Warning title="Server modules stay on the server">
-A `"use client"` file cannot import runtime values from `"spacepress/server"`, `"spacepress/server/*"`, or `"spacepress/app"`, directly or through another module. The build refuses it. Read and write data through `api` instead.
+A `"use client"` file cannot import runtime values from `"spacepress/server"` or `"spacepress/server/*"`, even through another module. From `"spacepress/app"`, you can import types and the named [`Link`](#navigate-with-link) component. Importing `Link` as a value selects the React runtime. Keep helpers such as `notFound` in the server page. Use `api` to read and write data.
 </Warning>
 
 ### Defer an island
@@ -514,6 +595,22 @@ export function Counter({ start }: { start: number }) {
 
 Import `Counter` in a page and render `<Counter start={0} />`. SpacePress loads
 the bundle when the component enters the viewport.
+
+SpacePress manages the React root for each island. When the WordPress router
+keeps the island's DOM element, React receives the new props and keeps local
+state. When the element goes away, SpacePress unmounts the root. Render
+server-provided `children` where they belong in the React tree, including
+inside a portal. SpacePress moves the server markup there. Avoid copying it
+or calling `createRoot` on an island yourself.
+
+### Publish a React island from source
+
+When a host captures your source before compiling it, run `npx spacepress frontend`
+in the project root first. The source bundle needs `sp/_generated/react-islands.json`
+and the whole `public/spacepress-islands/` directory, including shared modules,
+editor scripts and stylesheets. Generate these files in the publishing workspace.
+Keep them out of Git. If the compiler names a missing island script or stylesheet,
+rebuild the frontend and capture the files together.
 
 ### Separate browser entries
 
@@ -732,7 +829,42 @@ file. Both settings are optional.
 
 ## Static export
 
-Set `output: "static"` in `defineConfig()` and export `staticParams()` on dynamic routes, then run `spacepress export` to emit a standalone static site to `sp/dist/static/`.
+Set `output: "static"` in `defineConfig()` to render every page as a signed-out
+visitor. SpacePress lists the published items for a page that serves a
+collection's permalink. On other dynamic pages, return one set of parameters
+per URL from `staticParams()`.
+
+```tsx
+// sp/app/visits/[day]/page.tsx
+import type { PageProps, StaticParams } from "./$types";
+
+export function staticParams(): StaticParams {
+  return [{ day: "saturday" }, { day: "sunday" }];
+}
+
+export default function Visit({ params }: PageProps) {
+  return <h1>Visit on {params.day}</h1>;
+}
+```
+
+```bash
+npx spacepress export --site-url https://your-site.example
+```
+
+Deploy the contents of `sp/dist/static/` to your static host. Use `--base /guide`
+for a site served under `/guide`. The public origin in `--site-url` lets the
+exporter write canonical URLs and a sitemap.
+
+By default, the exporter starts a temporary local WordPress with your project's
+content. To export saved content from an existing WordPress site, sign in as an
+editor or administrator and pass `--site https://your-wordpress.example`. The site
+must run the same build as your checkout. The exporter checks same-site links
+and reports destinations missing from the export.
+
+Keep `output: "server"` for pages with a request-specific `search`, an access
+rule on the page or layout, or HTTP handlers. You can still prebuild individual
+public pages on WordPress with `export const prerender = true` and the same
+rules for listing dynamic URLs.
 
 If your self-hosted fonts allow subsetting, run `spacepress export --subset-fonts`. SpacePress reads the text WordPress rendered across the exported routes, including translated content and form labels. It emits a content-hashed WOFF2 face for those characters when that face is smaller. The browser can still fetch the original font for content added by a client component. When that content mixes characters from both faces, kerning and ligatures can differ at the boundary. Leave subsetting off for editable text that needs identical shaping after every change.
 
@@ -754,3 +886,34 @@ WordPress can make a response private at runtime. Examples include signed-in req
 For a fixed route with no query string, the compiler's purge map can cover the reads that the render made. Other shareable pages record their reads by URL, including query variants. Committed writes purge affected URLs and their Markdown twins.
 
 SpacePress automatically prebuilds eligible literal pages on apps without a WooCommerce store, locale routing, or compiled WordPress hooks. Set `export const prerender = false` to opt out. Set `export const prerender = true` to prebuild an eligible page explicitly.
+
+On WordPress, Action Scheduler runs `sp_prebuild` in the background. When
+a write invalidates a prebuilt page, WordPress renders it on request until
+the replacement is ready.
+
+### Check a public response
+
+Request the same URL twice without cookies. Replace the example URL with a
+public page's final address. The second request sends the first response's
+`ETag` back to the server.
+
+```bash
+url=https://your-site.example/notes/
+curl -sS -D - -o /dev/null --etag-save page.etag "$url"
+curl -sS -D - -o /dev/null --etag-compare page.etag "$url"
+```
+
+Look for `Cache-Control` and `ETag`. Eligible buffered HTML, prebuilt files and
+cacheable `route.ts` responses support conditional requests. If the validator
+still matches, expect `304 Not Modified` with no body. SpacePress marks that
+response private so a shared cache cannot serve the empty body to other
+visitors. `X-SpacePress-Prebuilt: 1` identifies a file served by the PHP
+prebuilt-page handler.
+
+For a public page, `max-age=0` tells the browser to revalidate and `s-maxage`
+sets the shared cache lifetime in seconds. With the WP Cloud
+`edge_cache_purge_uris` hook active, SpacePress also advertises
+`stale-while-revalidate` for the shorter of that lifetime and 60 seconds.
+Other hosts default to zero. For a positive shared lifetime, set
+`SP_APP_STALE_WHILE_REVALIDATE` in `wp-config.php` or the server environment
+to a number of seconds. Use `0` to turn it off.

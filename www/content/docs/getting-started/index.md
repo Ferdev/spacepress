@@ -19,3 +19,12 @@ Run the starter with WordPress Studio, edit a page, and test the form.
 Find the app code, generated types, and migrations in your project.
 </Card>
 </CardGroup>
+
+## Already have a project?
+
+[Upgrade the CLI](/docs/getting-started/installation#upgrade-an-existing-app) and check [what changed](/changelog). Choose a task to try in your app.
+
+- [Edit a page in WordPress](/docs/operations/admin#import-an-editable-page) and [bring the edits back to Git](/docs/integrations/markdown-sync#pull-page-edits).
+- [List a collection](/docs/core/pages-and-islands#list-a-collection), [subscribe to a feed](/docs/core/pages-and-islands#feeds) or [page through changing results](/docs/core/queries-and-access#page-a-changing-feed-by-id).
+- [Delegate a file upload](/docs/core/actions-jobs-routes#delegate-one-upload) or [resume a download](/docs/core/actions-jobs-routes#resume-a-verified-download).
+- [Publish an interactive component](/docs/core/pages-and-islands#publish-a-react-island-from-source) and [check a cached page](/docs/core/pages-and-islands#check-a-public-response).

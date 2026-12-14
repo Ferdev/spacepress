@@ -27,6 +27,8 @@ after a failed initialization.
 `vendor.spacepress.json`, and `manifest.json`. On an update, pass the previous
 compiled tree as `previous-output`. Its snapshot supplies the migration baseline.
 
+Before capturing a project with React islands, [generate the browser bundle](/docs/core/pages-and-islands#publish-a-react-island-from-source) and include its manifest, scripts and styles in the same upload. Serve browser assets for the selected build through the loader. On WP Cloud, the optional [public nginx mirror](/docs/operations/deploy-wp-cloud#serve-prebuilt-pages-with-nginx) is separate from the private prebuild directory described below.
+
 ## Manifest
 
 A compiled manifest has the format `spacepress.hosted.v1`. It includes

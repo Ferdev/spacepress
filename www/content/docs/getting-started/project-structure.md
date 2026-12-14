@@ -145,7 +145,7 @@ Choose imports for the environment that runs the code.
 | `"spacepress"` | Build time (schema and config) | `defineConfig`, `definePlugin`, `collection`, `table`, `taxonomy`, `extend`, `files`, `f` field builders, `query`, `mutation`, `job`, `cron`, `env`, shared types |
 | `"spacepress/server"` | Server (PHP) | `db` for standalone server components and helpers, `HttpError` |
 | `"spacepress/server/wp"` | Server (PHP) | `wp` (`wp.action`, `wp.filter`), `abilities`, WordPress core functions, `WP_Post` / `WP_User` / `WP_Query` |
-| `"spacepress/app"` | Pages and layouts | `Link`, `Content`, `Html`, `Image`, `Live`, `Comments`, `Pagination`, `Search`, `LoginForm`, `headings`, `apiReference`, `useFormState`, `notFound`, `redirect`, and the `PageProps` / `LayoutProps` / `RouteRequest` types |
+| `"spacepress/app"` | Pages and layouts, plus `Link` in React | `Link`, `CollectionLoop`, `FileList`, `Content`, `Html`, `Image`, `Live`, `Comments`, `Pagination`, `Search`, `LoginForm`, `headings`, `apiReference`, `useFormState`, `notFound`, `redirect`, and the `PageProps` / `LayoutProps` / `RouteRequest` types |
 | `"spacepress/commerce"`, `"spacepress/admin"`, `"spacepress/danger"` | Build time | Commerce builders (`store`), admin builders (`adminScreen`), and destructive-migration opt-in (`destructiveMigrations`) |
 | `"react"` | `"use client"` islands | `useState`, `useEffect`, `useRef`, compiled to the WordPress Interactivity API |
 | `"spacepress/react"` | `"use client"` islands and external React apps | `useLive`, `useMutation`, `useMount`, `useEvent`, `sharedState`, `uploadFile` |
@@ -154,7 +154,7 @@ Choose imports for the environment that runs the code.
 
 See [typed clients and React hooks](/docs/integrations/astro-and-clients) for external frontends. Configure [site styles](/docs/core/pages-and-islands#site-identity-and-style) with `defineConfig({ style })`.
 
-A `"use client"` file that imports `"spacepress/server"`, `"spacepress/server/*"`, or `"spacepress/app"`, directly or through another module, fails the build. Use `import type` for type-only dependencies.
+Keep `"spacepress/server"`, `"spacepress/server/*"` and server page helpers out of client components and their shared helpers. Use `import type` for type-only dependencies. A named [`Link` import from `"spacepress/app"`](/docs/core/pages-and-islands#navigate-with-link) also works in a React island. For a source deployment, [bundle the island before uploading](/docs/core/pages-and-islands#publish-a-react-island-from-source).
 
 Pages and layouts receive a visitor-scoped `db` in their props. Queries and mutations receive `db` in their first handler argument. Use `db.<kind>` for visitor access and `db.system.<kind>` for an explicit trusted operation. Hierarchical kinds expose `nav()` and `pager()` on the same handle.
 
