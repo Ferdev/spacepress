@@ -385,6 +385,20 @@ describe("@spacepress/admin-ui client & transports", () => {
     expect(await client.uploadFile("docs", new File(["hi"], "new.pdf"))).toMatchObject({ id: 4 });
   });
 
+  test("native authors come only from the post when the schema provides a system author", () => {
+    const { transport } = mockTransport(() => { throw new Error("Unexpected request"); });
+    const client = new SpacepressAdminClient({ transport });
+    const note: Collection = {
+      name: "notes", label: "Notes", primaryKey: "id", kindType: "post", access: {},
+      columns: columns({ author: { type: "integer", system: true, readOnly: true } }),
+    };
+    const meta = { author: "Guest writer" };
+    expect(client.fromNative(note, { author: 42, meta }).author).toBe(42);
+    expect(client.fromNative(note, { meta }).author).toBeNull();
+    const custom = { ...note, columns: columns({ author: { type: "text" } }) };
+    expect(client.fromNative(custom, { author: 42, meta }).author).toBe("Guest writer");
+  });
+
   test("view links use the saved destination and never a field, draft, or foreign origin", async () => {
     const notes: Collection = {
       name: "notes", label: "Notes", primaryKey: "id", kindType: "post",
