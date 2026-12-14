@@ -1234,6 +1234,27 @@ eq( 'queued sibling succeeds', $queued, 'saved' );
 eq( 'queued sibling keeps its write', count( $db->findMany( 'comments', array( 'where' => array( 'name' => 'queued-sibling' ) ) ) ), 1 );
 eq( 'queued sibling keeps its receipt', Receipts::once( 'fn', 'queued-sibling', static fn () => 'reran' ), 'saved' );
 
+// The caller awaiting a receipt must resume before the next sibling opens its
+// transaction. Otherwise rolling back that sibling can undo the caller's write.
+$caller_write = JsJobs::run(
+	static fn () => JsJobs::async(
+		static function () use ( $db, $pid ): string {
+			$first = Receipts::once( 'fn', 'before-write', static fn () => JsPromise::from( 'ready' ) );
+			$next  = Receipts::once(
+				'fn',
+				'after-write',
+				static fn () => JsPromise::rejected( 'sibling failed' )
+			);
+			JsJobs::await( $first );
+			$db->insert( 'comments', array( 'postId' => $pid, 'name' => 'caller-write', 'body' => 'kept' ) );
+			return JsJobs::await( $next->then( null, static fn ( $reason ) => $reason ) );
+		}
+	),
+	array()
+);
+eq( 'the second sibling rolls back', $caller_write, 'sibling failed' );
+eq( 'a sibling rollback preserves the resumed caller’s write', count( $db->findMany( 'comments', array( 'where' => array( 'name' => 'caller-write' ) ) ) ), 1 );
+
 // ---- the job and its Action Scheduler action commit or roll back together (shared with tests/wp/jobs.test.ts) ----
 foreach ( firstJobsTransactionCases( 'notify', array( 'postId' => $pid ) ) as [$label, $actual, $expected] ) {
 	eq( $label, $actual, $expected );
