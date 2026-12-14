@@ -55,6 +55,26 @@ title: Grid example
 <p>Grid child</p>
 <!-- /wp:paragraph --></div>
 <!-- /wp:group -->
+
+<!-- wp:group -->
+<div class="wp-block-group"><!-- wp:separator -->
+<hr class="wp-block-separator has-alpha-channel-opacity"/>
+<!-- /wp:separator -->
+
+<!-- wp:paragraph -->
+<p>Between blocks</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:image -->
+<figure class="wp-block-image"><img src="/wp-includes/images/blank.gif" alt="After text"/></figure>
+<!-- /wp:image --></div>
+<!-- /wp:group -->
+
+<!-- wp:group -->
+<div class="wp-block-group"><!-- wp:paragraph -->
+<p>Next section</p>
+<!-- /wp:paragraph --></div>
+<!-- /wp:group -->
 `);
   const compiler = join(process.env.CARGO_TARGET_DIR ?? join(root, 'target'), 'debug/spacepress');
   execFileSync(compiler, ['build', app], { cwd: root, stdio: 'inherit' });
@@ -265,6 +285,25 @@ title: Grid example
   await expect(rows).toHaveValue('2');
   await host.getByRole('button', { name: 'Save', exact: true }).first().click();
   await host.getByText('updated.', { exact: false }).first().waitFor();
+
+  // Textless blocks are still valid neighbors inside a focused section.
+  const between = canvas.getByText('Between blocks', { exact: true });
+  await between.click();
+  await focus.click();
+  await expect(canvas.getByText('Grid child', { exact: true })).toBeHidden();
+  await between.click();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Backspace');
+  await expect(canvas.locator('[data-type="core/separator"].is-selected')).toBeVisible();
+  await between.click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Delete');
+  await expect(canvas.locator('.is-selected img[alt="After text"]')).toBeVisible();
+  await expect(between).toBeVisible();
+  await expect(canvas.getByText('Next section', { exact: true })).toBeHidden();
+  await action('Next section').click();
+  await expect(canvas.getByText('Next section', { exact: true })).toBeVisible();
 
   const sync = (mode) => execFileSync(compiler, ['sync', app, '--site', url, mode, '--json'], {
     cwd: root, env: { ...process.env, SP_APP_PASSWORD: users.admin.appPassword },

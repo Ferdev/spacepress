@@ -1,31 +1,31 @@
 import { useLayoutEffect, useState } from 'react';
 // @ts-expect-error - @wordpress/block-editor does not ship declarations.
 import { store as blockStore } from '@wordpress/block-editor';
-import { hasBlockSupport } from '@wordpress/blocks';
+import { getBlockType, hasBlockSupport } from '@wordpress/blocks';
 import { useDispatch, useSelect } from '@wordpress/data';
 import { store as editorStore } from '@wordpress/editor';
 import { __ } from '@wordpress/i18n';
 import { chevronLeft, chevronRight, fullscreen, plusCircle } from '@wordpress/icons';
 import { IconButton } from '@wordpress/ui';
 
-// Gutenberg merges adjacent RichText blocks at the caret boundary, including
-// siblings hidden by focus. Leave deletions inside the visible section alone.
-function preventHiddenMerge( this: HTMLElement, event: KeyboardEvent ) {
-	if ( event.isComposing || ( event.key !== 'Backspace' && event.key !== 'Delete' ) ) return;
-	// WordPress can dispatch key events on the iframe body. The selection
-	// identifies the editable field that owns the keystroke.
-	const selection = this.ownerDocument.getSelection();
+// Key events can target the iframe body. Find the RichText field and block
+// from the caret, leaving selection deletion and IME input to Gutenberg.
+function blockAtEdge( doc: Document, backwards: boolean ) {
+	const selection = doc.getSelection();
 	if ( ! selection?.isCollapsed || ! selection.anchorNode ) return;
 	const anchor = selection.anchorNode;
 	const field = ( anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement )
 		?.closest( '.block-editor-rich-text__editable' );
-	const root = field?.closest( '.is-root-container > [data-block]' );
-	if ( ! root ) return;
-	const edge = this.ownerDocument.createRange();
-	edge.selectNodeContents( root );
-	if ( event.key === 'Backspace' ) edge.setEnd( selection.anchorNode, selection.anchorOffset );
-	else edge.setStart( selection.anchorNode, selection.anchorOffset );
-	if ( ! edge.toString() ) event.preventDefault();
+	if ( ! field ) return;
+	const edge = doc.createRange();
+	edge.selectNodeContents( field );
+	if ( backwards ) edge.setEnd( anchor, selection.anchorOffset );
+	else edge.setStart( anchor, selection.anchorOffset );
+	// Ignore Gutenberg's empty-field padding, but count inline objects and soft breaks.
+	if ( edge.toString().replaceAll( '\uFEFF', '' ) ) return;
+	const objects = field.querySelectorAll( 'img, br[data-rich-text-line-break], [contenteditable="false"]' );
+	if ( Array.from( objects ).some( ( node ) => edge.intersectsNode( node ) ) ) return;
+	return field.closest( '[data-block]' )?.getAttribute( 'data-block' );
 }
 
 // Focus is a view of Gutenberg's existing document. Keep the entire tree
@@ -37,7 +37,8 @@ export function SectionFocus( { body, deck, initial }: {
 } ) {
 	const [ override, setOverride ] = useState< boolean | null >( null );
 	const [ last, setLast ] = useState< string | null >( null );
-	const { selectBlock, duplicateBlocks } = useDispatch( blockStore );
+	const blocks = useSelect( blockStore );
+	const { selectBlock, duplicateBlocks, mergeBlocks } = useDispatch( blockStore );
 	const { setIsListViewOpened } = useDispatch( editorStore );
 	const { order, current, multiple, canDuplicate, listOpen } = useSelect( ( select ) => {
 		const blocks = select( blockStore );
@@ -81,6 +82,25 @@ export function SectionFocus( { body, deck, initial }: {
 			`;
 		}
 		doc.head.append( style );
+		const preventHiddenMerge = ( event: KeyboardEvent ) => {
+			if ( event.defaultPrevented || event.isComposing || ( event.key !== 'Backspace' && event.key !== 'Delete' ) ) return;
+			const backwards = event.key === 'Backspace';
+			const direction = backwards ? -1 : 1;
+			if ( ! blocks.getAdjacentBlockClientId( current, direction ) ) return;
+			const id = blockAtEdge( doc, backwards );
+			if ( ! id || ( id !== current && blocks.getBlockRootClientId( id ) !== current ) ) return;
+			// Only the section itself or a direct child can merge across its
+			// boundary. A visible sibling can be textless (image, separator).
+			const sibling = id !== current && blocks.getAdjacentBlockClientId( id, direction );
+			if ( sibling && backwards ) return;
+			event.preventDefault();
+			// Forward Delete tries the parent's next sibling first. Target
+			// the visible pair instead, respecting locks and non-mergeable fields.
+			if ( sibling && blocks.canRemoveBlock( id ) && blocks.canRemoveBlock( sibling ) &&
+				getBlockType( blocks.getBlockName( id ) )?.merge ) {
+				void mergeBlocks( id, sibling );
+			}
+		};
 		body.addEventListener( 'keydown', preventHiddenMerge, true );
 		doc.scrollingElement?.scrollTo( 0, 0 );
 		return () => {
@@ -88,7 +108,7 @@ export function SectionFocus( { body, deck, initial }: {
 			style.remove();
 			body.querySelector( '.is-root-container > ' + active )?.scrollIntoView( { block: 'center' } );
 		};
-	}, [ body, current, focused, deck ] );
+	}, [ body, current, focused, deck, blocks, mergeBlocks ] );
 
 	if ( ! current || ( order.length < 2 && ! focused && ! deck ) ) return null;
 	const index = order.indexOf( current );
