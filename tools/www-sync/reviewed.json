@@ -32,8 +32,8 @@
   "content/docs/getting-started/index.md": {
     "uid": "zr_cee836123fa953ed9100",
     "before": "sha256:a3aa8736e6726389cf28b708b0168f3068a27e6d8eccdcaec10898e1ff25e0a6",
-    "after": "sha256:424d62f7a7feac1ace2f4e7a3dcf2734ba7f374af5a9863090ba4949d3b1f7e2",
-    "source": "sha256:09ca2ab828ec736f9e282f00f638c0d321ccf9cb299a7a2934f2d448b0d20578"
+    "after": "sha256:f916a39ffdbc4f1cbaec3e3b041f4082b8c1e55047d4007bd87a1a78cd68ee88",
+    "source": "sha256:b8ac720a56a9cac2aa202841ee45c993274a7f312728d9886a8669dcaa92f79d"
   },
   "content/docs/getting-started/installation.md": {
     "uid": "zr_7920cac7a56f3e471e53",

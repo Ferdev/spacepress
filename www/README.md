@@ -31,7 +31,12 @@ The example seeder preserves custom titles and descriptions.
 For the December content update, run **Deploy www** with the reviewed commit
 as the ref and select **Publish reviewed docs and blog changes**. The update
 includes the storage migrations guide and the introductory blog post.
-The workflow writes content before uploading code. If a later step fails,
+The workflow reads the current records and deploy user through the authenticated
+site API. It sends reviewed updates to WP-CLI over the same pinned SSH host
+used for static assets. Large guides travel on standard input because the public
+HTTP endpoint rejected a guide with a non-JSON 406. The WordPress sync abilities
+check the expected digest and permissions for each record. The workflow then
+reads back the records over HTTP before uploading code. If a later step fails,
 rerun the same ref. Each completed record is recognized by its stored digest.
 An unexpected WordPress edit requires review before continuing.
 
@@ -78,9 +83,11 @@ Run these commands from the repository root after building with the local
 (cd www && bun x --no-install playwright-core install chromium-headless-shell)
 npm exec --yes --package=typescript@5.9.3 -- tsc --project www/tsconfig.json
 node scripts/check-www-examples.mjs
+php -d memory_limit=768M tools/www-sync/test.php
 npm test --prefix www
 ```
 
+The content sync test uses PHP with SQLite and the pinned WP-CLI download.
 CI installs Chromium with `--with-deps` on Linux. The suite copies the site into
 a temporary project, starts WordPress on SQLite, syncs Markdown, and seeds the
 examples before running Chromium. It stops and removes its own site afterward.

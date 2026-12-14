@@ -7,7 +7,13 @@ use spacepress::sync::{
     client::{Client, Credential},
     files, yaml_out,
 };
-use std::{collections::BTreeMap, env, fs, path::Path};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    io::Write,
+    path::Path,
+    process::{Command, Stdio},
+};
 
 #[derive(Deserialize)]
 struct Review {
@@ -77,6 +83,58 @@ fn transition<'a>(review: &'a Review, current: Option<&Value>) -> Result<Option<
     }
 }
 
+// Keep the reviewed bodies on stdin, separate from the remote shell and its argument size limit.
+fn wp_command(user: u64) -> String {
+    let code = include_str!("apply.php")
+        .strip_prefix("<?php")
+        .unwrap()
+        .replace('\'', "'\\''");
+    format!("wp --user={user} eval '{code}'")
+}
+
+fn publish_updates(client: &Client, updates: &[Value]) -> Result<(), String> {
+    let user = client.get("/me").map_err(|e| e.message())?["id"]
+        .as_u64()
+        .filter(|id| *id > 0)
+        .ok_or("Missing authenticated WordPress user")?;
+    let required = |key| {
+        env::var(key)
+            .ok()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| format!("Missing {key}"))
+    };
+    let host = required("PRESSABLE_SSH_HOST")?;
+    let login = required("PRESSABLE_SSH_USER")?;
+    let mut known_hosts = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+    writeln!(known_hosts, "{}", required("PRESSABLE_SSH_KNOWN_HOSTS")?).map_err(|e| e.to_string())?;
+    let batch = json!({"site": required("SITE_URL")?, "user": user, "updates": updates});
+    let mut child = Command::new("sshpass")
+        .args([
+            "-e",
+            "ssh",
+            "-T",
+            "-o",
+            "PreferredAuthentications=password",
+            "-o",
+            "PubkeyAuthentication=no",
+        ])
+        .args(["-o", "StrictHostKeyChecking=yes", "-o"])
+        .arg(format!("UserKnownHostsFile={}", known_hosts.path().display()))
+        .args(["--", &format!("{login}@{host}"), &wp_command(user)])
+        .env_remove("SP_APP_PASSWORD")
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Starting website sync: {e}"))?;
+    let sent = child.stdin.take().unwrap().write_all(batch.to_string().as_bytes());
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(format!(
+            "WordPress content sync failed ({status}). Check sync status before retrying."
+        ));
+    }
+    sent.map_err(|e| format!("Sending reviewed content: {e}"))
+}
+
 fn prepare(root: &Path, client: &Client, publish: bool) -> Result<(), String> {
     let reviews = reviewed_files(root)?;
     let mut pending = Vec::new();
@@ -111,7 +169,11 @@ fn prepare(root: &Path, client: &Client, publish: bool) -> Result<(), String> {
             let record = source(root, path, &reviews)?;
             let item = live.remove(&review.uid);
             if let Some(expected) = transition(review, item.as_ref()).map_err(|why| format!("{path}: {why}"))? {
-                pending.push((path, route.clone(), json!({"expect": expected, "record": record})));
+                pending.push(json!({
+                    "collection": collection,
+                    "input": {"expect": expected, "record": record},
+                    "after": review.after,
+                }));
             } else if let Some(item) = item {
                 stored.insert(path, item["record"].clone());
             }
@@ -126,14 +188,10 @@ fn prepare(root: &Path, client: &Client, publish: bool) -> Result<(), String> {
         return Err("Run Deploy www manually with sync_content enabled to publish reviewed docs and posts".into());
     }
     println!("{} reviewed content updates", pending.len());
-    for (path, route, request) in pending {
-        let reply = client
-            .post(&route, &request)
-            .map_err(|e| format!("{path}: {}", e.message()))?;
-        if reply["digest"] != reviews[path].after {
-            return Err(format!("{path}: WordPress returned an unexpected digest"));
-        }
-        stored.insert(path, reply.get("record").unwrap_or(&request["record"]).clone());
+    if !pending.is_empty() {
+        publish_updates(client, &pending)?;
+        // Read back through the same HTTP API push uses. Never send a second batch on drift.
+        return prepare(root, client, false).map_err(|e| format!("Verifying WordPress after sync: {e}"));
     }
     // WordPress normalizes Markdown when storing blocks. Let push check that exact
     // spelling against the site, including any edits made while we were syncing.
