@@ -17,8 +17,6 @@ final class Runtime {
 	private static array $commands = array();
 	/** Why the shared system tables are behind this runtime (failed or contended upgrade), else null. */
 	private static ?string $unavailable = null;
-	/** Why the last app() call could not load the app, else null. */
-	private static ?string $app_problem = null;
 
 	public static function boot( string $runtimeFile ): void { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
 		if ( self::$booted ) {
@@ -129,11 +127,7 @@ final class Runtime {
 		self::$managed = true;
 		\SpacePress\Env::isolate( $variables );
 		self::boot( $runtimeFile ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
-		$plugin = self::app( $appDir, $appDir . '/' . basename( $appDir ) . '.php', $schema ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
-		if ( null === $plugin ) {
-			throw new \RuntimeException( 'Cannot mount the managed SpacePress app: ' . ( self::$app_problem ?? 'check platform requirements' ) );
-		}
-		return $plugin;
+		return self::app( $appDir, $appDir . '/' . basename( $appDir ) . '.php', $schema ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
 	}
 
 	public static function managed(): bool {
@@ -398,7 +392,6 @@ final class Runtime {
 		if ( self::$app_file === $mainFile ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
 			return self::$plugin;
 		}
-		self::$app_problem = null;
 		try {
 			if ( null !== self::$plugin ) {
 				throw new \RuntimeException( 'only one SpacePress app can be active; deactivate the other app first' );
@@ -438,7 +431,9 @@ final class Runtime {
 			);
 			return self::$plugin;
 		} catch ( \Throwable $error ) {
-			self::$app_problem = $error->getMessage();
+			if ( self::$managed ) {
+				throw new \RuntimeException( 'Cannot mount the managed SpacePress app: ' . $error->getMessage(), 0, $error );
+			}
 			self::notice( $error->getMessage() );
 			return null;
 		}

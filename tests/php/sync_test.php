@@ -2084,7 +2084,12 @@ $store   = $argv[3];
 $build   = $argv[4];
 $meta    = json_decode( (string) file_get_contents( "$siteDir/site.json" ), true, 512, JSON_THROW_ON_ERROR );
 wpDefine( $siteDir, $meta['url'] );
-require_once ABSPATH . 'wp-settings.php';
+try {
+	require_once ABSPATH . 'wp-settings.php';
+} catch ( RuntimeException $error ) {
+	echo json_encode( array( 'mountError' => $error->getMessage(), 'cause' => $error->getPrevious()?->getMessage() ) ), "\n";
+	exit;
+}
 try {
 	$receipt = \SpacePress\Loader\Loader::initialize( $store, $build );
 	echo json_encode(
@@ -2286,6 +2291,15 @@ eq(
 	),
 	array( 1, 1, $goodInit['articles'][0]['id'] ?? -1, array( 'seedArticles', 'seedAuthors' ) )
 );
+
+// A host must see the specific platform problem when a required plugin is unavailable.
+file_put_contents(
+	"$loaderSite/content/mu-plugins/no-two-factor.php",
+	"<?php add_filter( 'option_active_plugins', static fn ( array \$plugins ): array => array_diff( \$plugins, array( 'two-factor/two-factor.php' ) ) );"
+);
+$reason = 'two-factor ' . \SpacePress\Wp\Platform::PLUGINS['two-factor']['version'] . '+ is required (found inactive)';
+eq( 'managed mount preserves the missing plugin and cause', $runLoader( $goodBuildId ), array( 'mountError' => "Cannot mount the managed SpacePress app: $reason", 'cause' => $reason ) );
+
 foreach ( array( 'seedAuthors', 'seedArticles', 'aSeedItems', 'seedNodes' ) as $name ) {
 	unlink( $seedDir . '/' . $name . '.json' ); }
 unlink( $seedDir . '/.ignored.json' );
