@@ -37,6 +37,34 @@ final class Code {
 
 	private static ?Highlighter $highlighter = null;
 
+	/** Nesting depth for {@see without_highlight()}: skips syntax highlighting while scanning headings. */
+	private static int $suppress = 0;
+
+	/**
+	 * Bounded request cache of rendered code lines, keyed by language, marks and source.
+	 *
+	 * @var array<string, string>
+	 */
+	private static array $cache = array();
+
+	/** @var array<string, true> Newly highlighted blocks awaiting the final response policy. */
+	private static array $pending = array();
+
+	private const CACHE_GROUP = 'spacepress_code';
+	private const CACHE_MAX   = 256;
+	private const CACHE_BYTES = 262144;
+	private const CACHE_TTL   = 86400;
+
+	/** Run `$scan` without syntax-highlighting `core/code` blocks or enqueuing `code.css`. */
+	public static function without_highlight( callable $scan ): mixed {
+		++self::$suppress;
+		try {
+			return $scan();
+		} finally {
+			--self::$suppress;
+		}
+	}
+
 	/**
 	 * The options of every fence in a Markdown document, in order: a list with one entry per
 	 * code fence, each the attributes its info string sets beyond the language.
@@ -153,6 +181,9 @@ final class Code {
 
 	/** `render_block_core/code`: the block's code, highlighted, with its title and marked lines. */
 	public static function render( string $html, array $block ): string {
+		if ( self::$suppress > 0 ) {
+			return $html;
+		}
 		$attrs    = $block['attrs'] ?? array();
 		$class    = (string) ( $attrs['className'] ?? '' );
 		$language = preg_match( '/(?:^|\s)language-(\S+)/', $class, $m ) === 1 ? strtolower( $m[1] ) : null;
@@ -161,12 +192,7 @@ final class Code {
 		}
 		$source = html_entity_decode( str_replace( array( '<br>', '<br/>', '<br />' ), "\n", $code[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		$source = rtrim( $source, "\n" );
-		$lines  = self::lines( self::highlight( $source, $language ) );
-		$marked = self::marked( (string) ( $attrs['highlight'] ?? '' ) );
-		$body   = '';
-		foreach ( $lines as $n => $line ) {
-			$body .= '<span class="spacepress-code-line' . ( isset( $marked[ $n + 1 ] ) ? ' spacepress-code-marked' : '' ) . '">' . $line . "</span>\n";
-		}
+		$body   = self::highlight( $source, $language, (string) ( $attrs['highlight'] ?? '' ) );
 		$title = is_string( $attrs['title'] ?? null ) && '' !== $attrs['title'] ? $attrs['title'] : null;
 		self::style();
 		$pre   = '<pre class="spacepress-code' . ( null !== $language ? ' language-' . esc_attr( $language ) : '' ) . '"><code>' . $body . '</code></pre>';
@@ -175,15 +201,56 @@ final class Code {
 		return '<figure class="wp-block-code spacepress-code-block"' . ( is_string( $attrs['group'] ?? null ) && '' !== $attrs['group'] ? ' data-sp-group="' . esc_attr( $attrs['group'] ) . '" data-sp-tab="' . esc_attr( $title ?? $language ?? 'code' ) . '"' : '' ) . '>' . $label . $pre . '</figure>';
 	}
 
-	/** highlight.php's HTML for the code, or the code escaped when the language is plain or unknown. */
-	private static function highlight( string $source, ?string $language ): string {
-		self::$highlighter ??= new Highlighter();
-		try {
-			// A language highlight.php doesn't have (`text`, a typo) throws: the code shows as written.
-			return self::$highlighter->highlight( self::ALIASES[ $language ] ?? (string) $language, $source )->value;
-		} catch ( \Throwable ) {
-			return esc_html( $source );
+	/** Only persist blocks actually emitted in a public response. A nested render may have produced other code. */
+	public static function cache_public_blocks( string $html ): void {
+		foreach ( self::$pending as $key => $_ ) {
+			$body = self::$cache[ $key ];
+			if ( str_contains( $html, '<code>' . $body . '</code>' ) ) {
+				wp_cache_set( $key, $body, self::CACHE_GROUP, self::CACHE_TTL );
+			}
 		}
+		self::$pending = array();
+	}
+
+	private static function highlight( string $source, ?string $language, string $ranges ): string {
+		$normalized = null === $language ? '' : ( self::ALIASES[ $language ] ?? $language );
+		if ( '' === $normalized ) {
+			return self::code_lines( esc_html( $source ), $ranges );
+		}
+		$key = 'v2:' . hash( 'xxh128', $normalized . "\0" . $ranges . "\0" . $source );
+		if ( isset( self::$cache[ $key ] ) ) {
+			return self::$cache[ $key ];
+		}
+		$cached = function_exists( 'wp_cache_get' ) ? wp_cache_get( $key, self::CACHE_GROUP ) : false;
+		if ( is_string( $cached ) ) {
+			$result = $cached;
+		} else {
+			self::$highlighter ??= new Highlighter();
+			try {
+				$tokens = self::$highlighter->highlight( $normalized, $source )->value;
+			} catch ( \Throwable ) {
+				// Unknown language. WordPress filters esc_html per request, so never cache this fallback.
+				return self::code_lines( esc_html( $source ), $ranges );
+			}
+			$result = self::code_lines( $tokens, $ranges );
+		}
+		if ( count( self::$cache ) < self::CACHE_MAX && strlen( $result ) <= self::CACHE_BYTES ) {
+			self::$cache[ $key ] = $result;
+			if ( ! is_string( $cached ) && function_exists( 'wp_cache_set' ) ) {
+				self::$pending[ $key ] = true;
+			}
+		}
+
+		return $result;
+	}
+
+	private static function code_lines( string $tokens, string $ranges ): string {
+		$marked = self::marked( $ranges );
+		$body   = '';
+		foreach ( self::lines( $tokens ) as $n => $line ) {
+			$body .= '<span class="spacepress-code-line' . ( isset( $marked[ $n + 1 ] ) ? ' spacepress-code-marked' : '' ) . '">' . $line . "</span>\n";
+		}
+		return $body;
 	}
 
 	/**

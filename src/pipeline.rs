@@ -233,22 +233,11 @@ pub(crate) fn build_with_options(
             .into_iter()
             .map(|d| d.phase(diag::Code::Evaluation)),
     );
-    // Content renders block components on any page, so every route links their stylesheets.
-    let block_modules: Vec<usize> = program
-        .components
-        .iter()
-        .filter(|(path, _)| {
-            blocks
-                .iter()
-                .any(|(c, _)| c.split_once('#').is_some_and(|(p, _)| p == path))
-        })
-        .map(|(_, m)| *m)
-        .collect();
     app::materialize_builtins(program, &mut ext);
     if let Err(d) = app::apply_permalinks(&mut ext, config_span) {
         diagnostics.push(d.phase(diag::Code::Schema));
     }
-    app::register(program, &mut ev, &mut ext, &block_modules, &mut diagnostics);
+    app::register(program, &mut ev, &mut ext, &blocks, &mut diagnostics);
     if let Err(d) = crate::content_page::register(program, &mut ext) {
         diagnostics.push(d.phase(diag::Code::Schema));
     }
@@ -527,7 +516,7 @@ pub(crate) fn build_with_options(
             .to_ascii_lowercase();
         let (shipped, file) = if options.emit {
             // Named by the bytes the app plugin serves, which are immutable under that name.
-            let shipped = crate::minify::module(&source);
+            let shipped = crate::minify::store(&source);
             let file = format!("{stem}.{}.js", digest(&shipped));
             (shipped, file)
         } else {
@@ -536,7 +525,7 @@ pub(crate) fn build_with_options(
         let entry = match analysis.deferred_entry(&format!("@spacepress/islands/{file}")) {
             Ok(entry) => entry.map(|source| {
                 if options.emit {
-                    let js = crate::minify::module(&source);
+                    let js = crate::minify::store(&source);
                     (format!("{stem}-entry.{}.js", digest(&js)), js)
                 } else {
                     (format!("{stem}-entry.js"), String::new())
@@ -555,6 +544,7 @@ pub(crate) fn build_with_options(
                 source,
                 shipped,
                 actions: analysis.server_actions.iter().cloned().collect(),
+                lazy_client: analysis.lazy_client(),
                 uploads: analysis.file_uploads.iter().cloned().collect(),
                 assets: analysis.assets.clone(),
                 live: !analysis.live.is_empty(),
@@ -576,7 +566,13 @@ pub(crate) fn build_with_options(
         schema.react_islands.insert(namespace, entry);
     }
     // Components content may use as blocks, with their props as the block's attributes.
-    for (component, span) in blocks {
+    for BlockRoot {
+        component,
+        span,
+        module,
+        ..
+    } in blocks
+    {
         let props = component_props
             .get(&component)
             .cloned()
@@ -584,6 +580,8 @@ pub(crate) fn build_with_options(
         match crate::content_blocks::block(&schema.name, &component, &props, span) {
             Ok(mut block) => {
                 block.react_island = react_island_by_component.get(&component).cloned();
+                block.styles = crate::assets::stylesheets(program, &[module]);
+                block.preloads = crate::assets::preloads(program, &[module]);
                 schema.blocks.push(block);
             }
             Err(d) => diagnostics.push(d.phase(diag::Code::Compile)),
@@ -804,6 +802,14 @@ pub(crate) fn build_with_options(
     })
 }
 
+/// Keep the exporting module: a barrel can import styles that the defining module does not.
+struct BlockRoot {
+    component: String,
+    tag: String,
+    module: usize,
+    span: Span,
+}
+
 /// Every function exported from a `sp/components/` file under a capitalized name becomes a
 /// compiled component, called with one props object (docs/decisions/2026-11-08-tsx-to-php.md).
 /// The capital is React's own rule for what a JSX tag can name; other exports are helpers and are
@@ -818,7 +824,7 @@ fn components(
     ev: &mut eval::Evaluator,
     ext: &mut extract::Extracted,
     diagnostics: &mut Vec<Diag>,
-) -> Vec<(String, Span)> {
+) -> Vec<BlockRoot> {
     use crate::value::Value;
     let run = |ev: &mut eval::Evaluator, module: usize, diagnostics: &mut Vec<Diag>| match ev.run_module(module) {
         Ok(exports) => Some(exports),
@@ -882,7 +888,12 @@ fn components(
                     );
                     continue;
                 }
-                blocks.push((format!("{path}#{name}"), span));
+                blocks.push(BlockRoot {
+                    component: format!("{path}#{name}"),
+                    tag: name,
+                    module: *module,
+                    span,
+                });
             }
         }
         for (export, value) in &exports {
@@ -920,10 +931,7 @@ fn components(
             });
         }
     }
-    let explicit: std::collections::HashSet<_> = blocks
-        .iter()
-        .filter_map(|(component, _)| component.rsplit_once('#').map(|(_, tag)| tag.to_owned()))
-        .collect();
+    let explicit: std::collections::HashSet<_> = blocks.iter().map(|block| block.tag.clone()).collect();
     let mut owners = std::collections::HashMap::new();
     for (tag, path, func) in candidates {
         if explicit.contains(&tag) {
@@ -950,7 +958,12 @@ fn components(
             );
             continue;
         }
-        blocks.push((format!("{path}#{tag}"), func.span));
+        blocks.push(BlockRoot {
+            component: format!("{path}#{tag}"),
+            tag,
+            module: func.module,
+            span: func.span,
+        });
     }
     // A `"use client"` component an installed package exports compiles too, though no file in
     // sp/components/ re-exports it: a page may import it from the package directly.

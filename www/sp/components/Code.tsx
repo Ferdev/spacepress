@@ -7,7 +7,7 @@ export function Code({ code, file, lang, note }: { code: string; file?: string; 
       <sp-code file={file} lang={lang} note={note} data-sp-native-copy="">
         {code}
       </sp-code>
-      <CopyButton text={code.replace(/^\n+|\n+$/g, "")} label="Copy"
+      <CopyButton label="Copy"
         description={file ? `Copy ${file}` : "Copy code"} variant="code" />
     </div>
   );
@@ -19,7 +19,7 @@ export function Cmd({ command }: { command: string }) {
       <sp-code className="sp-cmd-code" lang="sh" data-sp-native-copy="">
         {command}
       </sp-code>
-      <CopyButton text={command} label="Copy" description="Copy command" variant="code" />
+      <CopyButton label="Copy" description="Copy command" variant="code" />
     </div>
   );
 }
@@ -28,15 +28,19 @@ export function Tree({ text }: { text: string }) {
   return <sp-tree>{text}</sp-tree>;
 }
 
-export function ProjectExplorer({ project, open }: { project: string; open?: string }) {
+export function ProjectExplorer({ project, open }: { project: string; open: string }) {
   const prefix = `${project}/`;
   const files = sources.filter((s) => s.path.startsWith(prefix));
   return (
     <sp-example open={open}>
+      <div className="sp-example-tree sp-sb-pane-bar">
+        <span className="sp-sb-file-label">{open}</span>
+        <button type="button" className="sp-sb-btn">Browse files</button>
+      </div>
       {files.map((f) => {
         const rel = f.path.slice(prefix.length);
         return (
-          <sp-code key={rel} file={rel} note={f.note ?? undefined} label={f.label ?? undefined}>
+          <sp-code key={rel} className={rel === open ? "sp-open" : undefined} file={rel} note={f.note ?? undefined} label={f.label ?? undefined}>
             {f.text}
           </sp-code>
         );
@@ -58,7 +62,6 @@ export function Sandbox({
   presets,
   base,
   baseFile,
-  eager,
   diff,
   playExample,
   defaultTab,
@@ -67,7 +70,6 @@ export function Sandbox({
   presets: SandboxPreset[];
   base?: string;
   baseFile?: string;
-  eager?: boolean;
   diff?: boolean;
   playExample?: string;
   defaultTab?: string;
@@ -77,24 +79,36 @@ export function Sandbox({
     <sp-sandbox
       data-key={key}
       title={title}
-      eager={eager ? "" : undefined}
       diff={diff ? "" : undefined}
       play-example={playExample}
       default-tab={defaultTab}
     >
-      <div className="sp-sb-defs" hidden>
-        {base && <sp-base file={baseFile ?? "spacepress.config.ts"}>{base}</sp-base>}
-        {presets.map((p) => (
-          <sp-preset
-            key={p.label}
-            label={p.label}
-            file={p.file ?? "spacepress.config.ts"}
-            description={p.description}
-            output={p.output}
-          >
-            {p.code}
-          </sp-preset>
-        ))}
+      <div className="sp-sb-defs">
+        {base && <sp-base hidden file={baseFile ?? "spacepress.config.ts"}>{base}</sp-base>}
+        <div className="sp-sb-head">
+          <div className="sp-sb-presets">
+            {presets.length > 1 ? presets.map((p, index) => (
+              <button key={p.label} type="button" className={index === 0 ? "sp-sb-preset is-active" : "sp-sb-preset"} data-preset={index}>{p.label}</button>
+            )) : <span className="sp-sb-title">{title ?? presets[0]?.label}</span>}
+          </div>
+          <div className="sp-sb-actions">
+            <span className="sp-sb-status" role="status">{presets[0]?.file ?? "spacepress.config.ts"}</span>
+            <button type="button" className="sp-sb-btn">Edit &amp; run</button>
+          </div>
+        </div>
+        <div className="sp-sb-grid">
+          {presets.map((p) => (
+            <sp-preset
+              key={p.label}
+              label={p.label}
+              file={p.file ?? "spacepress.config.ts"}
+              description={p.description}
+              output={p.output}
+            >
+              {p.code}
+            </sp-preset>
+          ))}
+        </div>
       </div>
     </sp-sandbox>
   );

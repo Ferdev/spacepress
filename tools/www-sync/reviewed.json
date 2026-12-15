@@ -13,9 +13,9 @@
   },
   "content/docs/core/pages-and-islands.md": {
     "uid": "zr_8ef18da62562fe42af48",
-    "before": "sha256:536ea0f643dc05774af912bff6b355e44cd4a83928a8b9c0fd705f0d12dab833",
-    "after": "sha256:67d20cedfadb340c008232db7d95c01616b23e780a600c66a95bf9ef6caa1219",
-    "source": "sha256:ef5a6e11ef876a1804ce0f32da69b1e48cffa48143ccdf67a519dd8c5b019432"
+    "before": "sha256:a9e408b89e9a2696f41ba2d3ec869acdc3b667cadfb2b8f03ea13092c6b7618a",
+    "after": "sha256:86a7466880a019b300bfb8c05a0a8fbf82970cdbecd61204bffca9153c5ea152",
+    "source": "sha256:6482ba6f6963168883015921b804b331ec105eef51e9f88a94d620a04cf2a977"
   },
   "content/docs/core/queries-and-access.md": {
     "uid": "zr_863af58e96e756fc5907",
@@ -55,9 +55,9 @@
   },
   "content/docs/integrations/docs-package.md": {
     "uid": "zr_6b4be474d059a9533797",
-    "before": "sha256:f5db3cccbdfd583a2e538529b1f4ea0ab975425d93cc77123fb58be2dfd2c995",
-    "after": "sha256:1c1743a5fd59d03221aa544baadba718c50fc8d2171710d9feac1eabf0a7b82c",
-    "source": "sha256:e126cdc754bc724708ee4d12bc489f48675368cbec18dcd6a03853e1cd253df9"
+    "before": "sha256:1c1743a5fd59d03221aa544baadba718c50fc8d2171710d9feac1eabf0a7b82c",
+    "after": "sha256:a3c3f1e3217455ea923adbf6c022481578bcc6c46886a0c0969943e87f03cc3e",
+    "source": "sha256:3fd37c577ee4a494d3b458028fa95e204f9e9aa484d00c2014cedf2b5c795b0a"
   },
   "content/docs/integrations/index.md": {
     "uid": "zr_4e2087ae3b5b429ccc1b",
@@ -85,9 +85,9 @@
   },
   "content/docs/operations/admin.md": {
     "uid": "zr_626d1bb925432e521de2",
-    "before": "sha256:76814d4cc1ea83b10050fcc9e0c366f3254bfd37186ed370abd3ca8ab8987eef",
-    "after": "sha256:4738a7e7856ccec0019760682585c4c5a652c2ebf15c46f9988ea4fd06da0aca",
-    "source": "sha256:bd48ac08d151a9353a2d6c96f09e08d4a134137d7cc2bbe147744e7234c99009"
+    "before": "sha256:00f51cc652d94a17d9d951ee86b0c134bbca528c5435050e3cced971f55bc3fa",
+    "after": "sha256:6b9b6d31d850dfb834e4b9165d0585d632be58e87c61e42ca441c32bfd0edc5f",
+    "source": "sha256:2736c745a8960c141ac1131d9c94d0fa3ffed6a048470ed1636d486e093a63b3"
   },
   "content/docs/operations/cli-and-deploy.md": {
     "uid": "zr_3f4039830d3c09ef98d3",

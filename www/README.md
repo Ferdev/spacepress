@@ -28,9 +28,12 @@ The example seeder preserves custom titles and descriptions.
 
 ## Deploying the reviewed website content
 
-For the December content update, run **Deploy www** with the reviewed commit
-as the ref and select **Publish reviewed docs and blog changes**. The update
-includes the storage migrations guide and the introductory blog post.
+To publish reviewed content, run **Deploy www** and select **Publish reviewed
+docs and blog changes**. With the ref blank, this uses the commit selected
+by **Use workflow from** at dispatch time. To publish a specific reviewed
+commit, enter its SHA as the ref. With content sync off, a blank ref still
+selects the latest release.
+
 The workflow reads the current records and deploy user through the authenticated
 site API. It sends reviewed updates to WP-CLI over the same pinned SSH host
 used for static assets. Large guides travel on standard input because the public
@@ -61,8 +64,7 @@ PLUGINS_URL=http://localhost:8960 npm run build --prefix www
 The command installs the locked dependencies, builds the native compiler and
 WASM from this checkout, builds the featured examples and shared plugin ZIPs,
 then bundles, checks, and compiles the website. WordPress is only needed to run
-the compiled site. Set `WWW_FETCH_GITHUB_STARS=1` if you want the build to query
-GitHub for the header badge.
+the compiled site.
 
 ```bash
 cd www
@@ -96,9 +98,19 @@ To use another port, set `SP_WWW_PORT` for the tests and use the same port in
 
 ## Serve the Playground ZIPs
 
-Publish both catalogs together. The current Playground loads `play-data-v2.json`
-with the original artwork. Tabs opened before the update still request
-`play-data.json`, which embeds images in the source text.
+Publish `site.js`, the hashed `interactive-*.js`, `trees-*.js`, `compiler-worker-*.js`,
+`highlight-worker-*.js` and `play-data-*.js` modules, `compiler.wasm` and both JSON catalogs together.
+Serve both workers from the same origin as the page. Quick Start displays
+source until a visitor chooses **Edit & run**. Selecting a sandbox preset
+also starts the editor. Playground starts on open. These editors and the
+homepage demos share a Web Worker that loads and runs the compiler.
+A separate worker highlights files and diffs before the editor attaches.
+Incremental edits still use the editor’s local tokenizer. If the highlighting
+worker cannot start, the editor falls back to local rendering.
+File trees load separately. Playground imports only the selected
+example as a module so the host can cache it like other static scripts. Keep
+`play-data-v2.json` and the text-only `play-data.json` available for older
+tabs and rollbacks.
 
 **Run in WordPress** fetches ZIPs from `/playground-plugins/` at the origin
 recorded in `public/play-data-v2.json`. Set `PLUGINS_URL` to the destination's

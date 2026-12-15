@@ -1,21 +1,20 @@
-import { GitHubLink } from "../components/GitHubLink";
 import { SiteSearch } from "../components/SiteSearch";
 import { MobileNav } from "../components/MobileNav";
 import { Link, type LayoutProps } from "spacepress/app";
 import wapuuLogo from "../art/wapuu-logo.webp";
 import "./site.css";
-import "./home.css";
 
 export const template = "blank";
 
 export const metadata = {
   title: { default: "SpacePress · Build WordPress apps in TypeScript", template: "%s · SpacePress" },
-  description: "SpacePress compiles TypeScript and React components into WordPress plugins. Build full-stack apps, content sites and WooCommerce stores.",
+  description: "Full-stack TypeScript & React framework that compiles to WordPress. Runs everywhere PHP runs with no server-side JavaScript.",
   scripts: ["/site.js"],
   links: [
     { rel: "preconnect", href: "https://fonts-api.wp.com" },
     { rel: "preconnect", href: "https://fonts.wp.com" },
     { rel: "stylesheet", href: "https://fonts-api.wp.com/css2?family=Strichpunkt+Sans:wght@400..900&display=optional" },
+    { rel: "stylesheet", href: "https://fonts-api.wp.com/css2?family=Space+Grotesk:wght@700&display=swap" },
     { rel: "ai-catalog", type: "application/ai-catalog+json", href: "/.well-known/ai-catalog.json" },
   ],
 };
@@ -23,7 +22,7 @@ export const metadata = {
 function Brand() {
   return (
     <Link href="/" className="sp-brand">
-      <img src={wapuuLogo} width={36} height={36} alt="" />
+      <img src={wapuuLogo} width={36} height={36} sizes="(max-width: 700px) 40px, 48px" alt="" />
       SpacePress
     </Link>
   );
@@ -39,7 +38,6 @@ export default function RootLayout({ children }: LayoutProps) {
 
           <nav className="sp-nav" aria-label="Primary">
             <a className="sp-feature-link" href="#features">Features</a>
-            <a className="sp-feature-link" href="#checker">Checker</a>
             <Link href="/quick-start">Quick Start</Link>
             <Link href="/handbook">Handbook</Link>
             <Link href="/examples">Examples</Link>
@@ -50,10 +48,12 @@ export default function RootLayout({ children }: LayoutProps) {
 
           <div className="sp-nav-actions">
             <SiteSearch />
-            <GitHubLink />
+            <a className="sp-btn sp-btn-ghost sp-btn-sm sp-hide-sm sp-gh-btn"
+              href="https://github.com/spacefast/spacepress" target="_blank" rel="noopener noreferrer">
+              GitHub <span aria-hidden="true">↗</span>
+            </a>
             <MobileNav>
               <a className="sp-feature-link" href="#features">Features</a>
-              <a className="sp-feature-link" href="#checker">Checker</a>
               <Link href="/quick-start">Quick Start</Link>
               <Link href="/handbook">Handbook</Link>
               <Link href="/examples">Examples</Link>

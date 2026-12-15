@@ -1,10 +1,9 @@
-// Draws code blocks, diffs, file trees and multi-file projects with @pierre/diffs and @pierre/trees.
+// Draws code blocks, diffs, file trees and multi-file projects with @pierre/diffs and lazy @pierre/trees.
 // Adds one-click copy buttons to rendered code blocks.
-import { File, FileDiff } from "@pierre/diffs";
-import { FileTree } from "@pierre/trees";
+import { fileView, diffView } from "./highlight.js";
+import { filePicker, loadTrees } from "./compiler-shared.js";
 
-const theme = { light: "pierre-light", dark: "pierre-dark" };
-const options = { theme, themeType: "dark", overflow: "scroll" };
+const options = { themeType: "dark", overflow: "scroll" };
 const known = new Set(["ts", "tsx", "js", "jsx", "mjs", "json", "css", "sql", "php", "html", "xml", "md", "yaml", "yml", "sh"]);
 const extension = {
   typescript: "ts",
@@ -24,6 +23,8 @@ const extension = {
 // shadow root. So what was drawn is known by element, not by class, and each host keeps its source
 // in `data-sp-source`, which a copy carries, so a copied host is drawn again from it.
 const drawn = new WeakSet();
+// The shared pool subscribes views to theme changes until cleanUp().
+const views = new Map();
 const isDrawn = (node) => drawn.has(node);
 function markDrawn(node) {
   drawn.add(node);
@@ -45,12 +46,14 @@ function fileOf(node) {
 }
 
 function drawCode(node) {
-  if (isDrawn(node)) return;
+  if (!node.isConnected || isDrawn(node)) return;
   const file = fileOf(node);
   const titled = node.hasAttribute("file");
   const note = node.getAttribute("note");
   node.replaceChildren();
-  new File({ ...options, disableFileHeader: !titled, disableLineNumbers: !titled }).render({ file, containerWrapper: node });
+  const view = fileView({ ...options, disableFileHeader: !titled, disableLineNumbers: !titled });
+  views.set(node, view);
+  view.render({ file, containerWrapper: node });
   if (note) {
     const meta = Object.assign(document.createElement("span"), { slot: "header-metadata", className: "sp-note", textContent: note });
     node.querySelector("diffs-container")?.append(meta);
@@ -82,6 +85,7 @@ function addCopyButton(node, file) {
 }
 
 function drawDiff(node) {
+  if (!node.isConnected || isDrawn(node)) return;
   let files;
   try {
     files = node.dataset.spSource !== undefined ? JSON.parse(node.dataset.spSource) : [...node.querySelectorAll(":scope > sp-code")].map(fileOf);
@@ -92,7 +96,9 @@ function drawDiff(node) {
   if (!before || !after) return;
   node.dataset.spSource = JSON.stringify([before, after]);
   node.replaceChildren();
-  new FileDiff({ ...options, diffStyle: "unified", hunkSeparators: "simple" }).render({ oldFile: before, newFile: after, containerWrapper: node });
+  const view = diffView({ ...options, diffStyle: "unified", hunkSeparators: "simple" });
+  views.set(node, view);
+  view.render({ oldFile: before, newFile: after, containerWrapper: node });
   markDrawn(node);
 }
 
@@ -105,23 +111,34 @@ function tree(host, paths, notes, selected, onSelect, fixedHeight = false) {
     }
     host.style.height = `${rows.size * 24 + 8}px`;
   }
-  const model = new FileTree({
-    paths,
-    initialExpansion: "open",
-    flattenEmptyDirectories: true,
-    density: "compact",
-    icons: { set: "complete", colored: true },
-    ...(selected ? { initialSelectedPaths: [selected] } : {}),
-    renderRowDecoration: ({ item }) => (notes[item.path] ? { text: notes[item.path] } : null),
-    onSelectionChange: (picked) => { if (picked.length === 1) onSelect?.(picked[0]); },
-  });
-  model.render({ containerWrapper: host });
-  if (!fixedHeight) {
-    requestAnimationFrame(() => {
-      const rows = host.querySelector("file-tree-container")?.shadowRoot?.querySelectorAll('[role="treeitem"]').length;
-      if (rows) host.style.height = `${rows * 24 + 8}px`;
+  loadTrees().then((trees) => {
+    if (!host.isConnected) return;
+    if (!trees) {
+      if (onSelect) return filePicker(host, "Example file", paths, selected, onSelect);
+      host.style.removeProperty("height");
+      host.classList.remove("sp-drawn");
+      host.textContent = host.dataset.spSource;
+      return;
+    }
+    host.replaceChildren();
+    const model = new trees.FileTree({
+      paths,
+      initialExpansion: "open",
+      flattenEmptyDirectories: true,
+      density: "compact",
+      icons: { set: "complete", colored: true },
+      ...(selected ? { initialSelectedPaths: [selected] } : {}),
+      renderRowDecoration: ({ item }) => (notes[item.path] ? { text: notes[item.path] } : null),
+      onSelectionChange: (picked) => { if (picked.length === 1) onSelect?.(picked[0]); },
     });
-  }
+    model.render({ containerWrapper: host });
+    if (!fixedHeight) {
+      requestAnimationFrame(() => {
+        const rows = host.querySelector("file-tree-container")?.shadowRoot?.querySelectorAll('[role="treeitem"]').length;
+        if (rows) host.style.height = `${rows * 24 + 8}px`;
+      });
+    }
+  });
 }
 
 function drawTree(node) {
@@ -147,7 +164,7 @@ function drawTree(node) {
   markDrawn(node);
 }
 
-function drawExample(node) {
+export function drawExample(node) {
   const files = [...node.querySelectorAll(":scope > sp-code")];
   const byPath = new Map(files.map((f) => [f.getAttribute("file"), f]));
   const notes = Object.fromEntries(files.filter((f) => f.hasAttribute("label")).map((f) => [f.getAttribute("file"), f.getAttribute("label")]));
@@ -231,20 +248,27 @@ function enhanceProsePre(pre) {
 let pendingTimer = null;
 
 function collectJobs(root = document) {
-  const prosePres = [...root.querySelectorAll(".sd-prose pre, .sp-prose pre, pre.spacepress-code, pre.wp-block-code")]
+  const prosePres = [...root.querySelectorAll(".sp-prose pre")]
     .filter((n) => !isDrawn(n) && !n.closest("sp-code, sp-diff, sp-tree, sp-example, sp-sandbox, sp-play"));
   const fresh = (selector) => [...root.querySelectorAll(selector)].filter((n) => !isDrawn(n));
 
   return [
-    ...fresh("sp-example").map((n) => () => drawExample(n)),
+    // Restore only previously opened explorers copied by the router.
+    ...fresh("sp-example.sp-drawn").map((n) => () => drawExample(n)),
     ...fresh("sp-diff").map((n) => () => drawDiff(n)),
     ...fresh("sp-tree").map((n) => () => drawTree(n)),
-    ...fresh("sp-code").filter((n) => !n.closest("sp-example, sp-diff, sp-live")).map((n) => () => drawCode(n)),
+    ...fresh("sp-code").filter((n) => !n.closest("sp-example, sp-diff")).map((n) => () => drawCode(n)),
     ...prosePres.map((n) => () => enhanceProsePre(n)),
   ];
 }
 
 function runEnhance(initial = false) {
+  for (const [node, view] of views) {
+    if (node.isConnected) continue;
+    view.cleanUp();
+    views.delete(node);
+    drawn.delete(node);
+  }
   const jobs = collectJobs(document);
   if (jobs.length === 0) {
     document.documentElement.dataset.drawn = "";
@@ -277,7 +301,7 @@ runEnhance(true);
 if (typeof MutationObserver !== "undefined" && document.body) {
   const mo = new MutationObserver((mutations) => {
     for (const m of mutations) {
-      if (m.addedNodes.length > 0) {
+      if (m.addedNodes.length || m.removedNodes.length) {
         scheduleEnhance();
         return;
       }

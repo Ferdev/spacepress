@@ -307,7 +307,7 @@ You can also pass a `string[]` from your own data source. Only pass paths intend
 
 ### Responsive imported images
 
-Import a local JPEG, PNG, or WebP and pass its URL to `<Image>` or `<img>`. When packaging the plugin, SpacePress can produce smaller WebP files at widths of 480, 960, and 1600 pixels. The generated `srcset` includes only widths below the original that save bytes. Set `sizes` to match your layout. A priority image's preload uses the same candidates as the image. On a plain `<img>`, an explicit `srcSet` takes precedence.
+Import a local JPEG, PNG, or WebP and pass its URL to `<Image>` or `<img>`. When packaging the plugin, SpacePress can produce smaller versions at widths of 480, 960, and 1600 pixels. JPEG inputs produce JPEG files. PNG and WebP inputs produce lossless WebP files. The generated `srcset` includes only widths below the original that save bytes. Set `sizes` to match your layout. A priority image's preload uses the same candidates as the image. On a plain `<img>`, an explicit `srcSet` takes precedence.
 
 ```tsx
 // sp/app/page.tsx
@@ -325,9 +325,17 @@ and asynchronous decoding. SpacePress fills in dimensions from the imported
 image. Rebuilding the same inputs keeps the generated asset URLs stable so
 returning visitors can reuse cached files.
 
-The original file stays available. SpacePress skips resizing for images with
-animation, transparency, rotation, high bit depth, or an embedded color
-profile. It also skips images larger than 24 megapixels. WordPress media attachments keep the sizes produced by the media library.
+For small images such as logos, SpacePress tries widths of 80 and 48 pixels.
+The source must fit within 480 × 480 pixels and weigh at least 1 KiB.
+Each smaller version must save at least 512 bytes over the next larger one.
+For a fixed display width that fits a generated size, `<img src={logo} width={36} height={36} alt="Acme" />`
+gets `sizes="36px"` automatically. If CSS changes the width, supply `sizes`
+yourself, for example `sizes="(max-width: 700px) 40px, 48px"`.
+
+The original file stays available. SpacePress preserves transparency in
+small images and skips resizing larger transparent images. It also skips
+images with animation, rotation, high bit depth, an embedded color profile,
+or more than 24 megapixels. WordPress media attachments keep the sizes produced by the media library.
 
 ### Forms that post to an action
 
@@ -432,6 +440,12 @@ the same WordPress comment thread.
 Put the island in its own `.tsx` file under `sp/components/`, start it with `"use client";`, and export a capitalized function by name. Import that component into the server page. Destructure any props at the top level, call hooks in the component body, and return a single HTML element such as `<div>` so the compiler can attach interactivity directives.
 
 Import standard React hooks (`useState`, `useEffect`, `useRef`) from `"react"`, SpacePress client hooks (`useLive`, `useMutation`, `useMount`, `useEvent`, `sharedState`, `uploadFile`) from `"spacepress/react"`, and typed references (`api`) from `"#sp/api"`. For supported hooks, SpacePress renders the initial HTML in PHP and compiles the interactive logic into a WordPress Interactivity API store. This path runs without React in the browser. [Components that import React libraries](#react-islands-with-npm-packages) use a different runtime.
+
+The compiler renders static labels, attributes and children once. For example,
+a counter can show a long description without copying it into the browser's
+state. Props used by handlers, effects and reactive expressions still travel
+with the island. Inside `<Live>`, SpacePress also keeps server-rendered props
+so a change to the description can refresh the island.
 
 <Warning title="Server modules stay on the server">
 A `"use client"` file cannot import runtime values from `"spacepress/server"` or `"spacepress/server/*"`, even through another module. From `"spacepress/app"`, you can import types and the named [`Link`](#navigate-with-link) component. Importing `Link` as a value selects the React runtime. Keep helpers such as `notFound` in the server page. Use `api` to read and write data.
@@ -715,10 +729,15 @@ export const blocks = ["Callout", "Steps", "Step"];
 ```
 
 A package exports a stylesheet like any other file, with an `exports` entry such
-as `"./styles.css": "./src/styles.css"`. A stylesheet that a block component
-file imports links on every route, because content can place the block on any
-page. The [documentation package](/docs/integrations/docs-package) in this
-repository uses this pattern.
+as `"./styles.css": "./src/styles.css"`. SpacePress links a block stylesheet on Markdown
+pages that name the block and on pages where WordPress renders it. The editor
+and pages with `<Live>` regions include all registered block styles because
+new blocks can appear without a full page load.
+
+If your site relied on a block stylesheet for shared layout styles, import
+that stylesheet in the layout too. For example, the
+[documentation package](/docs/integrations/docs-package) uses a layout
+import to style the navigation even on pages with no blocks.
 
 A package that calls `definePlugin()` can ship islands too. Each one is a
 `browser` entry in `sp/_generated/plugins.lock.json`, named by its path in the

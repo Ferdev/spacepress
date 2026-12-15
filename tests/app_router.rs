@@ -2215,6 +2215,13 @@ fn prebuilt_pages_serve_before_wordpress_and_rebuild_after_writes() {
     assert_eq!(seen["tagged"], json!([true, true]));
     // An edit: the note renders per request with the new title at once, other prebuilt pages keep
     // their files, and the action writes the new file.
+    assert_eq!(seen["queued edits"], 1);
+    assert_eq!(seen["queued during rebuild"], 1);
+    assert_eq!(seen["distinct batches"], 2);
+    assert_eq!(seen["lowercase rebuilt"], true);
+    assert_eq!(seen["mirror before purge"], true);
+    assert_eq!(seen["mirror purged"], true);
+    assert_eq!(seen["mirror restored"], true);
     assert_eq!(seen["after write"], json!([false, "<h1>Hello again"]));
     assert_eq!(seen["about kept"], true);
     assert_eq!(seen["rebuilt"], json!([true, "<h1>Hello again"]));
@@ -2262,6 +2269,9 @@ fn prebuilt_pages_serve_before_wordpress_and_rebuild_after_writes() {
     // A prebuilt address longer than the read index holds can't be recorded, so no write would
     // rebuild its file: neither the page nor its twin is written, and it renders per request.
     assert_eq!(seen["long address"], json!([false, false, 200, false, 200, false]));
+    assert_eq!(seen["new build scheduled"], json!([false, true]));
+    assert_eq!(seen["overlapping builds"], json!([200, true, 200, false]));
+    assert_eq!(seen["autoloaded schedule"], true);
     assert_eq!(
         seen["public script updated"],
         json!([true, true, true, 200, false, true])
@@ -6644,6 +6654,10 @@ fn modern_asset_pipeline_works_end_to_end_on_wordpress() {
     let woff2_bytes: Vec<u8> = vec![b'w', b'O', b'F', b'2', 0x00, 0xff, 0x01, 0x02];
     let ttf_bytes: Vec<u8> = vec![0x00, 0x01, 0x00, 0x00, 0xaa, 0xbb];
     std::fs::write(project.join("sp/app/hero.png"), &png_bytes).unwrap();
+    let logo = image::RgbaImage::from_fn(192, 192, |x, y| {
+        image::Rgba([x as u8, y as u8, (x ^ y) as u8, if x < 12 { 0 } else { 255 }])
+    });
+    logo.save(project.join("sp/app/logo.png")).unwrap();
     std::fs::write(project.join("sp/app/fonts/inter.woff2"), &woff2_bytes).unwrap();
     std::fs::write(project.join("sp/app/fonts/inter.ttf"), &ttf_bytes).unwrap();
     std::fs::write(project.join("sp/app/note.txt"), "hello raw text").unwrap();
@@ -6672,12 +6686,12 @@ fn modern_asset_pipeline_works_end_to_end_on_wordpress() {
     .unwrap();
     std::fs::write(
         project.join("sp/components/Badge.tsx"),
-        "\"use client\";\nimport { useState } from \"react\";\nimport icon from \"./icon.svg\";\nimport inlineIcon from \"./icon.svg?inline\";\nexport function Badge() {\n  const [alt, setAlt] = useState(false);\n  return <button type=\"button\" onClick={() => setAlt(!alt)}><img className=\"client-img\" src={alt ? inlineIcon : icon} alt=\"Badge\" /></button>;\n}\n",
+        "\"use client\";\nimport { useState } from \"react\";\nimport icon from \"./icon.svg\";\nimport inlineIcon from \"./icon.svg?inline\";\nimport logo from \"../app/logo.png\";\nexport function Badge() {\n  const [alt, setAlt] = useState(false);\n  return <button type=\"button\" onClick={() => setAlt(!alt)}><img className=\"client-img\" src={alt ? inlineIcon : icon} alt=\"Badge\" /><img className=\"bound-logo\" src={alt ? inlineIcon : logo} width={36} height={36} alt=\"\" /><img className=\"bound-width\" src={logo} width={alt ? 192 : 36} alt=\"\" /></button>;\n}\n",
     )
     .unwrap();
     std::fs::write(
         project.join("sp/app/page.tsx"),
-        "import { Image } from \"spacepress/app\";\nimport \"./small.css\";\nimport \"./large.css\";\nimport heroUrl from \"./hero.png\";\nimport heroMeta from \"./hero.png?meta\";\nimport heroInline from \"./hero.png?inline\";\nimport rawNote from \"./note.txt?raw\";\nimport standaloneCssUrl from \"./standalone.css?url\";\nimport clientScriptUrl from \"./client.js?url\";\nimport iconUrl from \"../components/icon.svg\";\nimport { Badge } from \"../components/Badge\";\nexport const metadata = {\n  ogImage: heroUrl,\n  links: [{ rel: \"icon\", href: iconUrl, type: \"image/svg+xml\" }],\n  scripts: [clientScriptUrl],\n};\nexport default function Home() {\n  return (\n    <main data-raw={rawNote} data-css-url={standaloneCssUrl}>\n      <Image className=\"priority-img\" src={heroMeta} alt=\"Hero\" priority />\n      <Image className=\"lazy-img\" src={heroUrl} alt=\"Lazy\" />\n      <img className=\"plain-img\" src={heroUrl} alt=\"Plain\" />\n      <img className=\"inline-img\" src={heroInline} alt=\"Inline\" />\n      <Badge />\n    </main>\n  );\n}\n",
+        "import { Image } from \"spacepress/app\";\nimport \"./small.css\";\nimport \"./large.css\";\nimport heroUrl from \"./hero.png\";\nimport logo from \"./logo.png\";\nimport heroMeta from \"./hero.png?meta\";\nimport heroInline from \"./hero.png?inline\";\nimport rawNote from \"./note.txt?raw\";\nimport standaloneCssUrl from \"./standalone.css?url\";\nimport clientScriptUrl from \"./client.js?url\";\nimport iconUrl from \"../components/icon.svg\";\nimport { Badge } from \"../components/Badge\";\nexport const metadata = {\n  ogImage: heroUrl,\n  links: [{ rel: \"icon\", href: iconUrl, type: \"image/svg+xml\" }],\n  scripts: [clientScriptUrl],\n};\nexport default function Home() {\n  return (\n    <main data-raw={rawNote} data-css-url={standaloneCssUrl}>\n      <Image className=\"priority-img\" src={heroMeta} alt=\"Hero\" priority />\n      <Image className=\"lazy-img\" src={heroUrl} alt=\"Lazy\" />\n      <img className=\"plain-img\" src={heroUrl} alt=\"Plain\" />\n      <img className=\"inline-img\" src={heroInline} alt=\"Inline\" />\n      <Image className=\"logo\" src={logo} width={36} height={36} alt=\"\" priority />\n      <img className=\"responsive-logo\" src={logo} width={36} sizes=\"(max-width: 700px) 40px, 48px\" alt=\"\" />\n      <img className=\"full-logo\" src={logo} alt=\"\" />\n      <img className=\"custom-logo\" src={logo} width={36} srcSet=\"/custom.png 2x\" alt=\"\" />\n      <Badge />\n    </main>\n  );\n}\n",
     )
     .unwrap();
 
@@ -6715,9 +6729,9 @@ fn modern_asset_pipeline_works_end_to_end_on_wordpress() {
     assert_eq!(externals.len(), 1, "{seen}");
     assert!(externals[0]["file"].as_str().unwrap().starts_with("large-"), "{seen}");
     assert_eq!(externals[0]["status"], 200);
-    // Preloads: woff2 font (NOT ttf) + priority hero image.
+    // Preloads: woff2 font (NOT ttf) + priority hero and logo images.
     let preloads = seen["preloads"].as_array().unwrap();
-    assert_eq!(preloads.len(), 2, "{seen}");
+    assert_eq!(preloads.len(), 3, "{seen}");
     let font_preload = preloads.iter().find(|p| p["as"] == "font").unwrap();
     assert_eq!(font_preload["type"], "font/woff2");
     assert_eq!(font_preload["crossorigin"], "anonymous");
@@ -6726,7 +6740,13 @@ fn modern_asset_pipeline_works_end_to_end_on_wordpress() {
         "{font_preload}"
     );
     assert_eq!(font_preload["status"], 200);
-    let img_preload = preloads.iter().find(|p| p["as"] == "image").unwrap();
+    let preload_for = |prefix: &str| {
+        preloads
+            .iter()
+            .find(|p| p["as"] == "image" && p["file"].as_str().unwrap().starts_with(prefix))
+            .unwrap()
+    };
+    let img_preload = preload_for("hero-");
     assert_eq!(img_preload["fetchpriority"], "high");
     assert!(
         img_preload["file"].as_str().unwrap().starts_with("hero-"),
@@ -6762,15 +6782,31 @@ fn modern_asset_pipeline_works_end_to_end_on_wordpress() {
         "{srcset}"
     );
     assert_eq!(seen["variantStatus"], 200);
-    assert_eq!(
-        seen["preloads"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|p| p["as"] == "image")
-            .unwrap()["srcset"],
-        srcset
+    assert_eq!(img_preload["srcset"], srcset);
+    assert_eq!(imgs["priority-img"]["sizes"], "");
+    // A small slot gets matching image and preload candidates. No extra markup for the same
+    // asset at its natural width or when the author supplied a custom source set.
+    let logo_set = imgs["logo"]["srcset"].as_str().unwrap();
+    assert!(
+        logo_set.contains(".webp 48w, ") && logo_set.contains(".webp 80w, ") && logo_set.ends_with(".png 192w"),
+        "{logo_set}"
     );
+    assert_eq!(seen["logoStatus"], 200);
+    assert_eq!(imgs["logo"]["sizes"], "36px");
+    assert_eq!(preload_for("logo-")["sizes"], "36px");
+    assert_eq!(preload_for("logo-")["srcset"], logo_set);
+    assert_eq!(imgs["responsive-logo"]["srcset"], logo_set);
+    assert_eq!(imgs["responsive-logo"]["sizes"], "(max-width: 700px) 40px, 48px");
+    assert_eq!(imgs["full-logo"]["srcset"], "");
+    assert_eq!(imgs["full-logo"]["sizes"], "");
+    assert_eq!(imgs["custom-logo"]["srcset"], "/custom.png 2x");
+    assert_eq!(imgs["custom-logo"]["sizes"], "");
+    for class in ["bound-logo", "bound-width"] {
+        assert_eq!(imgs[class]["src"], imgs["logo"]["src"]);
+        assert_eq!(imgs[class]["width"], "36");
+        assert_eq!(imgs[class]["srcset"], "");
+        assert_eq!(imgs[class]["sizes"], "");
+    }
     // ?raw and ?url on CSS (without auto-enqueuing standalone.css).
     assert_eq!(seen["raw"], "hello raw text");
     assert_eq!(seen["cssUrlStatus"], 200);
@@ -7317,6 +7353,16 @@ fn public_files_serve_at_the_site_root() {
 #[test]
 fn docs_kind_serves_a_folder_tree_with_navigation() {
     let project = fixture("docs-kind", "serve");
+    let components = project.join("sp/components");
+    let callout = components.join("Callout.tsx");
+    let source = std::fs::read_to_string(&callout).unwrap();
+    std::fs::write(callout, format!("import \"./callout.css\";\n{source}")).unwrap();
+    std::fs::write(components.join("callout.woff2"), b"wOF2\x00\xff\x01\x02").unwrap();
+    std::fs::write(
+        components.join("callout.css"),
+        r#"@font-face { font-family: Callout; src: url("./callout.woff2"); } .callout { font-family: Callout; }"#,
+    )
+    .unwrap();
     build(&project);
     let work = tempfile::tempdir().unwrap();
     let (sources, compiled) = (work.path().join("sources"), work.path().join("compiled"));
@@ -7730,6 +7776,12 @@ fn docs_kind_serves_a_folder_tree_with_navigation() {
             "<aside class=\"callout callout-warning\" role=\"note\"><p class=\"callout-title\">Before you start</p><div class=\"callout-body\"> <p class=\"wp-block-paragraph\">Back up the <b>database</b>.</p> <ul class=\"wp-block-list\"> <li>Export it</li> <li>Keep a copy</li> </ul> </div></aside>",
             "<span class=\"badge\">New<b> 3</b></span>",
         ])
+    );
+    // A listener renders a second page's Markdown twin before the original head is printed.
+    // Only the install page contains a Callout, so its stylesheet and font must stay there.
+    assert_eq!(
+        seen["block assets"],
+        serde_json::json!({ "install": ["200", 1, 1], "setup": ["200", 0, 0] })
     );
     // Written back, the blocks are the file's tags again, and an editor's change to a prop is too.
     let file = "Run the installer.\n\n<Callout type=\"warning\" title=\"Before you start\">\nBack up the **database**.\n\n- Export it\n- Keep a copy\n</Callout>\n\n<Badge label=\"New\" count={3} />\n\nThen continue.\n";
@@ -10706,8 +10758,12 @@ fn editing_describes_only_the_viewers_canonical_record() {
 export const notes = collection({ title: f.text(), slug: f.slug({ source: "title" }).optional() }, {
   title: "title", label: "Notes", access: { read: "anyone", create: "editor", update: "editor" },
 });
+export const memos = collection({
+  title: f.text(), slug: f.slug({ source: "title" }).optional(), body: f.richText().optional(),
+  section: f.text(), internal: f.text().optional().access({ read: "admin" }),
+}, { title: "title", content: "body", access: { read: "editor", create: "editor", update: "editor" } });
 export const restricted = table({ title: f.text() }, { access: { read: ({user}) => user?.role === "admin" } });
-export default defineConfig({ name: "journal", admin: false });"#,
+export default defineConfig({ name: "journal", admin: false, permalinks: { memos: "/memos/:section/:slug" } });"#,
         ),
         (
             "sp/app/page.tsx",
@@ -10722,6 +10778,24 @@ export const access = "admin";
 export default function Staff({ children }: LayoutProps) { return <article>{children}</article>; }"#,
         ),
         ("sp/app/staff/contact/page.md", "# Contact\n"),
+        (
+            "sp/app/memos/[section]/[slug]/layout.tsx",
+            r#"import type { LayoutProps } from "spacepress/app";
+export default async function Layout({ children, params, db }: LayoutProps<"memos/[section]/[slug]">) {
+  const memo = await db.memos.get({ slug: params.slug });
+  const published = await db.memos.get({ slug: params.slug, status: "published" });
+  return <article><h1>{memo?.title}</h1><p>{memo?.internal ?? "masked"}</p><p>{published?.title ?? "unlisted"}</p>{children}</article>;
+}"#,
+        ),
+        (
+            "sp/app/memos/[section]/[slug]/page.tsx",
+            r#"export const canonical = "memos";
+export default function Memo() { return <p>Page body</p>; }"#,
+        ),
+        (
+            "sp/app/memos/[section]/new/page.tsx",
+            "export default function Reserved() { return <p>Reserved</p>; }",
+        ),
         (
             "sp/app/notes/[slug]/page.tsx",
             r#"import { db } from "spacepress/server";

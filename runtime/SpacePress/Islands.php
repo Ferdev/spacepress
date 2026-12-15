@@ -190,9 +190,13 @@ final class Islands {
 	 * the store reads with getContext(). Records that the page needs the namespace's store.
 	 *
 	 * @param array<string, mixed> $context
+	 * @param array<string, mixed> $server_props Props rendered once, also used to detect Live changes.
 	 */
-	public static function context( string $namespace, array $context ): string { // phpcs:ignore Universal.NamingConventions.NoReservedKeywordParameterNames.namespaceFound -- Preserve the existing PHP parameter name.
+	public static function context( string $namespace, array $context, array $server_props = array() ): string { // phpcs:ignore Universal.NamingConventions.NoReservedKeywordParameterNames.namespaceFound -- Preserve the existing PHP parameter name.
 		self::$used[ $namespace ] = true;
+		if ( array() !== $server_props && Render\Live::rendering() ) {
+			$context += $server_props;
+		}
 		return (string) Js::jsonStringify( new JsObject( $context ) );
 	}
 
@@ -486,7 +490,13 @@ final class Islands {
 			// action's Ability (`client.actions.<name>()`) with the nonce the page prints for it.
 			$viaClient = ( $island['client'] ?? false ) === true; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
 			if ( $viaClient && self::registerClient() ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing PHP variable name.
-				$deps[] = self::CLIENT;
+				// Dynamic dependencies still get an import map entry and module data.
+				$deps[] = ( $island['lazyClient'] ?? false )
+					? array(
+						'id'     => self::CLIENT,
+						'import' => 'dynamic',
+					)
+					: self::CLIENT;
 				self::useClient();
 			}
 			$file = $island['file'];
