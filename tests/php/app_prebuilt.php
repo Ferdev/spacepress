@@ -23,6 +23,10 @@ $site = wpSite(
 if ( isset( $_SERVER['HTTP_X_TEST_GATE'] ) ) {
 	add_filter( 'sp_prebuilt_serve', '__return_false' );
 }
+if ( isset( $_SERVER['HTTP_X_TEST_FAILED_PREBUILD'] ) ) {
+	add_filter( 'pre_http_request', static fn () => new WP_Error( 'offline', 'Loopback unavailable' ) );
+	add_action( 'wp_loaded', static fn () => ActionScheduler_QueueRunner::instance()->run( 'SpacePress tests' ) );
+}
 PHP,
 		),
 	)
@@ -362,11 +366,15 @@ $script  = str_replace( 'version = 1', 'version = 2', (string) file_get_contents
 $next    = substr( hash( 'sha256', $script ), 0, 12 );
 $mtime   = filemtime( $map );
 $mapSize = filesize( $map );
+// The previous build is fresh, but its schedule must not suppress a build for the new asset map.
+$pending = static fn () => as_has_scheduled_action( \SpacePress\Render\Prebuilt::ACTION, array( array() ), 'spacepress' );
+$before  = $pending();
 file_put_contents( $asset, $script );
 file_put_contents( $map, str_replace( $prior, $next, (string) file_get_contents( $map ) ) );
 touch( $map, $mtime );
 clearstatcache();
 $updated                      = fetch( "$url/about/" );
+$out['new build scheduled']   = array( $before, $pending() );
 $out['public script updated'] = array(
 	$cached['prebuilt'],
 	str_contains( $cached['body'], 'spv=' . $prior ),
@@ -375,6 +383,21 @@ $out['public script updated'] = array(
 	$updated['prebuilt'],
 	str_contains( $updated['body'], 'spv=' . $next ),
 );
+
+// The HTTP server now runs the new build. Fail its scheduled loopback, then finish a
+// stale job in this process, which still runs the previous build against the same DB.
+$failed  = fetch( "$url/live/", array( 'X-Test-Failed-Prebuild: 1' ) );
+$drained = ! $pending();
+wp_cache_flush();
+add_filter( 'pre_http_request', static fn () => new WP_Error( 'offline', 'Loopback unavailable' ) );
+do_action( \SpacePress\Render\Prebuilt::ACTION, array( '/about' ) );
+$retry                     = fetch( "$url/live/" );
+$out['overlapping builds'] = array( $failed['status'], $drained, $retry['status'], $pending() );
+// WordPress should load only the new build's schedule on subsequent requests.
+wp_cache_flush();
+$current = 'sp_prebuilt_' . substr( get_option( 'sp_prebuilt_id' )['id'], 0, 16 );
+$loaded  = preg_grep( '/^sp_prebuilt_[0-9a-f]{16}$/', array_keys( wp_load_alloptions() ) );
+$out['autoloaded schedule'] = array_values( $loaded ) === array( $current );
 
 echo json_encode( $out, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT ), "\n";
 $site->destroy();
