@@ -27,7 +27,7 @@ async function open(t, path, options = {}) {
 
 async function widgetRequests(page) {
   return (await page.requests()).map((request) => new URL(request.url()).pathname.split("/").pop())
-    .filter((name) => /^(?:(?:interactive|trees).*\.js|compiler\.wasm|preview-worker\.js|play-data.*\.(?:js|json))$/.test(name));
+    .filter((name) => /^(?:(?:interactive|trees|compiler-worker|highlight-worker).*\.js|compiler\.wasm|preview-worker\.js|play-data.*\.(?:js|json))$/.test(name));
 }
 
 const sandbox = "sp-sandbox[default-tab='migration.sql']";
@@ -42,12 +42,35 @@ test("handbook shows its contents and highlights the inline examples", async (t)
   await toc.locator('a[href="#compiler"][aria-current="location"]').waitFor();
   await page.locator("#mental-model").scrollIntoViewIfNeeded();
   await toc.locator('a[href="#mental-model"][aria-current="location"]').waitFor();
-  await page.locator("sp-code.sp-drawn").first().waitFor();
+  const explorer = page.locator("sp-example").first();
+  await explorer.getByRole("button", { name: "Browse files" }).click();
+  await explorer.locator("sp-code.sp-drawn").first().waitFor();
+  assert.equal(await page.locator("sp-example.sp-drawn").count(), 1);
+  await explorer.locator("[data-line] [data-char]").first().waitFor();
+  assert.equal(page.workers().length, 1);
+  assert.match(page.workers()[0].url(), /\/highlight-worker-[a-f0-9]{16}\.js$/);
   await page.locator(sandbox).scrollIntoViewIfNeeded();
+  await page.locator(sandbox).getByRole("button", { name: "Edit & run" }).click();
   await page.locator(`${sandbox}[data-ready]`).waitFor();
   const sql = await page.locator(sandbox).evaluate((element) => element.outputs[element.selectedOutput]);
   assert.match(sql, /ALTER TABLE/);
   assert.doesNotMatch(sql, /CREATE TABLE/);
+});
+
+test("desktop Quick Start stays readable until keyboard activation starts the compiler worker", async (t) => {
+  const page = await open(t, "/quick-start/", { viewport: { width: 1350, height: 940 } });
+  const widget = page.locator("sp-sandbox");
+  await widget.scrollIntoViewIfNeeded();
+  await page.waitForLoadState("networkidle");
+  assert.match(await widget.locator("sp-preset:visible").innerText(), /Hello/);
+  assert.deepEqual(await widgetRequests(page), []);
+  const started = page.waitForEvent("worker", worker => /compiler-worker-[a-f0-9]{16}\.js$/.test(worker.url()));
+  await widget.getByRole("button", { name: "Edit & run" }).press("Enter");
+  const worker = await started;
+  await page.locator("sp-sandbox[data-ready]").waitFor();
+  assert.ok(await worker.evaluate(() => performance.getEntriesByType("resource")
+    .some(entry => new URL(entry.name).pathname.endsWith("/compiler.wasm"))));
+  assert.match(await widget.evaluate(el => el.outputs[el.selectedOutput]), /Hello,/);
 });
 
 test("the quick start and handbook examples compile as displayed", async (t) => {
@@ -59,12 +82,13 @@ test("the quick start and handbook examples compile as displayed", async (t) => 
     assert.ok(await sandboxes.count() > 0, path);
     for (const widget of await sandboxes.all()) {
       await widget.scrollIntoViewIfNeeded();
+      await widget.getByRole("button", { name: "Edit & run" }).click();
       await page.waitForFunction((node) => node.hasAttribute("data-ready"), await widget.elementHandle(), { timeout: 10000 });
-      const { title, failures, selected } = await widget.evaluate((el) => {
+      const { title, failures, selected } = await widget.evaluate(async (el) => {
         const failures = [];
         for (const { file, code, label } of el.presets) {
           const files = { ...el.buildFileMap(file, code), ...el.baseMigrations };
-          const { check, output } = el.compiler.compile({ name: "sandbox", files });
+          const { check, output } = await el.compiler.compile({ name: "sandbox", files });
           if (!check.ok || !output) failures.push({ label, diagnostics: check.diagnostics });
         }
         return { title: el.title, failures, selected: el.outputs[el.selectedOutput] };
@@ -398,7 +422,10 @@ test("the feature tour previews permissions, cart totals, scheduling and a publi
   const tour = page.getByRole("region", { name: "SpacePress features" });
   await tour.locator("#react sp-live").scrollIntoViewIfNeeded();
   await tour.locator("#react sp-code.sp-drawn:visible").waitFor();
-  assert.match((await widgetRequests(page)).join(","), /^interactive-[0-9a-f]{16}\.js$/);
+  await tour.locator("#react sp-code.sp-drawn:visible").getByRole("textbox").waitFor();
+  const scripts = await widgetRequests(page);
+  assert.match(scripts.filter(name => !name.startsWith("highlight-worker-")).join(","), /^interactive-[0-9a-f]{16}\.js$/);
+  assert.ok(page.workers().some(worker => /\/highlight-worker-[a-f0-9]{16}\.js$/.test(worker.url())));
   const heights = () => tour.getByRole("article").evaluateAll((els) => els.map((el) => el.offsetHeight));
   const initial = await heights();
   const visibleCode = tour.locator("sp-code:visible");
@@ -602,7 +629,7 @@ test("the RSVP form and client button share one mutation across source views", a
 test("visitors can correct a query in the browser compiler", async (t) => {
   const page = await open(t, "/", { viewport: { width: 390, height: 844 } });
   await page.locator(sandbox).scrollIntoViewIfNeeded();
-  const editorTop = () => page.locator(".try-check .sp-sb-grid").evaluate((el) => el.offsetTop);
+  const editorTop = () => page.locator(".try-check .sp-sb-grid:visible").evaluate((el) => el.offsetTop);
   const initialTop = await editorTop();
   await page.getByRole("button", { name: "Missing field" }).click();
   await page.locator("sp-sandbox .sp-sb-status[data-state=error]").waitFor();
@@ -833,10 +860,54 @@ async function focusTaskSchema(play) {
   await pane.locator('[role="textbox"]:focus').waitFor();
 }
 
+test("Playground highlights source and diffs in a worker and keeps the editor usable", async (t) => {
+  const page = await open(t, "/docs/");
+  await page.addInitScript(() => {
+    window.highlighted = [];
+    window.Worker = class extends Worker {
+      constructor(url, options) {
+        super(url, options);
+        if (String(url).includes("/highlight-worker-")) {
+          this.addEventListener("message", ({ data }) => {
+            if (data.type === "success") window.highlighted.push(data.requestType);
+          });
+        }
+      }
+    };
+  });
+  await page.goto(base + "/play/?example=todo&file=sp%2Fserver.ts");
+  const play = page.locator("sp-play[data-ready]");
+  const pane = play.locator(".sp-pane").first();
+  await pane.getByRole("textbox").waitFor();
+  await pane.locator("[data-line] [data-char]").first().waitFor();
+  assert.ok(await page.evaluate(() => window.highlighted.includes("file")));
+  const diff = play.getByRole("button", { name: "My changes" });
+  await diff.click();
+  await page.waitForFunction(() => window.highlighted.includes("diff"));
+  await diff.click();
+  await pane.getByRole("textbox").waitFor();
+  assert.equal(await play.evaluate(el => el.editor.getText()), await play.evaluate(el => el.files["sp/server.ts"]));
+});
+
+test("Playground still edits and compiles when the highlighting worker is unavailable", async (t) => {
+  const page = await open(t, "/docs/");
+  let unavailable = false;
+  await page.context().route("**/highlight-worker-*.js", async route => {
+    await route.fulfill({ status: 404 });
+    unavailable = true;
+  });
+  await page.goto(base + "/play/?example=tasks");
+  const play = page.locator("sp-play[data-ready]");
+  await focusTaskSchema(play);
+  assert.equal(unavailable, true);
+  await page.keyboard.insertText("\n  priority: f.integer().default(0),");
+  await page.waitForFunction(() => document.querySelector("sp-play").outputs["sp/app/schema.php"].includes("priority"));
+});
+
 test("Playground can reset source edits before the compiler downloads", { timeout: 60000 }, async (t) => {
   const page = await open(t, "/docs/");
   const download = Promise.withResolvers();
-  await page.route("**/compiler.wasm", route => download.resolve(route), { times: 1 });
+  await page.context().route("**/compiler.wasm", route => download.resolve(route), { times: 1 });
   await page.goto(base + "/play/?example=tasks");
   const pending = await download.promise;
   const play = page.locator("sp-play");
@@ -854,7 +925,7 @@ test("Playground can reset source edits before the compiler downloads", { timeou
 test("Playground retries a failed compiler download and runs the edited app", { timeout: 60000 }, async (t) => {
   const page = await open(t, "/docs/");
   const download = Promise.withResolvers();
-  await page.route("**/compiler.wasm", route => download.resolve(route), { times: 1 });
+  await page.context().route("**/compiler.wasm", route => download.resolve(route), { times: 1 });
   await page.route("https://playground.wordpress.net/**", route => route.fulfill({ contentType: "text/html", body: "" }));
   await page.goto(base + "/play/?example=tasks");
   const pending = await download.promise;
@@ -871,6 +942,33 @@ test("Playground retries a failed compiler download and runs the edited app", { 
   const { steps } = JSON.parse(decodeURIComponent(new URL((await opened).url()).hash.slice(1)));
   const app = steps.find(step => step.pluginData?.resource === "literal:directory");
   assert.equal(app.pluginData.files.sp.app["schema.php"], schema);
+});
+
+test("reset ignores a worker result that arrives after the edited source is gone", async (t) => {
+  const page = await tasks(t);
+  const play = page.locator("sp-play");
+  const original = await play.evaluate(el => {
+    const compiler = el.compiler;
+    const gate = Promise.withResolvers();
+    el.releaseResult = gate.resolve;
+    el.compiler = { async compile(request) {
+      const result = await compiler.compile(request);
+      el.compiler = compiler;
+      el.resultWaiting = true;
+      await gate.promise;
+      return result;
+    } };
+    return el.outputs["sp/app/schema.php"];
+  });
+  await page.keyboard.insertText("\n  priority: f.integer().default(0),");
+  await page.waitForFunction(() => document.querySelector("sp-play").resultWaiting);
+  const run = play.getByRole("button", { name: "Run in WordPress" });
+  assert.equal(await run.isDisabled(), true);
+  await play.getByRole("button", { name: "Reset", exact: true }).click();
+  await play.evaluate(el => el.releaseResult());
+  await play.locator('.sp-status[data-state="ok"]').waitFor();
+  assert.equal(await play.evaluate(el => el.outputs["sp/app/schema.php"]), original);
+  assert.equal(await run.isEnabled(), true);
 });
 
 test("playground generates a migration and reopens a shared edit", async (t) => {
@@ -896,6 +994,7 @@ test("playground announces a syntax error with its source location", async (t) =
   await page.keyboard.insertText(" ((");
   await page.getByRole("status").filter({ hasText: /\d+ problems?\. Showing output from the last passing build/ }).waitFor();
   await page.locator(".sp-inline-diag.is-error").first().waitFor();
+  assert.equal(await page.getByRole("button", { name: "Run in WordPress" }).isDisabled(), true);
   const location = await page.locator("sp-play").evaluate((element) => element.lastDiagnostics[0].location);
   assert.equal(location.file, "sp/schema.ts");
   assert.ok(location.line > 0 && location.column > 0);
@@ -929,7 +1028,7 @@ test("playground keeps hints and migration warnings out of the error alert", asy
   assert.equal(await play.locator('[role="alert"]').textContent(), "");
 
   await play.getByRole("button", { name: "Reset" }).click();
-  assert.equal(await play.locator(".sp-status").getAttribute("data-state"), "ok");
+  await play.locator('.sp-status[data-state="ok"]').waitFor();
   assert.equal(await play.locator(".sp-hints li, .sp-warnings li").count(), 0);
 });
 
