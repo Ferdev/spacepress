@@ -2092,8 +2092,15 @@ try {
 }
 try {
 	$receipt = \SpacePress\Loader\Loader::initialize( $store, $build );
+	// A standalone app can still call the runtime after the managed build mounted.
+	$managed = \SpacePress\Wp\Runtime::plugin();
+	$other   = \SpacePress\Wp\Runtime::app( __DIR__, __FILE__ );
+	ob_start();
+	do_action( 'admin_notices' );
+	$notices = ob_get_clean();
 	echo json_encode(
 		array(
+			'duplicate'  => array( $other, $managed === \SpacePress\Wp\Runtime::plugin(), str_contains( $notices, 'only one SpacePress app can be active' ) ),
 			'ok'         => true,
 			'receipt'    => $receipt,
 			'articles'   => \SpacePress\db()->findMany( 'seedArticles' ),
@@ -2280,6 +2287,7 @@ eq(
 
 $goodInit = $runLoader( $goodBuildId );
 eq( 'a subsequent fixed build initializes cleanly through Loader::initialize()', $goodInit['ok'], true );
+eq( 'a later standalone app leaves the managed app running and reports a notice', $goodInit['duplicate'], array( null, true, true ) );
 eq( 'the fixed build writes ready/<build>.json and leaves the refused build unready', array( is_file( "$loaderStore/ready/$goodBuildId.json" ), is_file( "$loaderStore/ready/$badBuildId.json" ) ), array( true, false ) );
 eq(
 	'the fixed build commits both collections and links the resolved reference',
